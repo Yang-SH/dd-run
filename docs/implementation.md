@@ -1,6 +1,6 @@
 # dd-run 实施方案
 
-> **状态**：生效中 ｜ **版本**：v0.1.60 ｜ **最后更新**：2026-11-27
+> **状态**：生效中 ｜ **版本**：v0.1.62 ｜ **最后更新**：2026-11-27
 > **关联**：[protocol.md](./protocol.md) · [manifest-schema.md](./manifest-schema.md) · [extensions.md](./extensions.md) · [../cmdpal-platform-agnostic-design.md](../cmdpal-platform-agnostic-design.md)
 
 ---
@@ -45,6 +45,7 @@
 | P1-7/A19 窗口切换器 | 🟨 可自动化腿通过 | 2026-11-27（工作副本） | 修复 `AttachThreadInput` 线程附着方向；审核补齐恢复回滚、解附着重试与 PID 自身排除；窗口切换器 14/0、全仓 796/0/8；真实提权拒绝/toast 待人工 UAC | §2 / §3.1 / §7 |
 | P1-8/A20 片段导入往返 | ✅ 已闭环 | 2026-11-27（Computer Use + 隔离 APPDATA） | `59c5b83` 候选包导出→清空→两步导入→面板命中→Enter；剪贴板 28 个 Unicode 码位一致，8 项机器态保留；原文本与原实例恢复（Chromium 自定义剪贴板格式未序列化） | §2 / §7 |
 | P2-7 速查页键表补齐 | ✅ 已闭环 | 2026-11-26 `5db0492` / run `45738965580` | `Ctrl+Backspace` / `Right` 中英双语行、一致性回归与 CI 正典 `?` 页金图完成；金图 22,584 B，SHA256 `C82A14F4…5ED3` | §2 / §3.1 |
+| P2-11 frecency 观测埋点 | ✅ 已落地 | 2026-11-27（工作副本） | 默认关闭的本地 JSONL 记录 Root 空查询 Top5、实际命中项与样本量；核对修复纯空白查询、测试隔离与分派后写入，Rust 799/0/8；P2-2 七天观测待执行 | §2 / §3.1 |
 
 ## 产物与分发（2026-11-23 实测，v0.3.0 发版件）
 
@@ -939,6 +940,13 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **金图纪律**：本地 `UPDATE_SNAPSHOTS=1` 临时图仅用于确认排版可见，随后删除；CI run `45736967383` 在 snapshot runner 生成正典 `help_page.png`（22,584 B，SHA256 `C82A14F4F60C538F37B058E3A23AB6C90140702854A1173453344689E0CE5ED3`），既有六图哈希逐一一致。提交 `5db0492` 还原阻塞比对模式，run `45738965580` 的 7/7 快照比对通过。
 - **验证**：fmt / Clippy `-D warnings` / `cargo test --workspace` **791 passed / 0 failed / 8 ignored**；Node 工具链父环境设置/不设置均 **4/4**，`bash -n tools/package.sh` 通过。文件页按键实现未改；CI 正典生成与阻塞比对均通过。
 
+### P2-11 frecency 观测埋点（2026-11-27，已落地）
+
+- **口径与实现**：`DDRUN_FRECENCY_OBSERVE=1` 显式启用；激活前采集 Root 空查询可见 Top5 与实际选中项，追加本地 `frecency-observations.jsonl`。分母为记录数，分子为 `hit=true` 记录数，Top5 构成由 `top5` 键频重算；默认关闭且无网络上传。
+- **回归与验证**：3 条 TDD 测试覆盖环境开关、Top5 第 5/6 项边界、Root/空查询门控、JSONL 追加及逐日/构成重算；fmt / Clippy `-D warnings` / workspace **799 passed / 0 failed / 8 ignored**。
+- **核对修复**：纯空白查询与空查询同样计入；测试态禁用观测落盘；JSONL 写入移到命令分派之后，避免慢盘延迟激活。
+- **后续**：P2-2 七天观测仍待执行；排序仍只用 `count`，`last_ts` 的 recency 衰减不在本批启用。权威字段与公式见 [未完善事项清单](./未完善事项清单-2026-10-25.md) §4.3。
+
 ## 3. 验收映射总表
 
 | 验收项 | 内容 | 里程碑 |
@@ -1040,6 +1048,8 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-26 | **792**（无测试数变化） | P1-2 run `45788821936` 三平台候选/provenance/哈希/真钥验签/conformance/GUI 冒烟通过；P1-3 A10 Computer Use 隔离导出→清空→两步导入→首屏复核通过，机器态保留且原环境恢复 | ✅ 候选与真机验收闭环 |
 | 2026-11-27 | **793** | +1：A19 真机抓出 `AttachThreadInput` 线程附着方向错误，改为当前调用线程→原前台窗口线程；新增回归 Red→Green。普通/最小化、拼音、空查询、停用/启用、自身排除通过，窗口切换器 11/0；真实提权 toast 待人工 UAC | 🟨 工作副本（可自动化腿通过） |
 | 2026-11-27 | **796** | +3：A19/P1-14 审核补缺——恢复后不可见回滚、激活失败解附着重试、PID 自身排除；窗口切换器 14/0，真实提权 toast 仍待人工 UAC | 🟨 工作副本（未提交） |
+| 2026-11-27 | **799** | +3：P2-11 frecency 观测埋点——默认关闭的本地 JSONL、Top5 分子/分母、实际命中项与样本量；Root/空查询门控、第 5/6 项边界、追加与逐日/构成重算回归 | 🟨 工作副本（P2-2 待观测） |
+| 2026-11-27 | **799**（无测试数变化） | P2-11 核对修复：纯空白查询计入、测试态不落盘、命令分派后写入；既有回归扩展断言，Rust 799/0/8 守恒 | 🟨 工作副本 |
 
 **两条使用注意**：① `crates/dd-host/tests/roundtrip*.rs` 在 `dd-ext-sample.exe` **未构建时会打印 SKIP 并 return**（计入 passed），故凡涉及协议/扩展行为，先 `cargo build -p dd-ext-sample` 再跑；② 「三关全绿」与 CI 四关**均为 debug profile**，`#[cfg(debug_assertions)]` 类 release-only 编译错误检不到 —— 交付/发布前必须实跑 `cargo build --release`（见 §7 构建环境记档与 `CHANGELOG` 的 release 阻塞条目）。
 
@@ -1277,5 +1287,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-26 | **P1-6 A14 闭环**：隔离候选完成启动骤降 toast→两步备份恢复→重启复核；10 条命令/置顶/片段还原，7 项机器态保留，原实例与真实数据哈希恢复 | ✅ 已闭环 |
 | 2026-11-27 | **A19/P1-14 审核补缺**：恢复后不可见回滚、激活失败解附着重试、PID 自身排除三项 TDD 落地；窗口切换器 14/0、Rust 796/0/8，fmt/Clippy 通过；证据口径为 `59c5b83` 基线工作副本 debug 构建，真实提权 toast 待人工 UAC | 🟨 工作副本 |
 | 2026-11-27 | **P1-8/A20 闭环**：`59c5b83` 候选包隔离 APPDATA 完成片段导出→清空→两步导入→面板命中→Enter；剪贴板 28 个 Unicode 码位一致，8 项机器态保留；原文本、原实例与真实数据哈希恢复 | ✅ 已闭环 |
+| 2026-11-27 | **P2-11 frecency 观测埋点**：`DDRUN_FRECENCY_OBSERVE=1` 启用本地 JSONL，记录 Root 空查询可见 Top5、实际选中项、排名与样本量；分母/分子/构成可重算，默认关闭、无上传。3 条 TDD 回归，Rust **799/0/8**；P2-2 七天观测保留 | 🟨 工作副本 |
+| 2026-11-27 | **P2-11 核对修复**：纯空白查询按空查询计入；测试态禁用观测落盘；写入移到命令分派之后；P2-2 前置收紧为 P1-2 之后且含 P2-11 的同代包 | 🟨 工作副本 |
 
 > 构建环境记档：本机 windows-gnu 链接需补 `as.exe`（与 dlltool 同目录）与 `libshlwapi.a`（2026-09-03 修复）；跑测试前须 `export APPDATA`（否则 apps 图标抽取测试必失败，见 CHANGELOG）。

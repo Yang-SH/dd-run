@@ -108,6 +108,18 @@ impl PaletteApp {
         let Some(item) = self.view.stack.current().list.confirm().cloned() else {
             return;
         };
+        // P2-11：必须在 usage 快照刷新前采集，保留用户激活时实际看到的 Top5。
+        #[cfg(not(test))]
+        let frecency_observation = if crate::usage::frecency_observation_enabled() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+            self.capture_frecency_observation(now, &day)
+        } else {
+            None
+        };
         // §5.1：激活即计入使用频次（Root/嵌套页、键盘/鼠标共用本中枢；
         // 记录在分派之前——即使后续 invoke 失败，"用户想用"这个事实仍成立）。
         self.record_usage(&item.ext_id, &item.id);
@@ -130,6 +142,11 @@ impl PaletteApp {
                     Some(item.title.clone()),
                 );
             }
+        }
+        // 观测写盘放在命令分派之后，避免慢盘延迟实际激活。
+        #[cfg(not(test))]
+        if let Some(observation) = frecency_observation {
+            crate::usage::append_frecency_observation(&observation);
         }
     }
 }

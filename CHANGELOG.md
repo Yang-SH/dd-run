@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### P2-11 frecency 观测埋点（2026-11-27）
+
+- 新增默认关闭的 `DDRUN_FRECENCY_OBSERVE=1` 本地观测：Root 空查询激活前采集可见 Top5 与实际选中项，追加 `frecency-observations.jsonl`；分母为样本记录数，分子为 `hit=true` 记录数，Top5 构成与逐日样本量可由本地记录重算。
+- 3 条 TDD 回归覆盖环境开关、Top5 第 5/6 项边界、Root/空查询门控、JSONL 追加及逐日/构成重算；Rust **799 passed / 0 failed / 8 ignored**，fmt 与 Clippy `-D warnings` 通过。数据仅本地、不上传；P2-2 七天观测仍待执行。
+- 核对修复：纯空白查询按空查询计入；测试态禁用观测落盘；JSONL 写入移到命令分派之后，避免慢盘延迟激活。
+
 ### P1-2 发布链加固与候选构建（2026-11-26）
 
 - 三平台构建 job 只构建、attest、上传候选；最终 `publish` job 逐产物核验 build attestation，生成并校验统一 SHA256SUMS，先 draft 上传全部资产，再统一 `--draft=false`，避免缺钥或单平台失败造成部分公开发布。

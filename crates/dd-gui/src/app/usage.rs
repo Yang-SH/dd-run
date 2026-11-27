@@ -31,6 +31,44 @@ impl PaletteApp {
         self.view.stack.root_mut().list.set_usage(scores);
     }
 
+    /// P2-11：采集激活前用户实际看到的 Root 空查询 Top5。
+    /// 非 Root、非空查询、空列表或选中项不可见均不产生样本。
+    pub(crate) fn capture_frecency_observation(
+        &self,
+        ts: u64,
+        day: &str,
+    ) -> Option<crate::usage::FrecencyObservation> {
+        if !self.view.stack.at_root() {
+            return None;
+        }
+        let list = &self.view.stack.current().list;
+        if !list.query().trim().is_empty() {
+            return None;
+        }
+        let visible: Vec<_> = list.filtered().collect();
+        if visible.is_empty() {
+            return None;
+        }
+        let selected = list.selected_item()?;
+        let selected_rank = visible
+            .iter()
+            .position(|(_, item)| item.ext_id == selected.ext_id && item.id == selected.id)?
+            + 1;
+        let top5 = visible
+            .iter()
+            .take(crate::usage::FRECENCY_TOP_N)
+            .map(|(_, item)| crate::usage::usage_key(&item.ext_id, &item.id))
+            .collect();
+        Some(crate::usage::FrecencyObservation::new(
+            ts,
+            day.to_string(),
+            top5,
+            crate::usage::usage_key(&selected.ext_id, &selected.id),
+            selected_rank,
+            visible.len(),
+        ))
+    }
+
     /// 记录一次条目激活（`confirm_selected` 唯一调用点——Root/嵌套页、
     /// 键盘/鼠标共用）。记录即原子落盘（激活为低频人工动作）。
     pub(crate) fn record_usage(&mut self, ext_id: &str, item_id: &str) {
@@ -102,5 +140,79 @@ mod tests {
         assert!(app.pool.usage.is_empty(), "重置应清空记录");
         assert!(app.view.usage_scores.is_none(), "重置后快照应回 None");
         assert!(app.pool.usage.scores().is_empty());
+    }
+
+    #[test]
+    fn frecency_observation_captures_empty_query_root_top5_and_actual_hit() {
+        let mut app = make_app();
+        let items = (1..=7)
+            .map(|n| {
+                let mut item = PanelItem::new(format!("cmd{n}"));
+                item.ext_id = "ext.a".into();
+                item
+            })
+            .collect();
+        app.view.stack.root_mut().list = PanelState::new(items);
+
+        app.view
+            .stack
+            .root_mut()
+            .list
+            .select_by_identity("ext.a", "cmd6");
+        let miss = app
+            .capture_frecency_observation(1_700_000_000, "2026-11-27")
+            .expect("空查询 Root 且选中项可见应产生样本");
+        assert_eq!(
+            miss.top5,
+            vec![
+                crate::usage::usage_key("ext.a", "cmd1"),
+                crate::usage::usage_key("ext.a", "cmd2"),
+                crate::usage::usage_key("ext.a", "cmd3"),
+                crate::usage::usage_key("ext.a", "cmd4"),
+                crate::usage::usage_key("ext.a", "cmd5"),
+            ]
+        );
+        assert_eq!(miss.selected, crate::usage::usage_key("ext.a", "cmd6"));
+        assert_eq!(miss.selected_rank, 6);
+        assert_eq!(miss.visible_count, 7);
+        assert!(!miss.hit, "Top5 外激活只计入分母");
+
+        app.view
+            .stack
+            .root_mut()
+            .list
+            .select_by_identity("ext.a", "cmd3");
+        let hit = app
+            .capture_frecency_observation(1_700_000_001, "2026-11-27")
+            .unwrap();
+        assert_eq!(hit.selected_rank, 3);
+        assert!(hit.hit, "Top5 内激活计入分子");
+
+        app.view.stack.root_mut().list.set_query("   ");
+        let whitespace = app
+            .capture_frecency_observation(1_700_000_002, "2026-11-27")
+            .expect("纯空白查询与空查询呈现相同 Top5，应计入样本");
+        assert_eq!(whitespace.selected_rank, 3);
+        assert!(whitespace.hit);
+
+        app.view.stack.root_mut().list.set_query("cmd");
+        assert!(
+            app.capture_frecency_observation(1_700_000_003, "2026-11-27")
+                .is_none(),
+            "非空查询不进入空查询 Top5 观测"
+        );
+
+        app.view.stack.root_mut().list.set_query("");
+        app.view.stack.push(crate::navigation::PageState::nested(
+            "page.a",
+            "Page A",
+            "ext.a",
+            Vec::new(),
+        ));
+        assert!(
+            app.capture_frecency_observation(1_700_000_004, "2026-11-27")
+                .is_none(),
+            "嵌套页不进入 Root 空查询观测"
+        );
     }
 }
