@@ -44,24 +44,32 @@ pub(crate) struct WindowEntry {
     pub hwnd: isize,
     /// 窗口标题（条目标题；宿主管线生成拼音索引——中文标题天然可拼音搜）。
     pub title: String,
-    /// 进程名（去扩展名，如 `notepad`；副标题展示 + 自身排除判定）。
+    /// 进程名（去扩展名，如 `notepad`；副标题展示 + 自身排除的兼容判定）。
     pub process: String,
 }
 
 /// 过滤谓词（纯函数，HWND/字段注入 fixture 可单测）——`visible` /
 /// `toolwindow` / `cloaked` 由 enumerate 的 Win32 调用产出。规则 =
 /// 方案 §4.11：可见 + 标题非空 + 非工具窗 + 非 DWM cloak（UWP 幽灵）+ 非
-/// 自身（**实现细化记档**：进程名前缀 `dd-run` 排除替代 HWND 精确比对——
-/// in-process 拿宿主 HWND 需平台句柄透传，v1 从简；顺带排除其它 dd-run
-/// 实例，切换同类启动器无意义）。
+/// 自身（PID 优先；进程名前缀 `dd-run` 继续排除其它实例）。
 // 非 Windows 无 `enumerate_windows` 调用方（`imp` 为空表）→ `cfg(any(windows, test))`
 // 兼顾单测；不加会在 check-linux/macos 触发 dead_code（CI `-D warnings`）。
 #[cfg(any(windows, test))]
-fn keep(title: &str, process: &str, visible: bool, toolwindow: bool, cloaked: bool) -> bool {
+fn keep_with_pid(
+    title: &str,
+    process: &str,
+    pid: u32,
+    current_pid: u32,
+    visible: bool,
+    toolwindow: bool,
+    cloaked: bool,
+) -> bool {
     visible
         && !toolwindow
         && !cloaked
         && !title.trim().is_empty()
+        && pid != 0
+        && pid != current_pid
         && !process.to_lowercase().starts_with("dd-run")
 }
 
@@ -130,6 +138,7 @@ trait WindowActivationOps {
     fn is_window_visible(&mut self, hwnd: isize) -> bool;
     fn show_window(&mut self, hwnd: isize, command: i32) -> Result<(), String>;
     fn foreground_window(&mut self) -> isize;
+    fn current_thread_id(&self) -> u32;
     fn window_thread_id(&self, hwnd: isize) -> u32;
     fn attach_thread_input(&mut self, from: u32, to: u32) -> bool;
     fn detach_thread_input(&mut self, from: u32, to: u32) -> bool;
@@ -145,15 +154,21 @@ fn activate_window_with(hwnd: isize, ops: &mut impl WindowActivationOps) -> Resu
             .map_err(|e| format!("窗口恢复失败：{e}"))?;
     }
     if ops.is_iconic(hwnd) || !ops.is_window_visible(hwnd) {
-        return Err("窗口恢复后不可见或仍处于最小化态".to_string());
+        let mut failure = "窗口恢复后不可见或仍处于最小化态".to_string();
+        if was_iconic {
+            if let Err(rollback_error) = rollback_activation(ops, original_foreground, hwnd, true) {
+                failure.push_str(&format!("；回滚失败：{rollback_error}"));
+            }
+        }
+        return Err(failure);
     }
 
     let original_tid = ops.window_thread_id(original_foreground);
-    let target_tid = ops.window_thread_id(hwnd);
+    let current_tid = ops.current_thread_id();
     let attached = original_tid != 0
-        && target_tid != 0
-        && original_tid != target_tid
-        && ops.attach_thread_input(original_tid, target_tid);
+        && current_tid != 0
+        && current_tid != original_tid
+        && ops.attach_thread_input(current_tid, original_tid);
     let result = ops.set_foreground_window(hwnd);
     let failure = match result {
         Err(e) => Some(e),
@@ -167,19 +182,22 @@ fn activate_window_with(hwnd: isize, ops: &mut impl WindowActivationOps) -> Resu
         {
             failure.push_str(&format!("；回滚失败：{rollback_error}"));
         }
-        let detach_failed = attached && !ops.detach_thread_input(original_tid, target_tid);
+        let detach_failed = attached && !ops.detach_thread_input(current_tid, original_tid);
         if detach_failed {
             failure.push_str("；解附着失败");
+            if !ops.detach_thread_input(current_tid, original_tid) {
+                failure.push_str("；重试解附着失败");
+            }
         }
         return Err(failure);
     }
-    if attached && !ops.detach_thread_input(original_tid, target_tid) {
+    if attached && !ops.detach_thread_input(current_tid, original_tid) {
         let mut failure = "解附着失败".to_string();
         if let Err(rollback_error) = rollback_activation(ops, original_foreground, hwnd, was_iconic)
         {
             failure.push_str(&format!("；回滚失败：{rollback_error}"));
         }
-        if !ops.detach_thread_input(original_tid, target_tid) {
+        if !ops.detach_thread_input(current_tid, original_tid) {
             failure.push_str("；重试解附着失败");
         }
         return Err(failure);
@@ -226,8 +244,8 @@ mod imp {
     use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM};
     use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows_sys::Win32::System::Threading::{
-        AttachThreadInput, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-        PROCESS_QUERY_LIMITED_INFORMATION,
+        AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
+        PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetForegroundWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
@@ -235,18 +253,19 @@ mod imp {
         GWL_EXSTYLE, WS_EX_TOOLWINDOW,
     };
 
-    /// 枚举原始候选（过滤前置字段——`keep` 纯谓词消费，可注入单测）。
+    /// 枚举原始候选（过滤前置字段——`keep_with_pid` 纯谓词消费，可注入单测）。
     pub(crate) struct RawWindow {
         pub hwnd: isize,
         pub title: String,
         pub process: String,
+        pub pid: u32,
         pub visible: bool,
         pub toolwindow: bool,
         pub cloaked: bool,
     }
 
-    /// `EnumWindows` 回调：逐窗读取标题 / 样式 / cloak / 进程名，收集候选
-    /// （过滤延后到 `keep` 纯谓词——宿主侧单测口径）。
+    /// `EnumWindows` 回调：逐窗读取标题 / 样式 / cloak / 进程名与 PID，收集候选
+    /// （过滤延后到 `keep_with_pid` 纯谓词——宿主侧单测口径）。
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
         let out = unsafe { &mut *(lparam as *mut Vec<RawWindow>) };
         let visible = unsafe { IsWindowVisible(hwnd) != 0 };
@@ -311,6 +330,7 @@ mod imp {
             hwnd: hwnd as isize,
             title,
             process,
+            pid,
             visible,
             toolwindow,
             cloaked,
@@ -325,8 +345,19 @@ mod imp {
         unsafe {
             EnumWindows(Some(enum_proc), &mut raw as *mut _ as LPARAM);
         }
+        let current_pid = std::process::id();
         raw.into_iter()
-            .filter(|r| super::keep(&r.title, &r.process, r.visible, r.toolwindow, r.cloaked))
+            .filter(|r| {
+                super::keep_with_pid(
+                    &r.title,
+                    &r.process,
+                    r.pid,
+                    current_pid,
+                    r.visible,
+                    r.toolwindow,
+                    r.cloaked,
+                )
+            })
             .map(|r| WindowEntry {
                 hwnd: r.hwnd,
                 title: r.title,
@@ -353,6 +384,10 @@ mod imp {
 
         fn foreground_window(&mut self) -> isize {
             unsafe { GetForegroundWindow() as isize }
+        }
+
+        fn current_thread_id(&self) -> u32 {
+            unsafe { GetCurrentThreadId() }
         }
 
         fn window_thread_id(&self, hwnd: isize) -> u32 {
@@ -412,24 +447,72 @@ mod tests {
         }
     }
 
-    /// 过滤谓词：可见 + 标题非空 + 非工具窗 + 非 cloak + 非自身（dd-run
-    /// 前缀进程名排除——实现细化记档）。
+    /// 过滤谓词：可见 + 标题非空 + 非工具窗 + 非 cloak + 非自身（PID 优先，
+    /// dd-run 进程名前缀继续排除其它实例）。
     #[test]
     fn n16_keep_filter_predicates() {
-        assert!(keep("记事本", "notepad", true, false, false));
-        assert!(!keep("", "notepad", true, false, false), "空标题排除");
-        assert!(!keep("  ", "notepad", true, false, false), "纯空白排除");
-        assert!(!keep("X", "notepad", false, false, false), "不可见排除");
-        assert!(!keep("X", "notepad", true, true, false), "工具窗排除");
+        assert!(keep_with_pid(
+            "记事本",
+            "notepad",
+            123,
+            456,
+            true,
+            false,
+            false
+        ));
         assert!(
-            !keep("X", "notepad", true, false, true),
+            !keep_with_pid("", "notepad", 123, 456, true, false, false),
+            "空标题排除"
+        );
+        assert!(
+            !keep_with_pid("  ", "notepad", 123, 456, true, false, false),
+            "纯空白排除"
+        );
+        assert!(
+            !keep_with_pid("X", "notepad", 123, 456, false, false, false),
+            "不可见排除"
+        );
+        assert!(
+            !keep_with_pid("X", "notepad", 123, 456, true, true, false),
+            "工具窗排除"
+        );
+        assert!(
+            !keep_with_pid("X", "notepad", 123, 456, true, false, true),
             "cloak 排除（UWP 幽灵）"
         );
         assert!(
-            !keep("dd-run", "dd-run-0.3.0", true, false, false),
-            "自身进程排除（dd-run 前缀，实现细化记档）"
+            !keep_with_pid("dd-run", "dd-run-0.3.0", 123, 456, true, false, false),
+            "其它 dd-run 实例按进程名前缀排除"
         );
-        assert!(keep("其它实例", "explorer", true, false, false));
+        assert!(keep_with_pid(
+            "其它实例",
+            "explorer",
+            123,
+            456,
+            true,
+            false,
+            false
+        ));
+    }
+
+    #[test]
+    fn p1_19_keep_filter_uses_pid_before_process_name() {
+        assert!(
+            !keep_with_pid("dd-run", "", 123, 123, true, false, false),
+            "进程名未知时仍须按 PID 排除自身"
+        );
+        assert!(
+            keep_with_pid("其它窗口", "", 123, 456, true, false, false),
+            "PID 不同且进程名未知的普通窗口应保留"
+        );
+        assert!(
+            !keep_with_pid("dd-run", "dd-run-0.3.0", 123, 456, true, false, false),
+            "进程名兼容继续排除其它 dd-run 实例"
+        );
+        assert!(
+            !keep_with_pid("未知窗口", "", 0, 456, true, false, false),
+            "PID 未知时不得把自身排除失败误放行"
+        );
     }
 
     /// 条目形态：id = `windows.activate.<hwnd>`（句柄内嵌无注册表）、副标题 =
@@ -466,11 +549,13 @@ mod tests {
         visible: bool,
         restore_error: bool,
         restore_noop: bool,
+        restore_hidden: bool,
         set_error: bool,
         rollback_focus_error: bool,
         rollback_minimize_error: bool,
         attach_ok: bool,
         detach_ok: bool,
+        attachments: Vec<(u32, u32)>,
         actions: Vec<(&'static str, isize, i32)>,
     }
 
@@ -483,11 +568,13 @@ mod tests {
                 visible: true,
                 restore_error: false,
                 restore_noop: false,
+                restore_hidden: false,
                 set_error: false,
                 rollback_focus_error: false,
                 rollback_minimize_error: false,
                 attach_ok: true,
                 detach_ok: true,
+                attachments: Vec::new(),
                 actions: Vec::new(),
             }
         }
@@ -511,7 +598,7 @@ mod tests {
                 }
                 if !self.restore_noop {
                     self.minimized = false;
-                    self.visible = true;
+                    self.visible = !self.restore_hidden;
                 }
             } else if command == SW_SHOWMINNOACTIVE_CMD {
                 if self.rollback_minimize_error {
@@ -527,6 +614,10 @@ mod tests {
             self.foreground
         }
 
+        fn current_thread_id(&self) -> u32 {
+            30
+        }
+
         fn window_thread_id(&self, hwnd: isize) -> u32 {
             match hwnd {
                 1 => 10,
@@ -535,12 +626,14 @@ mod tests {
             }
         }
 
-        fn attach_thread_input(&mut self, _from: u32, _to: u32) -> bool {
+        fn attach_thread_input(&mut self, from: u32, to: u32) -> bool {
+            self.attachments.push((from, to));
             self.actions.push(("attach", 0, 0));
             self.attach_ok
         }
 
-        fn detach_thread_input(&mut self, _from: u32, _to: u32) -> bool {
+        fn detach_thread_input(&mut self, from: u32, to: u32) -> bool {
+            self.attachments.push((from, to));
             self.actions.push(("detach", 0, 0));
             self.detach_ok
         }
@@ -560,6 +653,13 @@ mod tests {
             };
             Ok(())
         }
+    }
+
+    #[test]
+    fn p1_19_activation_attaches_caller_to_original_foreground_thread() {
+        let mut ops = FakeWindowOps::new();
+        activate_window_with(10, &mut ops).expect("目标成为前台即成功");
+        assert_eq!(ops.attachments, vec![(30, 10), (30, 10)]);
     }
 
     #[test]
@@ -608,6 +708,41 @@ mod tests {
         ops.restore_noop = true;
         assert!(activate_window_with(10, &mut ops).is_err());
         assert!(!ops.actions.iter().any(|action| action.0 == "set"));
+    }
+
+    #[test]
+    fn p1_14_restore_hidden_rolls_back_focus_and_minimized_state() {
+        let mut ops = FakeWindowOps::new();
+        ops.minimized = true;
+        ops.restore_hidden = true;
+        let err = activate_window_with(10, &mut ops).expect_err("恢复后不可见必须失败");
+        assert!(err.contains("恢复后不可见"), "{err}");
+        assert_eq!(ops.foreground, 1, "恢复校验失败后恢复原焦点");
+        assert!(ops.minimized, "恢复校验失败后恢复原最小化态");
+        assert!(ops.actions.contains(&("set", 1, 0)));
+        assert!(ops.actions.contains(&("show", 10, SW_SHOWMINNOACTIVE_CMD)));
+    }
+
+    #[test]
+    fn p1_14_activation_failure_retries_failed_detach() {
+        let mut ops = FakeWindowOps::new();
+        ops.minimized = true;
+        ops.set_error = true;
+        ops.detach_ok = false;
+        let err = activate_window_with(10, &mut ops).expect_err("激活失败必须上报");
+        assert!(err.contains("SetForegroundWindow"), "{err}");
+        assert!(err.contains("解附着失败"), "{err}");
+        assert!(err.contains("重试解附着失败"), "{err}");
+        assert_eq!(ops.foreground, 1, "重试前仍须恢复原焦点");
+        assert!(ops.minimized, "重试前仍须恢复原最小化态");
+        assert_eq!(
+            ops.actions
+                .iter()
+                .filter(|action| action.0 == "detach")
+                .count(),
+            2,
+            "激活失败路径也应重试解附着"
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # dd-run 实施方案
 
-> **状态**：生效中 ｜ **版本**：v0.1.53 ｜ **最后更新**：2026-11-26
+> **状态**：生效中 ｜ **版本**：v0.1.60 ｜ **最后更新**：2026-11-27
 > **关联**：[protocol.md](./protocol.md) · [manifest-schema.md](./manifest-schema.md) · [extensions.md](./extensions.md) · [../cmdpal-platform-agnostic-design.md](../cmdpal-platform-agnostic-design.md)
 
 ---
@@ -37,7 +37,13 @@
 | N15 跨平台门控与刷新窗口修复 | ✅ 已提交 | 2026-11-25 `b8ecb2b` | 刷新判定纯函数化并平台化测试；宿主按最近聚合完成时刻对齐 Apps 枚举窗口；新增 3 条回归；766/0/7 | §3.1 / §7 |
 | Windows Release 工具链钉扎修复 | ✅ 已闭环 | 2026-11-26 `ef9e28b` / run `45738965580` | `package.sh` 遵循 `RUSTUP_TOOLCHAIN`；Node 测试隔离父进程环境，Windows Package toolchain selection 与 search conformance 实际执行并成功 | §2 / §7 |
 | P0/P1 收口批 | ✅ CI 门禁已通过 | 2026-11-26 `ef9e28b` / run `45738965580` | P0-1/P0-2/P1-1/P1-15 已销项；P1-14～P1-17 代码与回归完成，Windows/Linux/macOS/snapshot/audit 全绿，bench 按规则 skipped | §2 / §3.1 |
-| P1-2 发布链加固与候选构建 | 🟨 审计修复已落地，CI 候选待验证 | 2026-11-26（工作副本） | 构建/发布解耦为最终 draft/publish job，逐产物验 attestation；私钥最小作用域、zip 白名单、`.sig` 目录/symlink fail-closed 与临时密钥清理已修；本地候选验证通过，三平台 CI 候选待 secret | §2 / §3.1 |
+| P1-2 发布链加固与候选构建 | ✅ 已闭环 | 2026-11-26 `59c5b83` / run `45788821936` | 三平台候选全 success；四项 attestation、三件哈希、Windows 真钥验签/conformance/GUI 冒烟通过；publish job skipped，未公开 Release | §2 / §3.1 |
+| P1-3 A10 置顶导入往返 | ✅ 已闭环 | 2026-11-26（Computer Use + 隔离 APPDATA） | 同代候选导出→清空→两步导入→首屏复核通过；置顶/自定义命令/片段还原，7 项机器态保留；原实例与真实数据哈希恢复 | §2 / §7 |
+| P1-4 A12 真实 IME `?` 防误触 | ✅ 已闭环 | 2026-11-26（用户手动验收） | 真实中文 IME 组词态 `?` 零误触、不吞字、可正常上屏；非组词态 `?` 与 `Esc` 行为通过；原实例与真实数据哈希恢复 | §2 / §7 |
+| P1-5 A13 备份环 `bak.3` 挤出 | ✅ 已闭环 | 2026-11-26（Computer Use + 隔离 APPDATA） | 连续四次删除保存后 bak.1=[D4]、bak.2=[D3,D4]、bak.3=[D2,D3,D4]，最旧快照挤出且无 bak.4；原环境恢复 | §2 / §7 |
+| P1-6 A14 备份恢复按钮往返 | ✅ 已闭环 | 2026-11-26（Computer Use + 隔离 APPDATA） | 启动骤降 toast→两步恢复→重启复核通过；10 条命令/置顶/片段还原，7 项机器态保留；原环境恢复 | §2 / §7 |
+| P1-7/A19 窗口切换器 | 🟨 可自动化腿通过 | 2026-11-27（工作副本） | 修复 `AttachThreadInput` 线程附着方向；审核补齐恢复回滚、解附着重试与 PID 自身排除；窗口切换器 14/0、全仓 796/0/8；真实提权拒绝/toast 待人工 UAC | §2 / §3.1 / §7 |
+| P1-8/A20 片段导入往返 | ✅ 已闭环 | 2026-11-27（Computer Use + 隔离 APPDATA） | `59c5b83` 候选包导出→清空→两步导入→面板命中→Enter；剪贴板 28 个 Unicode 码位一致，8 项机器态保留；原文本与原实例恢复（Chromium 自定义剪贴板格式未序列化） | §2 / §7 |
 | P2-7 速查页键表补齐 | ✅ 已闭环 | 2026-11-26 `5db0492` / run `45738965580` | `Ctrl+Backspace` / `Right` 中英双语行、一致性回归与 CI 正典 `?` 页金图完成；金图 22,584 B，SHA256 `C82A14F4…5ED3` | §2 / §3.1 |
 
 ## 产物与分发（2026-11-23 实测，v0.3.0 发版件）
@@ -48,7 +54,7 @@
   - `dd-run-0.3.0-macos-aarch64.tar.gz` — **3,673,353 B**（sha256 `3c912346…5fa750fc`）
   - `SHA256SUMS.txt` — 291 B；**本机实测三件哈希逐条比对全中**，`gh attestation verify` 对 portable zip 通过（exit 0）——§3.3 端到端口径达成
 - ⚠️ **CI、本地默认工具链与打包工具链须分开标注**：本机默认实测为 `rustc 1.95.0`（MSVC 宿主，不用于 Windows GNU 出包）；`tools/package.sh` 缺省使用 `stable-x86_64-pc-windows-gnu`，Release 显式设置 `1.98.0-x86_64-pc-windows-gnu`。引用字节数时须注明来源与工具链；上列发布资产均标 CI 口径。
-- `dist/` 当前已清空；P1-2 审计修复后的本地无签名 Windows 候选（宿主 **9,276,928 B**，SHA256 `d0c100b4…e7c8ba`；zip **4,633,993 B**，SHA256 `146c57af…d936b2`；sidecar **859,136 B**）仅用于成员/哈希/conformance/GUI 冒烟验证，已隔离到 gitignored `target/acceptance/p1-2-audit-unsigned-candidate-20261126/`，不得作为开放腿交付件。错钥失败产物先写入 `dist/`、验签退出后未生成 zip/SUMS，随后人工隔离到 `target/acceptance/p1-2-audit-key-mismatch-20261126/`；正式交付仍须 P1-2 CI secret 生成的同代候选。
+- `dist/` 当前已清空；P1-2 审计修复后的本地无签名 Windows 候选（宿主 **9,276,928 B**，SHA256 `d0c100b4…e7c8ba`；zip **4,633,993 B**，SHA256 `146c57af…d936b2`；sidecar **859,136 B**）仅用于成员/哈希/conformance/GUI 冒烟验证，已隔离到 gitignored `target/acceptance/p1-2-audit-unsigned-candidate-20261126/`，不得作为开放腿交付件。错钥失败产物先写入 `dist/`、验签退出后未生成 zip/SUMS，随后人工隔离到 `target/acceptance/p1-2-audit-key-mismatch-20261126/`。**当前开放腿交付件**为 run `45788821936` 的 `59c5b83` 三平台候选：portable zip **4,634,598 B**（SHA256 `e80b21e4…d127`）、Linux **5,205,468 B**、macOS **3,682,524 B**；证据在 `target/acceptance/p1-2-ci-59c5b83-20261126/`。
 - **v0.3.0 历史开发工具（非当前 `dist/`）**：`dd-run-cli.exe` 1,415,168 B、`dd-ext-sample.exe` 452,608 B；当前 P1-2 候选 CLI 为 1,418,240 B，仅随 gitignored 验证目录保存。
 - ⚠️ **不存在 `dist/dd-run.exe`**：实际发版产物名为 `dist/dd-run-<ver>.exe`（crate 仍名 `dd-gui`，经 `[[bin]] name = "dd-run"` 产出 `dd-run-<ver>.exe`），`dist/dev/` 下两个为开发期产物。
 
@@ -875,9 +881,9 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **P1-16**：Esc 纳入捕获白名单，钩子与 egui 回落共用 `classify_capture_key`；裸 Esc 取消、Ctrl/Ctrl+Shift Esc 记候选、纯 Shift Esc 忽略。守卫注册/取消共用会话锁；钩子只解挂 TLS 中仍属于自己的句柄，检查 unhook 返回值并在终态清 sender/TID/active session，避免陈旧句柄误卸新钩子，新增 6 条回归。
 - **P1-17**：目标屏 `GetDpiForMonitor` 与当前窗口 ppp 分离换算；记忆位置超小屏明确回落居中；新增 `panel_last_pos_physical` 机器态字段，隐藏时同存逻辑/物理坐标，唤起优先用物理坐标选屏，避免重启后跨 DPI 误选。新增混合 DPI、负坐标副屏、超小屏、默认基线、跨 DPI 重启与主屏 API 测试 5 条。`windows-sys` 仅开 `Win32_UI_HiDpi` 特性位，Cargo.lock 零变化。
 - **验证**：fmt / Clippy `-D warnings` / `cargo test --workspace` **791 passed / 0 failed / 8 ignored**；Linux/macOS `--workspace --all-targets` check、release build、Node 4/4、`bash -n`、docscan 全通过。提交 `d11ea7c`、`5db0492`、`ef9e28b` 已推送；run `45738965580` 所有适用 job success，bench 按规则 skipped。未打候选包。
-- **残余风险**：① 签名校验后按路径重新打开 exe 的 TOCTOU；② Unix socket 删除前复查与 `remove_file` 之间仍存在同 UID 替换窗口。二者均需后续单列安全任务；③ P1-2 已在工作副本补正式发布缺钥失败与打包验签，但 CI secret 候选/provenance 尚未实跑，不能表述为发布链已闭环。
+- **残余风险**：① 签名校验后按路径重新打开 exe 的 TOCTOU；② Unix socket 删除前复查与 `remove_file` 之间仍存在同 UID 替换窗口。二者均需后续单列安全任务。P1-2 CI 候选/provenance 已实跑并闭环，正式 tag/Release 仍需维护者单独授权。
 
-### P1-2 发布链加固与候选构建（2026-11-26，审计修复后工作副本）
+### P1-2 发布链加固与候选构建（2026-11-26，已闭环）
 
 - **发布原子性**：`release`/`release-linux`/`release-macos` 只构建、attest、上传候选 artifact，不再直接 attach Release；`publish` job 依赖三平台全部成功，下载后逐产物执行 `gh attestation verify`（repo/workflow/commit/digest），生成并校验统一 `SHA256SUMS.txt`，先创建 draft，全部资产上传成功后才 `gh release edit --draft=false`。缺钥或任一平台失败不会产生公开 Release 副作用。
 - **私钥最小作用域**：`DDRUN_SIGN_KEY` 仅注入 Windows 密钥准备步骤与 publish 缺钥检查步骤；Linux/macOS/candidate-sums 不继承。构建/汇总 job 为 `contents: read`，仅 publish 为 `contents: write`；Windows 临时密钥文件由 `always()` 步骤删除，脚本自有 `mktemp` 文件仍由 EXIT trap 清理。
@@ -885,7 +891,46 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **打包边界**：`package.sh` 仅 Windows 分支准备密钥，构建前清空 `dist/`，`DDRUN_REQUIRE_ZIP=1` 时缺 PowerShell 直接失败；`portable_zip.ps1` 强制宿主/清单/sidecar 白名单，拒绝额外成员，存在 `.sig` 时必须经内置公钥验签。`.sig` 为目录或 symlink 时归 `Invalid`，不再回落 `Absent`。
 - **回归与本地验证**：Node **19/19**、Rust **792 passed / 0 failed / 8 ignored**、fmt/Clippy、Linux/macOS all-targets check、YAML/脚本结构全通过。无签名 Windows 候选 zip 恰 3 成员、无 `dev/`/旧 `.sig`，4 条 SHA256SUMS 全中，search conformance 与 5 秒 GUI 冒烟通过；额外成员被拒绝且原 zip 不变，v0.3.0 有效 `.sig` 可直接打包并验签。宿主 9,276,928 B / zip 4,633,993 B / sidecar 859,136 B。
 - **签名阻断**：本地环境密钥与内置公钥不匹配，错误签名在 zip 前被拒绝，未生成 zip/SUMS；失败产物随后隔离到 `target/acceptance/p1-2-audit-key-mismatch-20261126/`。无签名验证候选隔离在 `target/acceptance/p1-2-audit-unsigned-candidate-20261126/`，`dist/` 已清空。
-- **剩余**：推送后运行 Release `workflow_dispatch`，由 CI secret 生成三平台候选（Windows 含 `.sig`），验证 provenance、成员、SHA256SUMS、签名与冒烟；P1-2 在完成前保持开放。
+- **CI 候选与验收**：run `45788821936` 对 `59c5b83` 执行 `workflow_dispatch`，三平台构建与 candidate-sums 全 success，publish job skipped；下载后三件 SHA256SUMS 全中，四项产物 attestation 均绑定 release workflow、source digest 与 GitHub-hosted runner。Windows zip 4 名成员（宿主 9,281,024 B / manifest 421 B / `.sig` 298 B / sidecar 859,648 B），真钥验签、search conformance 87 ms、5 秒 GUI 存活与热键首屏冒烟通过。未创建 tag/Release，未公开追加资产；正式发布决策保留给维护者。
+
+### P1-3 A10 置顶导入往返（2026-11-26，已闭环）
+
+- **环境与夹具**：P1-2 同代候选 `59c5b83`，隔离 APPDATA；两条自定义命令、两个置顶键、一条多行片段；机器态哨兵覆盖尺寸、逻辑/物理位置、全局热键与命令热键。
+- **结果**：设置页导出成功；清空业务数据后重启，点击“导入并覆盖”→“确认导入”，toast 与日志 `设置备份已导入并应用` 同时确认；首屏“置顶”组两条命令按原序恢复。`custom_commands`/`pinned_keys`/`snippets` 与导出物一致，七项机器态全部保留本机哨兵。
+- **证据与清理**：`target/acceptance/p1-2-a10-59c5b83-20261126/`；候选已关闭，原 `dd-run-0.3.0.exe` 恢复，真实 config/usage/history/trust/备份环哈希不变。
+
+### P1-4 A12 真实 IME `?` 防误触（2026-11-26，已闭环）
+
+- **环境**：P1-2 同代候选 `59c5b83`，全新隔离 APPDATA，候选 PID `18468`；真实中文输入法与物理键盘手动验收。
+- **结果**：用户确认 IME 组词态按 `?` 未打开速查页、按键未被吞、IME 行为正常且中文可正常上屏；非组词态按 `?` 打开速查页，`Esc` 返回首屏。
+- **证据与清理**：`target/acceptance/a12-59c5b83-20261126/`；候选已关闭，原 `dd-run-0.3.0.exe` 恢复，真实 config/usage/history/trust/备份环哈希不变。
+
+### P1-5 A13 备份环 `bak.3` 挤出（2026-11-26，已闭环）
+
+- **环境与操作**：P1-2 同代候选 `59c5b83`，隔离 APPDATA 预置 D1–D4 四条自定义命令并清空备份环；设置页逐次删除 D1、D2、D3、D4 且每次保存。
+- **结果**：最终 `config.json=[]`，`bak.1=[D4]`、`bak.2=[D3,D4]`、`bak.3=[D2,D3,D4]`；最旧 `[D1,D2,D3,D4]` 快照被挤出，无 `bak.4`。
+- **证据与清理**：`target/acceptance/a13-59c5b83-20261126/`；候选已关闭，原 `dd-run-0.3.0.exe` 恢复，真实 config/usage/history/trust/备份环哈希不变。
+
+### P1-6 A14 备份恢复按钮往返（2026-11-26，已闭环）
+
+- **环境与夹具**：P1-2 同代候选 `59c5b83`，隔离 APPDATA；当前 1 条自定义命令、`bak.1` 10 条，机器态哨兵覆盖尺寸、逻辑/物理位置、全局热键与命令热键，备份内机器态取不同值。
+- **结果**：启动日志与 toast 截图确认骤降；设置页“从上次备份恢复”→“确认恢复？”成功，toast 与日志确认恢复；10 条命令、置顶、片段还原，7 项机器态保留；重启后配置逐字节一致。
+- **证据与清理**：`target/acceptance/a14-59c5b83-20261126/`；候选已关闭，原 `dd-run-0.3.0.exe` 恢复，真实 config/usage/history/trust/备份环哈希不变。
+
+### P1-7/A19 窗口切换器线程附着修复与可自动化验收（2026-11-27，提权实机保留）
+
+- **根因与修复**：真机普通窗口切换失败，Win32 探针证明 `AttachThreadInput(original_tid, target_tid)` 无法建立前台切换条件；改为 `AttachThreadInput(current_tid, original_tid)`，所有成功/失败/重试解附着路径同步使用该线程对。新增 `p1_19_activation_attaches_caller_to_original_foreground_thread`，Red 阶段实际记录 `[(10,20),(10,20)]`，修复后为 `[(30,10),(30,10)]`。
+- **审核补缺（2026-11-27）**：新增恢复后不可见回滚、激活失败解附着重试、PID 自身排除三条回归并先红后绿；自身排除在 PID 未知时按安全策略拒绝放行，进程名 `dd-run` 前缀继续排除其它实例。
+- **真机结果**：普通 HWND `4524958` 与最小化 HWND `4065834` 恢复后均成为前台；拼音 `zxh` 命中中文标题并切换成功。空查询聚合、Windows 扩展停用/启用、自身排除通过；失败回滚覆盖焦点未切换、拒绝、恢复后不可见、解附着失败与回滚失败。
+- **验证**：窗口切换器 **14 passed / 0 failed**；全仓 **796 passed / 0 failed / 8 ignored**；fmt、Clippy `-D warnings`、debug 回归通过；本次未复跑 release 构建。
+- **保留与清理**：本机无高完整性可见窗口，且不能自动确认 UAC，真实提权拒绝/toast 未执行，P1-7/P1-14 不销项。证据在 `target/acceptance/a19-59c5b83-20261126/`，对应 `59c5b83` 基线工作副本 `target/debug/dd-run.exe`，不是 P1-2 候选包；debug 验收实例与测试窗口已清理，原实例 PID `420` 恢复，真实数据哈希不变。后续白帧仅影响截图，未归因为 A19 回归。
+
+### P1-8/A20 片段导入往返（2026-11-27，已闭环）
+
+- **夹具**：P1-2 候选 `59c5b83`，隔离 APPDATA 预置多行 canary 片段与 8 项机器态哨兵。
+- **往返**：设置页导出→关闭候选→清空 `snippets`→重启→“导入并覆盖”→“确认导入”；日志“设置备份已导入并应用”，片段重新出现在设置页。
+- **面板与剪贴板**：查询 `a20canary` 命中“片段”组，Enter 后写入剪贴板；原文与剪贴板均为 28 个 Unicode 码位，含中文、LF 与 tab。
+- **清理与证据**：原剪贴板文本、候选 PID `11696`/`14744` 当前均不存在，原版进程 PID `5052` 当前响应（11:20 进程快照）；Chromium 自定义剪贴板格式未序列化。证据：`target/acceptance/a20-59c5b83-20261127/evidence/verification-summary.json`。
 
 ### P2-7 速查页键表补齐（2026-11-26，已闭环）
 
@@ -992,6 +1037,9 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-26 | **791** | +1 passed / +1 ignored：P2-7 速查页补 `Ctrl+Backspace` / `Right` 中英双语行与消费清单一致性回归；新增 `?` 页快照测试。CI run `45736967383` 生成正典 `help_page.png`（22,584 B，SHA256 `C82A14F4…5ED3`），既有六图哈希一致；run `45738965580` 的 7/7 阻塞比对与三平台门禁全绿。全仓 **791 passed / 0 failed / 8 ignored**，fmt / clippy `-D warnings` 全通过；Node 工具链父环境设置/不设置均 **4/4** | ✅ 已推送（`ef9e28b`，CI 全绿） |
 | 2026-11-26 | **791**（无测试数变化） | P1-2 发布链加固：候选 artifact、逐 job attestation、正式发布缺钥失败、打包清场/验签/SHA256SUMS；Node **11/11**，YAML/脚本检查通过。无签名 Windows 候选三成员、4 条哈希、search conformance 与 5 秒 GUI 冒烟通过；本地环境密钥与内置公钥不匹配，正式三平台签名候选与 provenance 待 CI secret | 🟨 工作副本 |
 | 2026-11-26 | **792** | +1：`.sig` 目录判 Invalid；P1-2 审计修复新增 Unix symlink 回归（Windows 不编译计数）、Node **19/19**、发布原子性/私钥作用域/attestation 核验/zip 白名单/临时密钥清理边界回归。无签名候选与错钥阻断、额外成员拒绝、有效 `.sig` 直打包实测通过 | 🟨 工作副本 |
+| 2026-11-26 | **792**（无测试数变化） | P1-2 run `45788821936` 三平台候选/provenance/哈希/真钥验签/conformance/GUI 冒烟通过；P1-3 A10 Computer Use 隔离导出→清空→两步导入→首屏复核通过，机器态保留且原环境恢复 | ✅ 候选与真机验收闭环 |
+| 2026-11-27 | **793** | +1：A19 真机抓出 `AttachThreadInput` 线程附着方向错误，改为当前调用线程→原前台窗口线程；新增回归 Red→Green。普通/最小化、拼音、空查询、停用/启用、自身排除通过，窗口切换器 11/0；真实提权 toast 待人工 UAC | 🟨 工作副本（可自动化腿通过） |
+| 2026-11-27 | **796** | +3：A19/P1-14 审核补缺——恢复后不可见回滚、激活失败解附着重试、PID 自身排除；窗口切换器 14/0，真实提权 toast 仍待人工 UAC | 🟨 工作副本（未提交） |
 
 **两条使用注意**：① `crates/dd-host/tests/roundtrip*.rs` 在 `dd-ext-sample.exe` **未构建时会打印 SKIP 并 return**（计入 passed），故凡涉及协议/扩展行为，先 `cargo build -p dd-ext-sample` 再跑；② 「三关全绿」与 CI 四关**均为 debug profile**，`#[cfg(debug_assertions)]` 类 release-only 编译错误检不到 —— 交付/发布前必须实跑 `cargo build --release`（见 §7 构建环境记档与 `CHANGELOG` 的 release 阻塞条目）。
 
@@ -1061,7 +1109,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **图标与字体优化 I1/I2/F1/F2**：✅ 已关闭（2026-09-12）。I3 未做。详情见 [`icons-typography-plan.md`](./icons-typography-plan.md)。
 - **遗留项**：见 §6.1 台账——L1/L2/L3/L4/L5/L6/L7/L8/L9/L10 全部 ✅ 销项，无开放项。
 - **版本与发版**：crates 版本 `dd-gui`/`dd-host`/`dd-ext`/`dd-ext-sample`/`dd-run-cli` = **0.3.0**，`dd-protocol` = **1.0.0**；已发布 tag `v0.1.0`、`v0.1.1`、`v0.2.0`、`v0.2.1`、**`v0.3.0`（2026-11-23，三平台产物 + SHA256SUMS + build provenance 端到端验证通过）**，分支 `main`。
-- **当前开放项（2026-11-26 回写）**：以 [未完善事项清单 v1.41](./未完善事项清单-2026-10-25.md) §1.1 为唯一执行入口，共 **P0 0 / P1 15 / P2 11**。P0-1/P0-2/P1-1/P1-15/P2-7 已闭环；P1 = P1-2 发布链审计修复已落地但正式三平台候选待 CI、P1-14/P1-16/P1-17 已落地代码的真机复核、平台 5 条与 ALTRun 部分 6 组；P2 = bench/frecency、frecency 埋点、方案级补证、A16 恢复子腿、search 特殊分支、发布说明同步、O15/O16。正式真机计数仍为 **5 + 6 + 0**；条件保留 2 项与远期搁置 2 类不计入任务。最新 main CI run `45741225796` 所有适用 job success，Package toolchain selection 与 search conformance 实际执行，bench 按规则 skipped。**已闭环**：S-01…S-12、R1–R26 代码与可做真机腿、F1–F11、严审 P1–P8 与 UI-1~UI-7、O1–O14 代码项、refactor 批次 A–E、fuzz 七夜、v0.3.0 发版链验证、N15/Ctrl+Backspace/O15 审计修复。
+- **当前开放项（2026-11-27 回写）**：以 [未完善事项清单 v1.48](./未完善事项清单-2026-10-25.md) §1.1 为唯一执行入口，共 **20 条执行任务登记（P0 0 / P1 9 / P2 11）**。P0-1/P0-2/P1-1/P1-2/P1-3/P1-4/P1-5/P1-6/P1-8/P1-15/P2-7 已闭环；P1 = A19 一组 ALTRun 部分验收、P1-14/P1-16/P1-17 已落地代码的真机复核、平台 5 条；P2 = bench/frecency、frecency 埋点、方案级补证、A16 恢复子腿、search 特殊分支、发布说明同步、O15/O16。正式真机计数仍为 **5 + 1 + 0**；条件保留 2 项与远期搁置 2 类不计入任务。最新已提交 main CI run `45771350915` 所有适用 job success，Package toolchain selection 与 search conformance 实际执行，bench 按规则 skipped；当前 A19 审核修复仍在工作副本，未包含在该 run。**已闭环**：S-01…S-12、R1–R26 代码与可做真机腿、F1–F11、严审 P1–P8 与 UI-1~UI-7、O1–O14 代码项、refactor 批次 A–E、fuzz 七夜、v0.3.0 发版链验证、P1-2 三平台候选、P1-3 A10 隔离导入往返、P1-4 A12 真实 IME 手动验收、P1-5 A13 备份环挤出、P1-6 A14 备份恢复、P1-8 A20 片段导入往返。
 
 ---
 
@@ -1222,5 +1270,12 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-26 | **Unix 不可覆盖重命名兼容**：runner 文件系统不支持 `RENAME_NOREPLACE` 时回退 `hard_link + remove_file`，保持目标已存在即失败与源删除失败回滚；Linux/macOS CI socket 回归通过 | ✅ 已推送（`ef9e28b`） |
 | 2026-11-26 | **P1-2 发布链加固**：三平台候选 artifact、逐 job attestation、正式发布缺钥失败、打包清场/验签/SHA256SUMS 落地；本地无签名 Windows 候选验证通过，正式签名候选待 CI secret | 🟨 工作副本 |
 | 2026-11-26 | **P1-2 审计修复**：构建/公开发布解耦为 draft/publish，逐产物验 attestation；私钥最小作用域、zip 白名单、`.sig` 目录/symlink fail-closed 与临时密钥清理补齐，Node 19/19、Rust 792/0/8 | 🟨 工作副本 |
+| 2026-11-26 | **P1-2 候选闭环**：run `45788821936` 三平台 candidate 全 success，四项 attestation、三件哈希、Windows 真钥验签/conformance/GUI 冒烟通过；publish skipped，未公开 Release | ✅ 已闭环 |
+| 2026-11-26 | **P1-3 A10 闭环**：同代候选隔离导出→清空业务数据→两步导入→置顶首屏复核通过；7 项机器态保留，日志有导入成功记录；原实例与真实数据哈希恢复 | ✅ 已闭环 |
+| 2026-11-26 | **P1-4 A12 闭环**：用户真实中文 IME 手动确认组词态 `?` 零误触、不吞字、可正常上屏；非组词态 `?` 打开速查页、`Esc` 返回通过；候选与原实例切换完成，真实数据哈希不变 | ✅ 已闭环 |
+| 2026-11-26 | **P1-5 A13 闭环**：隔离候选连续四次删除自定义命令，最终 bak.1=[D4]、bak.2=[D3,D4]、bak.3=[D2,D3,D4]，最旧快照挤出且无 bak.4；原实例与真实数据哈希恢复 | ✅ 已闭环 |
+| 2026-11-26 | **P1-6 A14 闭环**：隔离候选完成启动骤降 toast→两步备份恢复→重启复核；10 条命令/置顶/片段还原，7 项机器态保留，原实例与真实数据哈希恢复 | ✅ 已闭环 |
+| 2026-11-27 | **A19/P1-14 审核补缺**：恢复后不可见回滚、激活失败解附着重试、PID 自身排除三项 TDD 落地；窗口切换器 14/0、Rust 796/0/8，fmt/Clippy 通过；证据口径为 `59c5b83` 基线工作副本 debug 构建，真实提权 toast 待人工 UAC | 🟨 工作副本 |
+| 2026-11-27 | **P1-8/A20 闭环**：`59c5b83` 候选包隔离 APPDATA 完成片段导出→清空→两步导入→面板命中→Enter；剪贴板 28 个 Unicode 码位一致，8 项机器态保留；原文本、原实例与真实数据哈希恢复 | ✅ 已闭环 |
 
 > 构建环境记档：本机 windows-gnu 链接需补 `as.exe`（与 dlltool 同目录）与 `libshlwapi.a`（2026-09-03 修复）；跑测试前须 `export APPDATA`（否则 apps 图标抽取测试必失败，见 CHANGELOG）。

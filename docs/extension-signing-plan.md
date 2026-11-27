@@ -1,6 +1,6 @@
 # dd-run 扩展签名立项与选型（O14 / F12）
 
-> **状态**：已落地（P0-2 已销项；P1-2 审计修复已落地，CI 候选待验证） ｜ **版本**：v1.11 ｜ **三批次与密钥仪式已实施**——批次一验签分支（`63750f1`）、批次二签发 CLI 与 `package.sh` 钩子、批次三设置页告警 + `manifest-schema` §9 + `audit` S-12；CI 自动签发已实证，**v0.2.1 真实发行包内 `.sig` 经 `--verify-ext-sig` 真公钥校验 exit 0**；2026-11-25 首方 sidecar 用户 Deny 优先已修复并以 54 组合矩阵销项 ｜ **最后更新**：2026-11-26 ｜ **输入**：《O9–O14 优化方向规划》O14 节 · 修复实施方案 **F12 纲要** · `dd-host/src/trust.rs`（S-05 / R-12 / D2 源码级核对）· security-audit §4.4.2「明确不做①」
+> **状态**：已落地（P0-2 与 P1-2 已销项；三平台 CI 候选、provenance 与真钥验签通过） ｜ **版本**：v1.12 ｜ **三批次与密钥仪式已实施**——批次一验签分支（`63750f1`）、批次二签发 CLI 与 `package.sh` 钩子、批次三设置页告警 + `manifest-schema` §9 + `audit` S-12；CI 自动签发已实证，**v0.2.1 真实发行包内 `.sig` 经 `--verify-ext-sig` 真公钥校验 exit 0**；2026-11-25 首方 sidecar 用户 Deny 优先已修复并以 54 组合矩阵销项 ｜ **最后更新**：2026-11-26 ｜ **输入**：《O9–O14 优化方向规划》O14 节 · 修复实施方案 **F12 纲要** · `dd-host/src/trust.rs`（S-05 / R-12 / D2 源码级核对）· security-audit §4.4.2「明确不做①」
 > **定位**：本文是 **F12 的立项载体**；动机、边界取证、选型决策表与验收框架保留，三批次与 P0-2 Deny 优先级均已收口。
 > **立项判据**（沿用 future-features-plan §1 硬判据）：**可行**（零冻结契约改动 / 有既有代码惯例可复用 / 依赖克制 / 可通过单测与真机走查验收）× **无冲突**（不与协议 v1.0 冻结、README 非目标、在途项、已证伪项冲突）。逐项核查见 §2。
 
@@ -113,7 +113,7 @@ dist/
 5. 非 Windows：验签路径编译并单测通过（D2 缺口收口项）；真机腿随 O6；
 6. 升级重钉窗口闭合：带旧 `.sig` 的新版 sidecar 被拒（签名与内置公钥/捆绑锚不符）；
 7. 用户 Deny 优先：Valid 签名下同哈希 `Blocked`、变哈希 `Pending`，且不静默重钉覆盖拒绝；
-8. 验签后执行绑定同一文件对象尚未实现，路径重开 TOCTOU 作为残余风险单列；P1-2 审计修复已把公开发布收敛到最终 draft/publish job，私钥仅 Windows/publish，candidate 自动核验 build attestation；`.sig` 为目录或 symlink 时归 `Invalid`，zip 成员白名单与直打包验签已落地，CI secret 三平台候选仍待实跑。
+8. 验签后执行绑定同一文件对象尚未实现，路径重开 TOCTOU 作为残余风险单列；P1-2 已把公开发布收敛到最终 draft/publish job，私钥仅 Windows/publish；run `45788821936` 的 `59c5b83` 三平台候选全 success，四项 attestation、三件哈希、Windows `.sig` 真钥验签、zip 白名单、conformance 与 GUI 冒烟通过，publish job skipped 且未公开 Release。
 
 ## 7. 明确不做（防错漏 / 防冲突）
 
@@ -157,3 +157,4 @@ dist/
 | v1.9 | 2026-11-25 | 审计口径修正：补空钉扎版本 fail-closed 回归；披露删签名回落、台账丢失 Deny 失效与验签后路径 TOCTOU；发布缺钥加固明确归 P1-2。全仓 790/0/7、Node 4/4 |
 | v1.10 | 2026-11-26 | P1-2 发布链加固：正式发布缺钥失败、打包前清场、签发后默认内置公钥验签、SHA256SUMS 与三平台候选 artifact/attestation 落地；本地环境密钥与内置公钥不匹配，正式 CI 签名候选待验证 |
 | v1.11 | 2026-11-26 | P1-2 审计修复：构建与公开发布解耦为 draft/publish，逐产物验 attestation；私钥最小作用域、zip 白名单、`.sig` 目录/symlink 归 Invalid、临时密钥清理与边界回归补齐 |
+| v1.12 | 2026-11-26 | P1-2 闭环：run `45788821936` 三平台候选全 success，四项 attestation、三件哈希、Windows 真钥验签/conformance/GUI 冒烟通过；未公开 Release |
