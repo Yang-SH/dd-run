@@ -13,7 +13,7 @@
 //! 3. **数据**：预发一条**完整** `AggregatePayload`（聚合已完成语义），
 //!    避免 Loading 转圈等逐帧变化；列表内容为固定夹具项。
 //!
-//! 出图 / 更新金图（**必须带 `-- --ignored`**：七测试已标 `#[ignore]`，
+//! 出图 / 更新金图（**必须带 `-- --ignored`**：十测试已标 `#[ignore]`，
 //! 不加则不会执行）：
 //! `UPDATE_SNAPSHOTS=1 cargo test -p dd-gui --lib snapshot -- --ignored`；
 //! 快照文件在 `crates/dd-gui/tests/snapshots/`（kittest 默认位置）。
@@ -80,6 +80,8 @@ fn snapshot_app_with(
 
     let settings = Settings {
         theme,
+        // 快照固定布局，不继承产品默认隐藏 Apps 的首屏过滤。
+        open_view: crate::settings::OpenView::All,
         ui_animations: false,
         ..Settings::default()
     };
@@ -165,6 +167,7 @@ fn snapshot_harness(
 fn snapshot_empty_query_dark() {
     let mut harness = snapshot_harness(egui::Theme::Dark, fixture_items(), |_| {});
     harness.run();
+    assert_eq!(harness.state().view.stack.root().list.visible_count(), 2);
     harness.snapshot("empty_query_dark");
 }
 
@@ -174,6 +177,7 @@ fn snapshot_empty_query_dark() {
 fn snapshot_empty_query_light() {
     let mut harness = snapshot_harness(egui::Theme::Light, fixture_items(), |_| {});
     harness.run();
+    assert_eq!(harness.state().view.stack.root().list.visible_count(), 2);
     harness.snapshot("empty_query_light");
 }
 
@@ -198,10 +202,12 @@ fn fixture_results() -> Vec<PanelItem> {
 fn snapshot_results_selected() {
     let mut harness = snapshot_harness(egui::Theme::Dark, fixture_results(), |_| {});
     harness.run(); // 首帧：消费 payload，Root 列表落地
+    assert_eq!(harness.state().view.stack.root().list.visible_count(), 5);
     let app = harness.state_mut();
     let root = app.view.stack.root_mut();
     root.list.move_down();
     root.list.move_down();
+    assert_eq!(root.list.selected_index(), Some(2));
     harness.run(); // 次帧：中段选中态渲染
     harness.snapshot("results_selected");
 }
@@ -315,4 +321,105 @@ fn snapshot_help_page() {
         .set_selected(selected);
     harness.run();
     harness.snapshot("help_page");
+}
+
+#[test]
+#[ignore = "需 GPU/wgpu 适配器，由 CI snapshot job 显式运行（-- --ignored）"]
+fn snapshot_n6_title_highlight() {
+    let mut harness = snapshot_harness(egui::Theme::Dark, fixture_results(), |_| {});
+    harness.run();
+    harness
+        .state_mut()
+        .view
+        .stack
+        .root_mut()
+        .list
+        .set_query("cal");
+    harness.run();
+
+    let root = harness.state().view.stack.root();
+    assert_eq!(root.list.query(), "cal");
+    assert_eq!(root.list.filtered().count(), 1);
+    assert_eq!(root.list.title_highlight(0), &[0, 1, 2]);
+    harness.snapshot("n6_title_highlight");
+}
+
+fn fixture_window_items() -> Vec<PanelItem> {
+    ["Notepad - note.txt", "Explorer - Projects", "Terminal"]
+        .into_iter()
+        .enumerate()
+        .map(|(idx, title)| {
+            let cmd = dd_protocol::model::CommandItem {
+                id: format!("window-{idx}"),
+                title: title.to_string(),
+                subtitle: Some(format!("process{idx}.exe")),
+                icon: None,
+                section: None,
+                tags: None,
+                details: None,
+                text_to_suggest: None,
+                more_commands: None,
+                command: CommandRef::Invoke,
+            };
+            crate::aggregator::to_panel_item(
+                &cmd,
+                "com.ddrun.windows",
+                "Window",
+                crate::settings::Lang::EnUs,
+            )
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "需 GPU/wgpu 适配器，由 CI snapshot job 显式运行（-- --ignored）"]
+fn snapshot_n16_window_category() {
+    let items = fixture_window_items();
+    assert!(items.iter().all(|item| {
+        item.ext_id == "com.ddrun.windows"
+            && item.result_category.as_deref() == Some("Windows")
+            && item.subtitle.ends_with(".exe")
+    }));
+    let mut harness = snapshot_harness(egui::Theme::Dark, items, |_| {});
+    harness.run();
+    assert_eq!(harness.state().view.stack.root().list.visible_count(), 3);
+    harness.snapshot("n16_window_category");
+}
+
+#[test]
+#[ignore = "需 GPU/wgpu 适配器，由 CI snapshot job 显式运行（-- --ignored）"]
+fn snapshot_n19_invalid_direct_marker() {
+    let missing = std::env::temp_dir().join(format!(
+        "ddrun-p2-4-missing-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let items = crate::aggregator::custom_command_items(
+        &[
+            crate::settings::CustomCommand {
+                title: "Missing tool".to_string(),
+                keyword: "missing".to_string(),
+                kind: crate::settings::CustomCommandKind::Path,
+                target: missing.to_string_lossy().into_owned(),
+            },
+            crate::settings::CustomCommand {
+                title: "Valid tool".to_string(),
+                keyword: "valid".to_string(),
+                kind: crate::settings::CustomCommandKind::Path,
+                target: std::env::temp_dir().to_string_lossy().into_owned(),
+            },
+        ],
+        crate::settings::Lang::EnUs,
+    );
+    assert!(items[0].tags.iter().any(|tag| tag == "invalid"));
+    assert!(items[0].subtitle.starts_with("Path not found "));
+    assert!(!items[1].tags.iter().any(|tag| tag == "invalid"));
+
+    let mut harness = snapshot_harness(egui::Theme::Dark, items, |_| {});
+    harness.run();
+    assert_eq!(harness.state().view.stack.root().list.visible_count(), 2);
+    harness.snapshot("n19_invalid_direct_marker");
 }

@@ -251,7 +251,14 @@ fn invalid_direct_trail(item: &PanelItem) -> Option<String> {
     if item.id.starts_with(crate::aggregator::CUSTOM_ITEM_PREFIX)
         && item.tags.iter().any(|t| t == "invalid")
     {
-        item.subtitle.split_once(' ').map(|(p, _)| p.to_string())
+        [crate::settings::Lang::ZhCn, crate::settings::Lang::EnUs]
+            .into_iter()
+            .find_map(|lang| {
+                let prefix = crate::text::t(lang, "n19.path_missing");
+                item.subtitle
+                    .starts_with(prefix)
+                    .then(|| prefix.to_string())
+            })
     } else {
         None
     }
@@ -512,6 +519,12 @@ mod b4_tests {
             invalid_direct_trail(&item).as_deref(),
             Some("路径不存在"),
             "首段 = 数据层已本地化前缀"
+        );
+        item.subtitle = r"Path not found: C:\x.txt".into();
+        assert_eq!(
+            invalid_direct_trail(&item).as_deref(),
+            Some("Path not found"),
+            "英文前缀含空格，不应被截断为 Path"
         );
         // 非直达行（无 custom: 前缀）→ None
         item.id = "app:4".into();

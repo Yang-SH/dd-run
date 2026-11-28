@@ -502,7 +502,7 @@ pub(crate) fn context_menu_rows_with_pin(
         .as_deref()
         .or_else(|| path_like(&item.subtitle).map(|_| "文件"));
     match category {
-        Some("应用") => {
+        Some("应用") | Some("Apps") => {
             // N13：屏蔽此应用**不依赖路径数据**（N2 屏蔽名单按显示名片段匹配
             // ——无路径 subtitle 的应用行同样可屏蔽），置菜单尾部独立分隔组；
             // 仅 apps 扩展的行提供（防御类别映射未来变更）。
@@ -569,7 +569,7 @@ pub(crate) fn context_menu_rows_with_pin(
                 },
             }));
         }
-        Some("网页") => {
+        Some("网页") | Some("Web") => {
             if let Some(url) = url_like(&item.subtitle) {
                 rows.push(CtxRow::Separator);
                 rows.push(CtxRow::Entry(CtxEntry {
@@ -690,6 +690,29 @@ mod tests {
     }
 
     #[test]
+    fn ctx_menu_english_app_gets_hide_app() {
+        let item = ctx_item("Apps", r"C:\Windows\System32\notepad.exe");
+        let rows = context_menu_rows(Lang::EnUs, &item);
+        assert_eq!(
+            entry_labels(&rows),
+            vec![
+                "Open app",
+                "Run as administrator",
+                "Open file location",
+                "Copy path",
+                "Hide this app"
+            ]
+        );
+        assert!(matches!(
+            &rows[rows.len() - 1],
+            CtxRow::Entry(CtxEntry {
+                action: CtxAction::HideApp { title },
+                ..
+            }) if title == "app.1"
+        ));
+    }
+
+    #[test]
     fn ctx_menu_gates_secondary_actions_on_data_availability() {
         // subtitle 无路径形态（如无目标路径的项）→ 路径型动作不出现；
         // N13 屏蔽动作不依赖路径数据，仍然提供
@@ -757,6 +780,21 @@ mod tests {
             vec!["打开网页", "复制链接", "存为自定义命令"]
         );
         assert!(matches!(rows[rows.len() - 3], CtxRow::Separator));
+        let mut item = ctx_item("Web", "https://example.com/search?q=dd");
+        item.ext_id = "com.ddrun.websearch".to_string();
+        let rows = context_menu_rows(Lang::EnUs, &item);
+        assert_eq!(
+            entry_labels(&rows),
+            vec!["Open web", "Copy link", "Save as custom command"]
+        );
+        assert!(matches!(
+            &rows[rows.len() - 1],
+            CtxRow::Entry(CtxEntry {
+                action: CtxAction::SaveAsCommand { target, kind, .. },
+                ..
+            }) if target == "https://example.com/search?q=dd"
+                && *kind == crate::settings::CustomCommandKind::Url
+        ));
         let mut item = ctx_item("网页", "输入关键词后在浏览器中搜索");
         item.ext_id = "com.ddrun.websearch".to_string();
         assert_eq!(

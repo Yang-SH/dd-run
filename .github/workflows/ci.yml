@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      update_snapshots:
+        description: "Update missing or failing P2-4 golden PNGs (logs base64; does not commit files)"
+        type: boolean
+        default: false
 
 env:
   CARGO_INCREMENTAL: "0"
@@ -128,7 +134,7 @@ jobs:
         run: node tools/docscan.mjs
 
       - name: Node tool tests
-        run: node --test tools/package-toolchain.test.mjs tools/gen-winget-manifest.test.mjs tools/frecency-observation.test.mjs tools/frecency-observation-path.test.mjs
+        run: node --test tools/package-toolchain.test.mjs tools/gen-winget-manifest.test.mjs tools/frecency-observation.test.mjs tools/frecency-observation-path.test.mjs tools/ci-snapshot-workflow.test.mjs
 
       # 加固⑤ 补挂（2026-11-22）：search sidecar 的 conformance 腿。search 是独立
       # sidecar（不在 builtin_specs，不能走 in-process），须先装配扩展目录：拷清单
@@ -259,6 +265,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 30
     env:
+      UPDATE_SNAPSHOTS: ${{ inputs.update_snapshots && '1' || '0' }}
       # 同 check（windows-gnu）：覆盖仓库 rust-toolchain.toml；钉 1.98.0 理由
       # 见 check job env 注记（1.95.0/1.99.1 的 rust-mingw dlltool 需外部
       # 汇编器且 self-contained 不含 as.exe，1.98.0 自足）。
@@ -313,16 +320,40 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
-      # 金图正典 = CI runner（2026-10-31 迁移记档）：GH Windows 镜像 10-25
-      # 轮换后 WARP 文字光栅化漂移，与 10-25 金图 ~700-9900 像素/图失配
-      # （本机对旧金图 6/6 全绿 = 漂移在 runner 侧；windows-2022/latest 同款
-      # = 钉扎不成立；kittest max_failed_pixels 文档红线弃用）。现行金图 =
-      # R9（run 41157013020）于本 job 重生成后入库；新金图重生成流程 =
-      # 临时换 UPDATE_SNAPSHOTS=1 + base64 落日志回传（28ce0b6 先例）→
-      # 解码入库 → 还原本步。本机 opt-in 比对失配属已知环境差异（测试模块
-      # 头注记记档），护栏职责由本 job 独担。
+      # 金图正典 = CI runner（2026-10-31 迁移记档）：GH Windows 镜像轮换后
+      # WARP 文字光栅化会漂移，本机 opt-in 比对失配属已知环境差异，护栏职责
+      # 由本 job 独担。P2-4 新图可经 update_snapshots dispatch 生成；首次 PR
+      # 缺图时也会生成 .new.png 并回传，但该轮保持失败，解码入库后才可比对。
+      - name: Check P2-4 golden files
+        id: p2_4_goldens
+        if: inputs.update_snapshots != true
+        shell: pwsh
+        run: |
+          $names = @('n6_title_highlight', 'n16_window_category', 'n19_invalid_direct_marker')
+          $missing = @($names | Where-Object { -not (Test-Path "crates/dd-gui/tests/snapshots/$_.png") })
+          $value = "missing=$($missing.Count -gt 0)"
+          $value.ToLowerInvariant() | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($missing) { Write-Host "Missing P2-4 golden PNGs: $($missing -join ', '). The failed snapshot step will emit .new.png candidates; decode and commit them as canonical PNGs." }
+
       - name: Snapshot tests (golden comparison)
         run: cargo test -p dd-gui --lib snapshot -- --ignored
+
+      - name: Emit P2-4 golden PNG candidates as base64
+        if: always() && (inputs.update_snapshots == true || steps.p2_4_goldens.outputs.missing == 'true')
+        shell: pwsh
+        run: |
+          $extension = if ($env:UPDATE_SNAPSHOTS -eq '1') { 'png' } else { 'new.png' }
+          $names = @('n6_title_highlight', 'n16_window_category', 'n19_invalid_direct_marker')
+          foreach ($name in $names) {
+            $path = "crates/dd-gui/tests/snapshots/$name.$extension"
+            if ($extension -eq 'new.png' -and -not (Test-Path $path)) {
+              $path = "crates/dd-gui/tests/snapshots/$name.png"
+            }
+            if (-not (Test-Path $path)) { throw "Snapshot generation did not produce $path" }
+            Write-Host "P2_4_GOLDEN_BEGIN:$name"
+            Write-Host ([Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path $path))))
+            Write-Host "P2_4_GOLDEN_END:$name"
+          }
 
   # §4.5（dd-run-改进分析.md）：性能趋势回归——PR base 与 head 各跑一遍
   # criterion bench（fast 参数压时长），共享 CARGO_TARGET_DIR 后用

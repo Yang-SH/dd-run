@@ -129,9 +129,14 @@ pub enum EmptyQueryView {
     /// 全部项（旧行为）。
     #[default]
     All,
-    /// 隐藏「应用」类项（`result_category == "应用"`，来自 Apps 扩展的
-    /// 应用本体/lnk 项）；输入查询时应用仍参与模糊匹配。
+    /// 隐藏 Apps 扩展项（`ext_id == "com.ddrun.apps"`，类别标签兼容中英文）；
+    /// 输入查询时应用仍参与模糊匹配。
     WithoutApps,
+}
+
+fn is_app_item(item: &PanelItem) -> bool {
+    item.ext_id == "com.ddrun.apps"
+        || matches!(item.result_category.as_deref(), Some("应用" | "Apps"))
 }
 
 /// 过滤后列表中当前选中的索引。
@@ -585,8 +590,7 @@ impl PanelState {
                 .filter(|&i| self.apps_shown(i))
                 .filter(|&i| self.steam_shown(i))
                 .filter(|&i| {
-                    self.empty_view != EmptyQueryView::WithoutApps
-                        || self.items[i].result_category.as_deref() != Some("应用")
+                    self.empty_view != EmptyQueryView::WithoutApps || !is_app_item(&self.items[i])
                 })
                 .collect();
             // §5.1 frecency：使用计数降序**稳定**排序——未使用项（count=0）
@@ -667,7 +671,7 @@ impl PanelState {
 
     /// 第 `i` 项是否受「搜索应用」开关排除（关 = 隐藏「应用」类项）。
     fn apps_shown(&self, i: usize) -> bool {
-        !self.apps_hidden || self.items[i].result_category.as_deref() != Some("应用")
+        !self.apps_hidden || !is_app_item(&self.items[i])
     }
 
     /// 第 `i` 项是否受「搜索 Steam 游戏」开关排除（关 = 隐藏带 `"steam"`
@@ -905,6 +909,35 @@ mod tests {
         assert_eq!(s.visible_count(), 2, "重新开启后空查询恢复全量");
         s.set_query("7-zip");
         assert_eq!(s.visible_count(), 1, "重新开启后应用恢复参与匹配");
+    }
+
+    #[test]
+    fn english_apps_follow_app_visibility_settings() {
+        let mut app = PanelItem::new("7-Zip File Manager");
+        app.ext_id = "com.ddrun.apps".into();
+        app.result_category = Some("Apps".into());
+        let mut calc = PanelItem::new("= Expression");
+        calc.ext_id = "com.ddrun.calc".into();
+        calc.result_category = Some("Command".into());
+        let items = vec![app, calc];
+
+        let mut s = PanelState::with_empty_view(items.clone(), EmptyQueryView::WithoutApps);
+        assert_eq!(s.visible_count(), 1, "英文 Apps 应在空查询默认视图中隐藏");
+        s.set_query("7-zip");
+        assert_eq!(s.visible_count(), 1, "英文 Apps 应参与关键词查询");
+
+        let mut s = PanelState::new(items);
+        s.set_apps_hidden(true);
+        assert_eq!(s.visible_count(), 1, "关闭搜索应用后空查询应排除英文 Apps");
+        s.set_query("7-zip");
+        assert_eq!(
+            s.visible_count(),
+            0,
+            "关闭搜索应用后关键词查询应排除英文 Apps"
+        );
+        s.set_apps_hidden(false);
+        s.set_query("7-zip");
+        assert_eq!(s.visible_count(), 1, "重新开启搜索应用后英文 Apps 应恢复");
     }
 
     #[test]
