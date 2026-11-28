@@ -127,8 +127,8 @@ jobs:
       - name: Docs consistency (docscan)
         run: node tools/docscan.mjs
 
-      - name: Package toolchain selection
-        run: node --test tools/package-toolchain.test.mjs
+      - name: Node tool tests
+        run: node --test tools/package-toolchain.test.mjs tools/gen-winget-manifest.test.mjs tools/frecency-observation.test.mjs tools/frecency-observation-path.test.mjs
 
       # 加固⑤ 补挂（2026-11-22）：search sidecar 的 conformance 腿。search 是独立
       # sidecar（不在 builtin_specs，不能走 in-process），须先装配扩展目录：拷清单

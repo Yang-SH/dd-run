@@ -4,10 +4,20 @@
 
 ## [Unreleased]
 
+### P2 收口批：bench 复评、主链补证与发布说明（2026-11-27）
+
+- **P2-5**：P1-2 候选隔离 APPDATA 完成 Recent 文件 Enter 与文本片段主链；片段写入后剪贴板序列号变化，记事本 `Ctrl+V` 往返按换行归一后 28 个 Unicode 码位与原文一致，原剪贴板文本恢复。
+- **P2-6**：隔离 PATH 使用失败桩副本构造“IPC 探活真、查询失败、es 不可达”；连续 3 次 `ipc->es` 非空 error 后释放 client，下一次查询恢复 `channel=ipc` 并返回 30 条真实结果。真实 `es.exe` 未修改，Everything 桌面实例恢复。
+- **P2-12 / A16**：隔离 APPDATA 恢复失效 path 的 canary 文件，日志出现“重新聚合首屏”，右列红字消失并恢复“直达”，无手动重启；原实例与真实数据哈希恢复。
+- **P2-1**：复核 6 个 PR / 30 组 bench 中位数，绝对偏差 p50 0.7%、p90 3.0%、p95 5.2%、最大 6.6%，最大正向退化 +5.2%；因 `main` 分支保护 API 返回 404，继续保留 `continue-on-error` 观察。
+- **P2-8**：发布说明内置扩展数 5→7，sidecar 清单提示由已移除的 `f ` 前缀改为 `Ctrl+F`，新增防漂移回归；Node **20/20**、`bash -n` 通过。清单字节变化后的新 `.sig` 真钥验签仍待 CI。
+- **P2-2**：新增 frecency JSONL 汇总工具与 10 项 Node 回归（tools 全量 **32/32**，已纳入 CI `Node tool tests`），完成字段统一为 `min_days_complete`；`05225b3` 同代 release 候选在隔离 APPDATA 启动并写入首日真实样本，七日观测时钟开始，任务未销项。
+- **剩余口径**：未完善事项清单升 v1.52，剩余 **16 条执行任务（P0 0 / P1 9 / P2 7）**；P2-2 七日观测进行中，P2-3/P2-4 方案级补证、P2-8 签名复验与 O15/O16 按前置继续推进。
+
 ### P2-11 frecency 观测埋点（2026-11-27）
 
 - 新增默认关闭的 `DDRUN_FRECENCY_OBSERVE=1` 本地观测：Root 空查询激活前采集可见 Top5 与实际选中项，追加 `frecency-observations.jsonl`；分母为样本记录数，分子为 `hit=true` 记录数，Top5 构成与逐日样本量可由本地记录重算。
-- 3 条 TDD 回归覆盖环境开关、Top5 第 5/6 项边界、Root/空查询门控、JSONL 追加及逐日/构成重算；Rust **799 passed / 0 failed / 8 ignored**，fmt 与 Clippy `-D warnings` 通过。数据仅本地、不上传；P2-2 七天观测仍待执行。
+- 3 条 TDD 回归覆盖环境开关、Top5 第 5/6 项边界、Root/空查询门控、JSONL 追加及逐日/构成重算；Rust **799 passed / 0 failed / 8 ignored**，fmt 与 Clippy `-D warnings` 通过。数据仅本地、不上传；P2-2 七日观测已启动，待连续七个自然日样本齐全。
 - 核对修复：纯空白查询按空查询计入；测试态禁用观测落盘；JSONL 写入移到命令分派之后，避免慢盘延迟激活。
 
 ### P1-2 发布链加固与候选构建（2026-11-26）

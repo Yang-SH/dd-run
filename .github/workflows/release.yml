@@ -383,7 +383,7 @@ jobs:
 
           **本次亮点（发版时人工更新）**
 
-          - 解压后直接运行 `dd-run-<版本>.exe`（单文件，5 个内置扩展以 in-process 方式内置于宿主进程，无安装器）
+          - 解压后直接运行 `dd-run-<版本>.exe`（单文件，7 个内置扩展以 in-process 方式内置于宿主进程，无安装器）
           - `extensions.d/` 为文件搜索扩展 sidecar：与 exe 保持相对位置即可被自动发现（需本机装有 [Everything](https://www.voidtools.com/)）
           - 数据目录：`%APPDATA%\dd-run\`（设置 / 扩展清单 / 缓存 / 日志）；开机自启在应用内设置页开启
           - 完整变更台账见仓库 [CHANGELOG.md](https://github.com/Yang-SH/dd-run/blob/main/CHANGELOG.md)

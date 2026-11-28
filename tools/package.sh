@@ -142,7 +142,7 @@ dd-run ${VER} (${TAG}) — portable single-file build
   （config.json 设置 / usage.json 使用频次 / extensions.d/ 扩展 / cache/ 缓存 / logs/ 运行日志与 panic 取证）
 
 说明：
-  - 5 个内置扩展（apps/calc/system/websearch/shell）in-process 内置于宿主
+  - 7 个内置扩展（apps/bookmarks/calc/system/websearch/shell/windows；windows 仅 Windows）in-process 内置于宿主
     进程，单文件即全部；第三方扩展放数据目录 extensions.d/ 即被发现。
   - 字体：界面文字使用系统字体（不内嵌）。中文显示需系统装有 CJK 字体
     （Debian/Ubuntu：fonts-noto-cjk；macOS 系统自带苹方）；缺失时拉丁

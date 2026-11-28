@@ -1,6 +1,6 @@
 # dd-run 实施方案
 
-> **状态**：生效中 ｜ **版本**：v0.1.62 ｜ **最后更新**：2026-11-27
+> **状态**：生效中 ｜ **版本**：v0.1.65 ｜ **最后更新**：2026-11-27
 > **关联**：[protocol.md](./protocol.md) · [manifest-schema.md](./manifest-schema.md) · [extensions.md](./extensions.md) · [../cmdpal-platform-agnostic-design.md](../cmdpal-platform-agnostic-design.md)
 
 ---
@@ -45,7 +45,13 @@
 | P1-7/A19 窗口切换器 | 🟨 可自动化腿通过 | 2026-11-27（工作副本） | 修复 `AttachThreadInput` 线程附着方向；审核补齐恢复回滚、解附着重试与 PID 自身排除；窗口切换器 14/0、全仓 796/0/8；真实提权拒绝/toast 待人工 UAC | §2 / §3.1 / §7 |
 | P1-8/A20 片段导入往返 | ✅ 已闭环 | 2026-11-27（Computer Use + 隔离 APPDATA） | `59c5b83` 候选包导出→清空→两步导入→面板命中→Enter；剪贴板 28 个 Unicode 码位一致，8 项机器态保留；原文本与原实例恢复（Chromium 自定义剪贴板格式未序列化） | §2 / §7 |
 | P2-7 速查页键表补齐 | ✅ 已闭环 | 2026-11-26 `5db0492` / run `45738965580` | `Ctrl+Backspace` / `Right` 中英双语行、一致性回归与 CI 正典 `?` 页金图完成；金图 22,584 B，SHA256 `C82A14F4…5ED3` | §2 / §3.1 |
-| P2-11 frecency 观测埋点 | ✅ 已落地 | 2026-11-27（工作副本） | 默认关闭的本地 JSONL 记录 Root 空查询 Top5、实际命中项与样本量；核对修复纯空白查询、测试隔离与分派后写入，Rust 799/0/8；P2-2 七天观测待执行 | §2 / §3.1 |
+| P2-11 frecency 观测埋点 | ✅ 已落地 | 2026-11-27（工作副本） | 默认关闭的本地 JSONL 记录 Root 空查询 Top5、实际命中项与样本量；核对修复纯空白查询、测试隔离与分派后写入，Rust 799/0/8；P2-2 七日观测已启动 | §2 / §3.1 |
+| P2-2 frecency 一周观测 | 🟨 已启动 | 2026-11-27（隔离 APPDATA） | 新增 JSONL 汇总工具与 10 项 Node 回归（tools 全量 32/32）；`05225b3` 同代 release 候选 PID 8176 已写入首日真实样本，待连续 7 个自然日后重算 | §2 / §3.1 |
+| P2-1 bench 趋势复评 | 🟨 继续观察 | 2026-11-27 | 6 个 PR / 30 组中位数绝对偏差 p50 0.7%、p90 3.0%、p95 5.2%、最大 6.6%；main 分支保护 API 404，转阻塞前置未满足 | §2 / §3.1 |
+| P2-5 ALTRun N11/N18 主链 | ✅ 已闭环 | 2026-11-27（P1-2 候选 + 隔离 APPDATA） | Recent Enter 打开 canary；片段写入后剪贴板序列号变化，记事本 Ctrl+V 往返 28 个 Unicode 码位一致，原剪贴板文本恢复 | §2 |
+| P2-6 search 特殊失败分支 | ✅ 已闭环 | 2026-11-27（隔离 PATH 失败桩） | 三次 `ipc->es` 非空 error 后释放 client；下一次查询恢复 `channel=ipc` 并返回 30 条真实结果 | §2 / search 验收报告 |
+| P2-8 发布说明同步 | 🟨 源码完成 | 2026-11-27（工作副本） | 发布说明 5→7、sidecar 提示 Ctrl+F、防漂移回归 Node 20/20；新 `.sig` 真钥验签待 CI | §2 |
+| P2-12 A16 恢复子腿 | ✅ 已闭环 | 2026-11-27（隔离 APPDATA） | 恢复 canary 后日志出现「重新聚合首屏」，红字消失且右列恢复「直达」，无手动重启；原环境恢复 | §2 |
 
 ## 产物与分发（2026-11-23 实测，v0.3.0 发版件）
 
@@ -945,7 +951,24 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **口径与实现**：`DDRUN_FRECENCY_OBSERVE=1` 显式启用；激活前采集 Root 空查询可见 Top5 与实际选中项，追加本地 `frecency-observations.jsonl`。分母为记录数，分子为 `hit=true` 记录数，Top5 构成由 `top5` 键频重算；默认关闭且无网络上传。
 - **回归与验证**：3 条 TDD 测试覆盖环境开关、Top5 第 5/6 项边界、Root/空查询门控、JSONL 追加及逐日/构成重算；fmt / Clippy `-D warnings` / workspace **799 passed / 0 failed / 8 ignored**。
 - **核对修复**：纯空白查询与空查询同样计入；测试态禁用观测落盘；JSONL 写入移到命令分派之后，避免慢盘延迟激活。
-- **后续**：P2-2 七天观测仍待执行；排序仍只用 `count`，`last_ts` 的 recency 衰减不在本批启用。权威字段与公式见 [未完善事项清单](./未完善事项清单-2026-10-25.md) §4.3。
+- **后续**：P2-2 七日观测已启动，待连续 7 个自然日样本齐全后重算；排序仍只用 `count`，`last_ts` 的 recency 衰减不在本批启用。权威字段与公式见 [未完善事项清单](./未完善事项清单-2026-10-25.md) §4.3。
+
+### P2-2 frecency 观测启动与汇总工具（2026-11-27，进行中）
+
+- **工具**：新增 `tools/frecency-observation.mjs`，读取本地 JSONL 并输出逐日样本量、Top5 构成、命中率、连续天数完成判定与 JSON 结果；完成字段统一为 `min_days_complete`，与 `--min-days` 语义一致。10 项 Node 回归覆盖坏行、JSONL 字段契约、真实日历日期、连续七天判定、阈值结论、CLI 严格参数校验、空路径拒绝与跨平台默认路径，已纳入 CI `Node tool tests`，Node 合计 **32/32**，Rust **799/0/8** 守恒。
+- **候选与隔离**：从 `05225b3` 构建 release 宿主与 sidecar，使用隔离 APPDATA 与 `DDRUN_FRECENCY_OBSERVE=1` 启动（PID 8176）。首次复制误取旧代际 `target/<triple>/release` 产物，二进制符号核对后改取宿主目标实际输出的 `target/release`；真实面板激活写入首日 1 条样本，Top5 命中且排名 1/1182。
+- **证据与后续**：`target/acceptance/p2-2-frecency-20261127/` 保存候选哈希、PID、会话元数据与初始汇总；连续 7 个自然日均有样本后运行 `node tools/frecency-observation.mjs <jsonl> --json` 形成启用/不启用结论。任务未销项。
+
+### P2 收口批：bench 复评、主链补证与发布说明（2026-11-27）
+
+- **P2-1**：复核 6 个 PR run 的 30 组 base/head 中位数，绝对偏差 p50 **0.7%**、p90 **3.0%**、p95 **5.2%**、最大 **6.6%**，最大正向退化 **+5.2%**；两组 GPU bench 因 Linux 无 wgpu 适配器持续跳过。`main` 分支保护 API 返回 404，故继续保留 `continue-on-error`，不声称已转阻塞。
+- **P2-5**：P1-2 候选隔离 APPDATA 完成 Recent lnk Enter 与片段主链。片段写入后剪贴板序列号 **1656→1661**；记事本 Ctrl+V 后 Select-All/Copy 往返，按换行归一后 **28 个 Unicode 码位**与原文一致；原剪贴板文本哈希恢复。
+- **P2-6**：隔离 PATH 用 `where.exe` 副本作必失败 `es.exe` 桩。Everything 重启后连续三次 `kind=error` / `channel=ipc->es`，日志确认释放 client；下一次查询恢复 `channel=ipc`、30 条真实结果。真实 `es.exe` 未修改，桌面实例恢复。
+- **P2-8**：`package.sh` / `release.yml` 内置扩展数 5→7，sidecar 清单提示改 `Ctrl+F`，新增防漂移回归；Node **20/20**、`bash -n` 通过。清单字节变化后的新 `.sig` 仍待 CI 真钥签发验签。
+- **P2-12**：隔离 APPDATA 恢复失效 path 的 canary 文件，日志出现「重新聚合首屏」，右列红字消失并恢复「直达」；无手动重启，真实数据哈希不变。
+- **证据**：`target/acceptance/p2-5-mainchain-20261127/`、`target/acceptance/p2-6-search-failure-20261127/`、`target/acceptance/p2-12-a16-20261127/`。
+
+---
 
 ## 3. 验收映射总表
 
@@ -1050,6 +1073,8 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-27 | **796** | +3：A19/P1-14 审核补缺——恢复后不可见回滚、激活失败解附着重试、PID 自身排除；窗口切换器 14/0，真实提权 toast 仍待人工 UAC | 🟨 工作副本（未提交） |
 | 2026-11-27 | **799** | +3：P2-11 frecency 观测埋点——默认关闭的本地 JSONL、Top5 分子/分母、实际命中项与样本量；Root/空查询门控、第 5/6 项边界、追加与逐日/构成重算回归 | 🟨 工作副本（P2-2 待观测） |
 | 2026-11-27 | **799**（无测试数变化） | P2-11 核对修复：纯空白查询计入、测试态不落盘、命令分派后写入；既有回归扩展断言，Rust 799/0/8 守恒 | 🟨 工作副本 |
+| 2026-11-27 | **799**（无 Rust 测试数变化） | P2-1 6 PR/30 组 bench 复评；P2-5/P2-6/P2-12 隔离验收闭环；P2-8 发布说明与 sidecar 提示同步，Node **20/20** | 🟨 工作副本（P2-1/P2-8 余外部前置） |
+| 2026-11-27 | **799**（无 Rust 测试数变化） | P2-2 新增 frecency JSONL 汇总工具与 10 项 Node 回归，Node **32/32**；`05225b3` 同代 release 候选在隔离 APPDATA 启动并写入首日真实样本，七日观测进行中 | 🟨 工作副本（P2-2 待七日数据） |
 
 **两条使用注意**：① `crates/dd-host/tests/roundtrip*.rs` 在 `dd-ext-sample.exe` **未构建时会打印 SKIP 并 return**（计入 passed），故凡涉及协议/扩展行为，先 `cargo build -p dd-ext-sample` 再跑；② 「三关全绿」与 CI 四关**均为 debug profile**，`#[cfg(debug_assertions)]` 类 release-only 编译错误检不到 —— 交付/发布前必须实跑 `cargo build --release`（见 §7 构建环境记档与 `CHANGELOG` 的 release 阻塞条目）。
 
@@ -1119,7 +1144,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **图标与字体优化 I1/I2/F1/F2**：✅ 已关闭（2026-09-12）。I3 未做。详情见 [`icons-typography-plan.md`](./icons-typography-plan.md)。
 - **遗留项**：见 §6.1 台账——L1/L2/L3/L4/L5/L6/L7/L8/L9/L10 全部 ✅ 销项，无开放项。
 - **版本与发版**：crates 版本 `dd-gui`/`dd-host`/`dd-ext`/`dd-ext-sample`/`dd-run-cli` = **0.3.0**，`dd-protocol` = **1.0.0**；已发布 tag `v0.1.0`、`v0.1.1`、`v0.2.0`、`v0.2.1`、**`v0.3.0`（2026-11-23，三平台产物 + SHA256SUMS + build provenance 端到端验证通过）**，分支 `main`。
-- **当前开放项（2026-11-27 回写）**：以 [未完善事项清单 v1.48](./未完善事项清单-2026-10-25.md) §1.1 为唯一执行入口，共 **20 条执行任务登记（P0 0 / P1 9 / P2 11）**。P0-1/P0-2/P1-1/P1-2/P1-3/P1-4/P1-5/P1-6/P1-8/P1-15/P2-7 已闭环；P1 = A19 一组 ALTRun 部分验收、P1-14/P1-16/P1-17 已落地代码的真机复核、平台 5 条；P2 = bench/frecency、frecency 埋点、方案级补证、A16 恢复子腿、search 特殊分支、发布说明同步、O15/O16。正式真机计数仍为 **5 + 1 + 0**；条件保留 2 项与远期搁置 2 类不计入任务。最新已提交 main CI run `45771350915` 所有适用 job success，Package toolchain selection 与 search conformance 实际执行，bench 按规则 skipped；当前 A19 审核修复仍在工作副本，未包含在该 run。**已闭环**：S-01…S-12、R1–R26 代码与可做真机腿、F1–F11、严审 P1–P8 与 UI-1~UI-7、O1–O14 代码项、refactor 批次 A–E、fuzz 七夜、v0.3.0 发版链验证、P1-2 三平台候选、P1-3 A10 隔离导入往返、P1-4 A12 真实 IME 手动验收、P1-5 A13 备份环挤出、P1-6 A14 备份恢复、P1-8 A20 片段导入往返。
+- **当前开放项（2026-11-27 回写）**：以 [未完善事项清单 v1.52](./未完善事项清单-2026-10-25.md) §1.1 为唯一执行入口，共 **16 条执行任务登记（P0 0 / P1 9 / P2 7）**。P0-1/P0-2/P1-1/P1-2/P1-3/P1-4/P1-5/P1-6/P1-8/P1-15/P2-5/P2-6/P2-7/P2-11/P2-12 已闭环；P1 = ALTRun 正式部分验收 1（P1-7/A19，与 P1-14 共用 UAC 提权余腿）+ 代码前置真机复核 3（P1-14/P1-16/P1-17）+ 平台外部腿 5（P1-9/P1-10/P1-11/P1-12/P1-13）；P2 = bench/frecency 观测 2 + ALTRun 方案级补证 2 + 发布说明同步 1 + O15/O16 尾部 2。正式真机计数仍为 **5 + 1 + 0**；条件保留 2 项与远期搁置 2 类不计入任务。最新已提交 main CI run `45771350915` 所有适用 job success，Package toolchain selection 与 search conformance 实际执行，bench 按规则 skipped；当前 P2-2 汇总工具与发布说明改动仍在工作副本，未包含在该 run。**已闭环**：S-01…S-12、R1–R26 代码与可做真机腿、F1–F11、严审 P1–P8 与 UI-1~UI-7、O1–O14 代码项、refactor 批次 A–E、fuzz 七夜、v0.3.0 发版链验证、P1-2 三平台候选、P1-3 A10 隔离导入往返、P1-4 A12 真实 IME 手动验收、P1-5 A13 备份环挤出、P1-6 A14 备份恢复、P1-8 A20 片段导入往返、P2-5/P2-6/P2-11/P2-12。
 
 ---
 
@@ -1289,5 +1314,6 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-27 | **P1-8/A20 闭环**：`59c5b83` 候选包隔离 APPDATA 完成片段导出→清空→两步导入→面板命中→Enter；剪贴板 28 个 Unicode 码位一致，8 项机器态保留；原文本、原实例与真实数据哈希恢复 | ✅ 已闭环 |
 | 2026-11-27 | **P2-11 frecency 观测埋点**：`DDRUN_FRECENCY_OBSERVE=1` 启用本地 JSONL，记录 Root 空查询可见 Top5、实际选中项、排名与样本量；分母/分子/构成可重算，默认关闭、无上传。3 条 TDD 回归，Rust **799/0/8**；P2-2 七天观测保留 | 🟨 工作副本 |
 | 2026-11-27 | **P2-11 核对修复**：纯空白查询按空查询计入；测试态禁用观测落盘；写入移到命令分派之后；P2-2 前置收紧为 P1-2 之后且含 P2-11 的同代包 | 🟨 工作副本 |
+| 2026-11-27 | **P2-2 观测启动**：新增 JSONL 汇总工具与 10 项 Node 回归（tools 全量 32/32）；`05225b3` 同代 release 候选以隔离 APPDATA 启动，首日真实样本落盘；七日时钟开始，任务未销项 | 🟨 进行中 |
 
 > 构建环境记档：本机 windows-gnu 链接需补 `as.exe`（与 dlltool 同目录）与 `libshlwapi.a`（2026-09-03 修复）；跑测试前须 `export APPDATA`（否则 apps 图标抽取测试必失败，见 CHANGELOG）。
