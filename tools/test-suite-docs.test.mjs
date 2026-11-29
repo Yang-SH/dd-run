@@ -37,6 +37,20 @@ test("writeTestingDoc round-trips through checkTestingDoc", () => {
   }
 });
 
+test("checkTestingDoc accepts CRLF checkouts without ignoring content drift", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ddrun-testing-doc-crlf-"));
+  try {
+    const path = join(dir, "testing.md");
+    writeTestingDoc(path, suite);
+    writeFileSync(path, readFileSync(path, "utf8").replace(/\n/g, "\r\n"));
+    assert.equal(checkTestingDoc(path, suite), true);
+    writeFileSync(path, `${readFileSync(path, "utf8")}\r\nstale\r\n`);
+    assert.equal(checkTestingDoc(path, suite), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("checkTestingDoc detects stale generated content", () => {
   const dir = mkdtempSync(join(tmpdir(), "ddrun-testing-doc-stale-"));
   try {
@@ -49,15 +63,15 @@ test("checkTestingDoc detects stale generated content", () => {
   }
 });
 
-test("P2-4 documentation distinguishes local HEAD from unpushed work", () => {
+test("P2-4 documentation records pushed code and pending CI goldens", () => {
   const implementation = readFileSync(join(root, "docs/implementation.md"), "utf8");
   const implementationSection = implementation.slice(
     implementation.indexOf("### P2-4 三类快照测试"),
     implementation.indexOf("### P2-3 N13/N15"),
   );
   assert.match(implementationSection, /c0aaa0d/);
-  assert.match(implementationSection, /尚未推送/);
-  assert.doesNotMatch(implementationSection, /未提交\/推送/);
+  assert.match(implementationSection, /已随 `216f131` 推送/);
+  assert.doesNotMatch(implementationSection, /尚未推送/);
 
   const checklist = readFileSync(join(root, "docs/未完善事项清单-2026-10-25.md"), "utf8");
   const checklistSection = checklist.slice(
@@ -65,12 +79,12 @@ test("P2-4 documentation distinguishes local HEAD from unpushed work", () => {
     checklist.indexOf("### 3.16 P2-3"),
   );
   assert.match(checklistSection, /c0aaa0d/);
-  assert.match(checklistSection, /尚未推送/);
-  assert.doesNotMatch(checklistSection, /未提交\/推送/);
+  assert.match(checklistSection, /已随 `216f131` 推送/);
+  assert.doesNotMatch(checklistSection, /尚未推送/);
 
   const index = readFileSync(join(root, "docs/INDEX.md"), "utf8");
-  assert.match(checklist, /\*\*版本\*\*：v1\.59/);
-  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.59/);
+  assert.match(checklist, /\*\*版本\*\*：v1\.60/);
+  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.60/);
 });
 
 test("quality suite gates the generated testing document", () => {

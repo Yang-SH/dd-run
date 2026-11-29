@@ -332,7 +332,7 @@ function renderTestingDoc(suite) {
   return [
     "# 测试集使用指南",
     "",
-    "> 状态：生效中 ｜ 版本：v1.0 ｜ 最后更新：2026-11-29",
+    "> 状态：生效中 ｜ 版本：v1.1 ｜ 最后更新：2026-11-29",
     "> 关联：[CONTRIBUTING.md](../CONTRIBUTING.md) · [INDEX.md](./INDEX.md) · [suite.json](../tests/suite.json)",
     "",
     renderGeneratedBlock(suite),
@@ -342,7 +342,9 @@ function renderTestingDoc(suite) {
 
 export function checkTestingDoc(filePath, suite) {
   if (!existsSync(filePath)) return false;
-  return readFileSync(filePath, "utf8") === renderTestingDoc(suite);
+  const actual = readFileSync(filePath, "utf8").replace(/\r\n/g, "\n");
+  const expected = renderTestingDoc(suite).replace(/\r\n/g, "\n");
+  return actual === expected;
 }
 
 export function writeTestingDoc(filePath, suite) {

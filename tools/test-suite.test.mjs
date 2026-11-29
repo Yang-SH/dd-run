@@ -27,6 +27,7 @@ import {
 const root = join(fileURLToPath(new URL("..", import.meta.url)));
 const suitePath = join(root, "tests", "suite.json");
 const runnerUrl = pathToFileURL(join(root, "tools", "test-suite.mjs")).href;
+const hostPlatform = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
 
 function runIsolatedRunner(source, timeoutMs = 5000) {
   const dir = mkdtempSync(join(tmpdir(), "ddrun-suite-isolated-"));
@@ -1066,7 +1067,7 @@ test("CLI artifacts identify the exact commit, tree, and dirty state", () => {
     assert.equal(summary.commit, git("rev-parse", "HEAD"));
     assert.equal(summary.tree, git("rev-parse", "HEAD^{tree}"));
     assert.equal(summary.dirty, git("status", "--porcelain=v1", "--untracked-files=normal").length > 0);
-    assert.equal(summary.hostPlatform, process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux");
+    assert.equal(summary.hostPlatform, hostPlatform);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1225,9 +1226,9 @@ test("CLI run rejects side effects before execution with configuration exit code
   const result = spawnSync(process.execPath, [
     join(root, "tools", "test-suite.mjs"),
     "run",
-    "search-acceptance",
+    "release",
     "--platform",
-    "windows",
+    hostPlatform,
   ], { encoding: "utf8" });
   assert.equal(result.status, 2, result.stderr);
   assert.match(result.stderr, /side.?effects/i);
@@ -1283,7 +1284,7 @@ test("CLI runtime output failures are invalid with exit code 1", () => {
       "run",
       "node-tools",
       "--platform",
-      "windows",
+      hostPlatform,
       "--artifacts-dir",
       file,
     ], { encoding: "utf8" });

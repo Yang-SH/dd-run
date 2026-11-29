@@ -1,6 +1,6 @@
 # 测试集使用指南
 
-> 状态：生效中 ｜ 版本：v1.0 ｜ 最后更新：2026-11-29
+> 状态：生效中 ｜ 版本：v1.1 ｜ 最后更新：2026-11-29
 > 关联：[CONTRIBUTING.md](../CONTRIBUTING.md) · [INDEX.md](./INDEX.md) · [suite.json](../tests/suite.json)
 
 <!-- BEGIN GENERATED TEST SUITE -->

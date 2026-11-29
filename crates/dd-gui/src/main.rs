@@ -971,9 +971,13 @@ mod tests {
 
         let mut acquired = 0;
         let mut already_running = 0;
+        let mut listeners = Vec::new();
         for _ in 0..N {
             match rx.recv().expect("收到并发结果") {
-                Ok(()) => acquired += 1,
+                Ok(listener) => {
+                    acquired += 1;
+                    listeners.push(listener);
+                }
                 Err(UnixAcquireError::AlreadyRunning) => already_running += 1,
                 other => panic!("不应出现不安全路径或 IO 降级：{other:?}"),
             }

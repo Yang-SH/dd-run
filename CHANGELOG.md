@@ -11,7 +11,14 @@
 - 新增 `docs/testing.md` 生成视图，并更新 CONTRIBUTING、README 与 INDEX；`docs --check` 纳入 quality 门禁。
 - 审计余项收口：拒绝锁目录等同或包含产物目录；manual 套件返回 `MANUAL`；Unix integration 显式构建 `dd-ext-sample`；Unix 失败注解移到 integration 之后；snapshot dispatch 明示会执行全部 10 条快照；P2-4 文档区分本地 HEAD 已提交与尚未推送。
 - 复核修复：Windows CLI integration 固定 gnu 工具链；POSIX 运行期持续追踪 detached 后代、以继承运行标记识别 reparent 后代，Linux 使用 `/proc` 精确进程身份，进程表不可用时显式报告未验证清理；acceptance 非 Windows 返回不适用，JUnit 清理 XML 非字符，本地无 CI 时 provenance 一致性置空。
-- 验证：Rust **801 passed / 0 failed / 11 ignored**（SKIP 0），Node **117 passed / 5 skipped**（5 条 POSIX 专属回归），quality/core/CLI integration 均通过；UTF-8 stdout/stderr 跨块解码与 POSIX detached 后代清理已补回归；visual 本机比对 **0/10**（3 张缺 CI 正典、7 张既有本机失配，既有 diff/new 与测前备份哈希一致），三张新候选留档 `target/acceptance/visual-candidates-20261128/`，测试前快照目录已恢复；显式执行的可选套件失败不再被误报为 `OBSERVED/0`，产物记录同源 commit/tree/dirty/hostPlatform，CI SHA 单列 ciCommit 与 provenanceMatches，并生成 `SHA256SUMS`，拒绝与宿主错配的平台命令执行；目录锁改为原子创建、未知即占用，仅按自身 runId 清理，不再递归删除未知锁；超时与 SIGINT/SIGTERM 走有界清理并取消后续套件；未提交。
+- 验证：Rust **801 passed / 0 failed / 11 ignored**（SKIP 0），Node **117 passed / 5 skipped**（5 条 POSIX 专属回归），quality/core/CLI integration 均通过；UTF-8 stdout/stderr 跨块解码与 POSIX detached 后代清理已补回归；visual 本机比对 **0/10**（3 张缺 CI 正典、7 张既有本机失配，既有 diff/new 与测前备份哈希一致），三张新候选留档 `target/acceptance/visual-candidates-20261128/`，测试前快照目录已恢复；显式执行的可选套件失败不再被误报为 `OBSERVED/0`，产物记录同源 commit/tree/dirty/hostPlatform，CI SHA 单列 ciCommit 与 provenanceMatches，并生成 `SHA256SUMS`，拒绝与宿主错配的平台命令执行；目录锁改为原子创建、未知即占用，仅按自身 runId 清理，不再递归删除未知锁；超时与 SIGINT/SIGTERM 走有界清理并取消后续套件；统一测试集已随 `216f131` 推送，首轮 CI run `46220832531` 暴露跨平台回归，修复记录见下。
+
+### CI 跨平台回归修复（2026-11-29）
+
+- Windows `docs --check` 归一化 CRLF/LF 后比较，避免 checkout 行尾差异误报，同时继续拒绝真实内容漂移。
+- Linux runner 回归测试改用宿主平台与全平台 side-effect 套件，不再硬编码 Windows 参数。
+- macOS 单实例并发测试持有成功 listener 至断言结束，避免首个 listener 提前释放造成二次放行。
+- 首轮 CI：dependencies 与三平台 quality 通过；snapshot 既有 7/10 通过，N6/N16/N19 缺正典并回传候选；本地 fmt/Clippy `-D warnings`、Rust **801/0/11**、Node **118 passed / 5 skipped** 与 docscan 均通过；修复后 CI 复跑待确认。
 
 ### P2 收口批：bench 复评、主链补证与发布说明（2026-11-27）
 
