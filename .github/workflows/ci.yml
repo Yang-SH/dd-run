@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       update_snapshots:
-        description: "Update missing or failing P2-4 golden PNGs (logs base64; does not commit files)"
+        description: "Regenerate golden PNGs on the snapshot runner (all snapshot tests; logs P2-4 candidates; does not commit files)"
         type: boolean
         default: false
 
@@ -109,47 +109,23 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
-      # §5.7：config.toml 不再钉扎 build.target——构建 target = RUSTUP_TOOLCHAIN
-      # 的宿主三元组（windows-gnu）；rustup 的 gnu 工具链自带 self-contained
-      # 链接器，runner 无需外部 mingw。
-      - name: Build (workspace, all targets)
-        run: cargo build --workspace --all-targets
+      - name: Quality gates (unified runner)
+        run: node tools/test-suite.mjs run quality --platform windows
 
-      # 机器相关的 Steam 测试已更名 machine_steam_... 且 #[ignore]（apps.rs，
-      # P8 收口：本机断言由维护者 `cargo test -p dd-ext -- --ignored machine_`
-      # 真机覆盖），CI 无例外全跑。
-      - name: Test (workspace)
-        run: cargo test --workspace
+      - name: Core tests (unified runner)
+        run: node tools/test-suite.mjs run core --platform windows
 
-      - name: Clippy (-D warnings)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: CLI integration (unified runner)
+        run: node tools/test-suite.mjs run cli-integration --platform windows
 
-      - name: Format check
-        run: cargo fmt --all --check
-
-      # O13（2026-10-17）：文档一致性收口门——跨文件链接可达 + INDEX 行数登记 +
-      # 文档引用文件存在性（仓库根相对路径，高精度低噪音）。与项目「文档回写
-      # 六处」第⑥步同源，任一漂移 exit 1。
-      - name: Docs consistency (docscan)
-        run: node tools/docscan.mjs
-
-      - name: Node tool tests
-        run: node --test tools/package-toolchain.test.mjs tools/gen-winget-manifest.test.mjs tools/frecency-observation.test.mjs tools/frecency-observation-path.test.mjs tools/ci-snapshot-workflow.test.mjs
-
-      # 加固⑤ 补挂（2026-11-22）：search sidecar 的 conformance 腿。search 是独立
-      # sidecar（不在 builtin_specs，不能走 in-process），须先装配扩展目录：拷清单
-      # + 已构建的 dd-ext-search.exe（上一步 --all-targets 已产出）。**阻塞模式**
-      # （2026-11-23 转正：run 45030804140 / 45186804371 连续两次全绿，日志确认
-      # 3) top_level 与 6) get_items 两项均实际执行；runner 无 Everything 时页面
-      # 条目为空属预期，断言只覆盖结构合规）。
-      - name: Conformance smoke (search sidecar, assembled)
-        shell: pwsh
-        run: |
-          $dir = Join-Path $env:RUNNER_TEMP 'conf-search'
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          Copy-Item examples/extensions.d/com.ddrun.filesearch.json $dir
-          Copy-Item target/debug/dd-ext-search.exe (Join-Path $dir 'dd-ext-search.exe')
-          cargo run -p dd-run-cli -- --conformance --extensions-dir $dir --ext-id com.ddrun.filesearch
+      - name: Upload runner artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-windows-${{ github.sha }}
+          path: target/test-results/**
+          if-no-files-found: warn
+          retention-days: 14
 
   # O3 依赖治理（docs/optimization-plan.md §2.5）：与平台无关，放 linux runner 最快。
   # - cargo-audit：RustSec 漏洞扫描，发现 vulnerability 即失败（默认门槛；unmaintained/
@@ -187,10 +163,9 @@ jobs:
       - name: Licenses & bans (cargo-deny)
         run: cargo deny check licenses bans
 
-  # O6 首批（2026-10-11）：三方平台构建矩阵——build/test/conformance 在
-  # ubuntu/macOS 为**阻塞门禁**（探索轮两处平台缺口修复后全绿，已摘
-  # continue-on-error）。clippy/fmt 仍以 Windows 门禁为准（避免跨平台 lint
-  # 噪音稀释既有门禁语义）。
+  # O6 首批（2026-10-11）：三方平台构建矩阵——三平台均通过统一 runner
+  # 阻塞执行 quality（build/fmt/clippy）、core（Rust/Node）与 CLI integration；
+  # 探索轮两处平台缺口修复后已摘除 continue-on-error。
   check-linux:
     name: build / test (linux, O6 gate)
     runs-on: ubuntu-latest
@@ -211,40 +186,30 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
-      - name: Build (workspace, all targets)
-        run: cargo build --workspace --all-targets
+      - name: Quality gates (unified runner)
+        run: node tools/test-suite.mjs run quality --platform linux
 
-      # A3（dd-run-改进分析.md）：跨平台 clippy 门禁——Windows 专属代码在
-      # unix 下的死代码/未用导入已当批清零（41 条），自此三平台同门禁。
-      - name: Clippy (-D warnings)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Core tests (unified runner)
+        run: node tools/test-suite.mjs run core --platform linux
 
-      - name: Test (workspace)
-        run: |
-          set -o pipefail
-          cargo test --workspace 2>&1 | tee test_output.txt
+      - name: CLI integration (unified runner)
+        run: node tools/test-suite.mjs run cli-integration --platform linux
 
       - name: Surface test failures as annotations
         if: failure()
         run: |
-          grep -E "panicked at|test result: FAILED|---- .* stdout ----" test_output.txt | head -60 | while IFS= read -r line; do
-            echo "::error::$line"
-          done
-          tail -n 40 test_output.txt
+          { find target/test-results -type f -name '*.stdout.log' -exec grep -hE 'panicked at|test result: FAILED|---- .* stdout ----' {} + 2>/dev/null || true; } |
+            head -60 |
+            while IFS= read -r line; do echo "::error::$line"; done
 
-      - name: Conformance smoke (calc, in-process)
-        run: cargo run -p dd-run-cli -- --conformance --ext-id com.ddrun.calc
-
-      - name: Roundtrip smoke (spawn, sample extension)
-        run: cargo run -p dd-run-cli -- --roundtrip
-
-      # P2-5.4（未完善事项清单 §4.2）：脚手架端到端——「零基础用户 --ext-new 生成
-      # → --conformance 绿灯」的 CI 客观锚（ubuntu 自带 python3，首用即验；
-      # start 已由脚手架设 0o755，POSIX 清单 entry = ${EXT_DIR}/start 开箱即绿）。
-      - name: Scaffold end-to-end (--ext-new → --conformance)
-        run: |
-          cargo run -p dd-run-cli -- --ext-new com.example.demo --extensions-dir /tmp/ext-demo
-          cargo run -p dd-run-cli -- --conformance --ext-id com.example.demo --extensions-dir /tmp/ext-demo
+      - name: Upload runner artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-linux-${{ github.sha }}
+          path: target/test-results/**
+          if-no-files-found: warn
+          retention-days: 14
 
   # B1（dd-run-改进分析.md §3.2）：UI 快照金图 job——只在本 job 显式跑
   # （`-- --ignored`；快照测试已标 #[ignore]，常规 test/clippy 不触 wgpu）。
@@ -322,8 +287,9 @@ jobs:
 
       # 金图正典 = CI runner（2026-10-31 迁移记档）：GH Windows 镜像轮换后
       # WARP 文字光栅化会漂移，本机 opt-in 比对失配属已知环境差异，护栏职责
-      # 由本 job 独担。P2-4 新图可经 update_snapshots dispatch 生成；首次 PR
-      # 缺图时也会生成 .new.png 并回传，但该轮保持失败，解码入库后才可比对。
+      # 由本 job 独担。UPDATE_SNAPSHOTS=1 会执行全部 10 条快照并更新失配图；
+      # P2-4 三张新图另行输出 base64 候选。首次 PR 缺图时也会生成 .new.png
+      # 并回传，但该轮保持失败，解码入库后才可比对。
       - name: Check P2-4 golden files
         id: p2_4_goldens
         if: inputs.update_snapshots != true
@@ -421,28 +387,27 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
-      - name: Build (workspace, all targets)
-        run: cargo build --workspace --all-targets
+      - name: Quality gates (unified runner)
+        run: node tools/test-suite.mjs run quality --platform macos
 
-      # A3：同 check-linux——三平台 clippy 同门禁（aarch64-apple-darwin 已实测 0 告警）。
-      - name: Clippy (-D warnings)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Core tests (unified runner)
+        run: node tools/test-suite.mjs run core --platform macos
 
-      - name: Test (workspace)
-        run: |
-          set -o pipefail
-          cargo test --workspace 2>&1 | tee test_output.txt
+      - name: CLI integration (unified runner)
+        run: node tools/test-suite.mjs run cli-integration --platform macos
 
       - name: Surface test failures as annotations
         if: failure()
         run: |
-          grep -E "panicked at|test result: FAILED|---- .* stdout ----" test_output.txt | head -60 | while IFS= read -r line; do
-            echo "::error::$line"
-          done
-          tail -n 40 test_output.txt
+          { find target/test-results -type f -name '*.stdout.log' -exec grep -hE 'panicked at|test result: FAILED|---- .* stdout ----' {} + 2>/dev/null || true; } |
+            head -60 |
+            while IFS= read -r line; do echo "::error::$line"; done
 
-      - name: Conformance smoke (calc, in-process)
-        run: cargo run -p dd-run-cli -- --conformance --ext-id com.ddrun.calc
-
-      - name: Roundtrip smoke (spawn, sample extension)
-        run: cargo run -p dd-run-cli -- --roundtrip
+      - name: Upload runner artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-macos-${{ github.sha }}
+          path: target/test-results/**
+          if-no-files-found: warn
+          retention-days: 14

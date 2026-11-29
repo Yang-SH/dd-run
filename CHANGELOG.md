@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 统一测试集入口（2026-11-28）
+
+- 新增 `tests/suite.json` 与 `tools/test-suite.mjs`：统一注册 11 个套件和 8 个视图，并校验全局/套件/工具链/命令平台层级，Cargo 退出码 101 归为 FAIL，CLI integration 的 sidecar 路径兼容 CARGO_BUILD_TARGET，非空 artifacts 目录拒绝执行，Node 测试 glob 在实际执行前展开，相对 command.cwd 统一相对 ROOT 解析，Linux/macOS 恢复基于 runner 日志的失败注解，锁 owner 写失败仅回滚自身空目录，summary 保留套件级 suites 状态，CLI 拒绝未知、重复与额外参数，JUnit 总耗时按命令耗时汇总，suite 缺失或 JSON 损坏归为配置错误，workflow selectors 强制字符串数组，显式空 cwd/artifacts/lock 路径拒绝执行，JUnit 清理 XML 非法控制字符，非零退出码禁止映射为 PASS，提供 `validate/list/dry-run/run/docs`、串行协作锁、超时进程树清理、退出码映射、JSON/JUnit/原始日志产物。
+- 三平台 CI 的 build/test/clippy/fmt/Node 与 CLI integration 统一通过 `quality`、`core`、`cli-integration` 执行；docscan 在 Windows `quality` 中执行；失败时仍上传 `target/test-results/**`。
+- 新增 `docs/testing.md` 生成视图，并更新 CONTRIBUTING、README 与 INDEX；`docs --check` 纳入 quality 门禁。
+- 审计余项收口：拒绝锁目录等同或包含产物目录；manual 套件返回 `MANUAL`；Unix integration 显式构建 `dd-ext-sample`；Unix 失败注解移到 integration 之后；snapshot dispatch 明示会执行全部 10 条快照；P2-4 文档区分本地 HEAD 已提交与尚未推送。
+- 复核修复：Windows CLI integration 固定 gnu 工具链；POSIX 运行期持续追踪 detached 后代、以继承运行标记识别 reparent 后代，Linux 使用 `/proc` 精确进程身份，进程表不可用时显式报告未验证清理；acceptance 非 Windows 返回不适用，JUnit 清理 XML 非字符，本地无 CI 时 provenance 一致性置空。
+- 验证：Rust **801 passed / 0 failed / 11 ignored**（SKIP 0），Node **117 passed / 5 skipped**（5 条 POSIX 专属回归），quality/core/CLI integration 均通过；UTF-8 stdout/stderr 跨块解码与 POSIX detached 后代清理已补回归；visual 本机比对 **0/10**（3 张缺 CI 正典、7 张既有本机失配，既有 diff/new 与测前备份哈希一致），三张新候选留档 `target/acceptance/visual-candidates-20261128/`，测试前快照目录已恢复；显式执行的可选套件失败不再被误报为 `OBSERVED/0`，产物记录同源 commit/tree/dirty/hostPlatform，CI SHA 单列 ciCommit 与 provenanceMatches，并生成 `SHA256SUMS`，拒绝与宿主错配的平台命令执行；目录锁改为原子创建、未知即占用，仅按自身 runId 清理，不再递归删除未知锁；超时与 SIGINT/SIGTERM 走有界清理并取消后续套件；未提交。
+
 ### P2 收口批：bench 复评、主链补证与发布说明（2026-11-27）
 
 - **P2-5**：P1-2 候选隔离 APPDATA 完成 Recent 文件 Enter 与文本片段主链；片段写入后剪贴板序列号变化，记事本 `Ctrl+V` 往返按换行归一后 28 个 Unicode 码位与原文一致，原剪贴板文本恢复。

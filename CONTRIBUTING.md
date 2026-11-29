@@ -15,21 +15,23 @@
    ```
 
 
-## 提交前三关（与 CI 逐字一致）
+## 测试入口（与 CI 同一注册表）
 
-CI（`.github/workflows/ci.yml`）是唯一门禁口径，本地请用相同命令：
+统一入口为 `node tools/test-suite.mjs`，完整说明见 [`docs/testing.md`](docs/testing.md)。
 
 ```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+node tools/test-suite.mjs validate
+node tools/test-suite.mjs run quality --platform windows
+node tools/test-suite.mjs run core --platform windows
+node tools/test-suite.mjs run cli-integration --platform windows
+node tools/test-suite.mjs docs --check
 ```
 
-三平台（windows / linux / macOS）clippy 与 test 均为阻塞门禁；Windows job 另跑 `node tools/docscan.mjs`（文档一致性：链接可达 + INDEX 行数 + 引用路径存在性）。
+Linux/macOS 将 `--platform` 替换为 `linux` 或 `macos`。`quality` 覆盖 build、fmt、clippy 与文档生成检查；docscan 目前仅 Windows 执行。`core` 覆盖 Rust 与 Node；`cli-integration` 覆盖 conformance、roundtrip 和脚手架（脚手架仅 Linux）。
 
-注意：三关与 CI 均为 debug profile——**「全绿」≠「出得了包」**，交付/发布/体积测量前实跑 `bash tools/package.sh`。
+注意：上述门禁均为 debug profile——**「全绿」≠「出得了包」**，交付/发布/体积测量前实跑 `bash tools/package.sh`。
 
-改文档后 INDEX 行数无需手改：`node tools/docscan.mjs --write-index` 自动回填（CI 门禁仍用严格模式）。
+修改 `tests/suite.json` 或测试文档后，先运行 `node tools/test-suite.mjs docs --write`，再运行 `node tools/docscan.mjs --write-index` 回填 INDEX 行数；CI 使用严格模式检查。
 
 ## 仓库纪律
 

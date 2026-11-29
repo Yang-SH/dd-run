@@ -17,10 +17,10 @@ test("snapshot workflow uses an explicit comparison-mode default", () => {
   );
 });
 
-test("snapshot dispatch is scoped to missing or failing PNGs", () => {
+test("snapshot dispatch documents its full regeneration scope", () => {
   assert.match(
     workflow,
-    /workflow_dispatch:\s+inputs:\s+update_snapshots:\s+description: "Update missing or failing P2-4 golden PNGs \(logs base64; does not commit files\)"\s+type: boolean\s+default: false/,
+    /workflow_dispatch:\s+inputs:\s+update_snapshots:\s+description: "Regenerate golden PNGs on the snapshot runner \(all snapshot tests; logs P2-4 candidates; does not commit files\)"\s+type: boolean\s+default: false/,
   );
   assert.doesNotMatch(workflow, /UPDATE_SNAPSHOTS:.*force/);
 });
@@ -28,7 +28,7 @@ test("snapshot dispatch is scoped to missing or failing PNGs", () => {
 test("snapshot workflow keeps dispatch and candidate wiring covered", () => {
   assert.match(
     workflow,
-    /- name: Node tool tests\s+run: node --test[^\n]*tools\/ci-snapshot-workflow\.test\.mjs/,
+    /node tools\/test-suite\.mjs run core --platform windows/,
   );
   assert.match(
     workflow,

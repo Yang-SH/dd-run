@@ -2,7 +2,7 @@
 
 [English](./README.md) | [简体中文](./README.zh-CN.md)
 
-> **状态**：生效中 ｜ **版本**：v0.3.0 ｜ **最后更新**：2026-11-24
+> **状态**：生效中 ｜ **版本**：v0.3.0 ｜ **最后更新**：2026-11-29
 
 **A command palette / launcher written in Rust, built on a platform-agnostic core.** **Windows** is the primary supported platform; macOS / Linux portable builds ship as CI-gated previews (same codebase, all three platforms under blocking CI gates; real-device acceptance in progress). Design inspired by the [PowerToys Command Palette (CmdPal)](https://github.com/microsoft/PowerToys/tree/main/src/modules/cmdpal) module.
 
@@ -65,9 +65,9 @@ Its architecture and extension contracts are **distilled from Microsoft PowerToy
 | Sidecar | The file-search extension (`dd-ext-search.exe` + `com.ddrun.filesearch.json`) ships in `dist/extensions.d/`; the host scans an `extensions.d/` next to the executable (batch 7.5), so the zip is unzip & run — precedence: user data dir > sidecar > built-ins |
 | Naming | `dd-run-<ver>.exe` = packaged GUI host (built as `dd-run.exe`, then copied with the versioned name; crate stays `dd-gui`); the M0 CLI is renamed `dd-run-cli.exe` (keeps self-check ability, yields the artifact name) |
 | One-command package | `bash tools/package.sh` — platform-branched: on Windows it uses the `+stable-x86_64-pc-windows-gnu` toolchain (build `dd-ext` → build `dd-gui --bin dd-run` → copy single-file artifact + collect sidecar into `dist/`; a bare `cargo` on MSVC fails to find `std`); on Linux/macOS it builds the host with an explicit `--target <host triple>` (identical to the host default since §5.7 unpinned the target; kept as an explicit declaration) and packs the `tar.gz` |
-| Release automation | tag push → `.github/workflows/release.yml` (three platform jobs + manual `workflow_dispatch` for build-only verification): verify tag = crate version → `package.sh` → zip/tar artifacts → attach to the same GitHub Release |
+| Release automation | tag push → `.github/workflows/release.yml`: three platform jobs build, attest and upload candidates; the publish job verifies artifacts, generates SHA256SUMS, drafts the Release and publishes only after every platform succeeds |
 | Repo hygiene | No binaries in the source tree (`/dist/` and `/crates/dd-gui/assets/embed/*.exe` are gitignored) |
-| Verification bar | `cargo fmt --check` / `cargo clippy --workspace --all-targets` / `cargo test --workspace` all green, plus an out-of-tree smoke test (built-ins ready in-process + sidecar discovered → warm handshakes) |
+| Verification bar | `node tools/test-suite.mjs run quality --platform <platform>` / `run core` / `run cli-integration` all green; see [`docs/testing.md`](./docs/testing.md) for the registered suites, views, exit codes and artifacts |
 
 **Why no installer / why file-search stays a sidecar**: the project explicitly chooses "simple to build" — a portable zip delivers "zero install ceremony" without paying registry/installer/uninstaller complexity (an Inno Setup installer was explored in M7 batch 7.3 and then dropped by decision — no installer code is kept). The file-search extension is kept out of the bundled set because it depends on a user-environment dependency (Everything): shipping it as a sidecar decouples "with or without file search" from the host binary (M7 batch 7.4 decision record, `docs/implementation.md` §5).
 

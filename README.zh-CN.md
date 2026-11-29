@@ -2,7 +2,7 @@
 
 [English](./README.md) | [简体中文](./README.zh-CN.md)
 
-> **状态**：生效中 ｜ **版本**：v0.3.0 ｜ **最后更新**：2026-11-24
+> **状态**：生效中 ｜ **版本**：v0.3.0 ｜ **最后更新**：2026-11-29
 
 **用 Rust 从零构建的命令面板 / 启动器，核心与平台无关。** **Windows** 为主力支持平台；macOS / Linux 提供免安装绿色包（三平台阻塞 CI 门禁同源构建的预览版，真机验收进行中）。设计参考自 [PowerToys Command Palette（CmdPal）](https://github.com/microsoft/PowerToys/tree/main/src/modules/cmdpal) 模块。
 
@@ -65,9 +65,9 @@
 | Sidecar | 文件搜索扩展（`dd-ext-search.exe` + `com.ddrun.filesearch.json`）随 `dist/extensions.d/` 携带；宿主扫描可执行文件同目录的 `extensions.d/`（批次 7.5），zip 解压即用——优先级：用户数据目录 > sidecar > 内置 |
 | 入口命名 | `dd-run-<ver>.exe` = 分发宿主（构建产物为 `dd-run.exe`，归集时复制为版本化文件名；crate 名仍 `dd-gui`）；M0 CLI 改名 `dd-run-cli.exe`（保留自检能力、让出产物名） |
 | 一键出包 | `bash tools/package.sh`——按平台分支：Windows 使用 `+stable-x86_64-pc-windows-gnu` 工具链（先 build `dd-ext` → build `dd-gui --bin dd-run` → 单文件产物与 sidecar 归集到 `dist/`；裸 `cargo` 在 MSVC 下会找不到 `std`）；Linux/macOS 以显式 `--target` 宿主三元组构建（§5.7 去 pin 后与宿主默认一致，保留为显式声明）并打 `tar.gz` |
-| 发版自动化 | tag 推送 → `.github/workflows/release.yml`（三平台 job + 手动 `workflow_dispatch` 构建验证）：校验 tag 与 crate 版本一致 → `package.sh` → zip/tar 产物 → 附着同一 GitHub Release |
+| 发版自动化 | tag 推送 → `.github/workflows/release.yml`：三平台 job 构建、attest 并上传候选；publish job 校验产物、生成 SHA256SUMS，先以 draft 上传全部资产，待所有平台成功后统一发布 |
 | 仓库纯净度 | 源码树不含任何二进制（`/dist/`、`/crates/dd-gui/assets/embed/*.exe` 均 gitignore） |
-| 验证口径 | `cargo fmt --check` / `cargo clippy --workspace --all-targets` / `cargo test --workspace` **全绿** + 脱离源码树冒烟（内置进程内化就绪 + sidecar 被发现 → warm 握手） |
+| 验证口径 | `node tools/test-suite.mjs run quality --platform <platform>` / `run core` / `run cli-integration` **全绿**；注册套件、视图、退出码与产物见 [`docs/testing.md`](./docs/testing.md) |
 
 **为什么不做安装器 / 文件搜索为何保持 sidecar**：项目 MVP 阶段显式选择"简单可实现"——免安装绿色 zip 满足"零安装仪式"，且不必为注册表 / 安装卸载 / 升级脚本付复杂度（M7 批次 7.3 曾探索 Inno Setup 安装器，后按决策放弃，不留安装器代码）。文件搜索不纳入内置打包集：它依赖用户环境依赖（Everything），sidecar 让「带不带文件搜索」与宿主本体解耦（M7 批次 7.4 取舍记档，见 [`docs/implementation.md`](./docs/implementation.md) §5）。
 

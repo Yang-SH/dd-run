@@ -111,6 +111,8 @@
 
 ### 4.2 非 Windows 分支没有 clippy 门禁
 
+> **后续状态（2026-11-29）**：本节为历史取证；当前三平台均已通过统一 runner 阻塞执行 `quality`（含 clippy/fmt），旧结论不再代表当前 CI。
+
 - **证据**：`ci.yml:40` 的 `cargo clippy ... -D warnings` 只在 windows-gnu job 里；linux/macOS job（`ci.yml:77` 注释明说"clippy/fmt 仍以 Windows 门禁为准"）只 build + test。实测 Linux 侧约 32 条 warning（`dd-gui` 16 / `dd-ext` 14 / `dd-host` 1 / `dd-ext-search` 1），全部为 Windows 专属路径在 unix 下变成死代码。
 - **影响**：`cfg(unix)`/`cfg(not(windows))` 代码的死代码、未用导入长期堆积；跨平台重构（比如把 `platform/` 再抽象一层）时噪音会掩盖真问题。
 - **改法**：linux job 加 clippy（`-D warnings`），先把这 \~32 条清掉（基本都是 `#[cfg(windows)]` 邻近的常量/函数没加同名 cfg）。若担心差异噪音，至少加 `cargo clippy --target x86_64-unknown-linux-gnu` 作为 **non-blocking** 步骤先观察一周，再转阻塞。
