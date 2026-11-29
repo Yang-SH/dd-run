@@ -107,7 +107,7 @@ jobs:
           Write-Host "RUSTFLAGS routed via GITHUB_ENV"
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Quality gates (unified runner)
         run: node tools/test-suite.mjs run quality --platform windows
@@ -184,7 +184,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Quality gates (unified runner)
         run: node tools/test-suite.mjs run quality --platform linux
@@ -283,7 +283,7 @@ jobs:
           Write-Host "RUSTFLAGS routed via GITHUB_ENV"
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # 金图正典 = CI runner（2026-10-31 迁移记档）：GH Windows 镜像轮换后
       # WARP 文字光栅化会漂移，本机 opt-in 比对失配属已知环境差异，护栏职责
@@ -347,7 +347,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Checkout PR base as sibling worktree
         run: git worktree add ../dd-run-base "${{ github.event.pull_request.base.sha }}"
@@ -385,7 +385,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Quality gates (unified runner)
         run: node tools/test-suite.mjs run quality --platform macos
