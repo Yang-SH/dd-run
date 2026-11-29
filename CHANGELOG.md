@@ -20,6 +20,12 @@
 - macOS 单实例并发竞态根因是 `bind` 返回 `EEXIST` 时未归类为 `AlreadyRunning`；首轮 listener 生命周期判断已纠正并撤回。
 - 首轮 CI：dependencies 与三平台 quality 通过；snapshot 既有 7/10 通过，N6/N16/N19 缺正典并回传候选。第二轮 run `46222704557` 的 Windows/Linux/dependencies 成功，macOS 仍因 `EEXIST` 失败，snapshot 保持 7/10；新增错误分类回归后本地 fmt/Clippy `-D warnings`、Rust **802/0/11**、Node **118 passed / 5 skipped** 与 docscan 均通过。第三轮 run `46223685397` 的 Windows/Linux/macOS/dependencies 全部通过，唯一失败为 snapshot 7/10（N6/N16/N19 缺正典，候选已回传）。
 
+### P2-4 金图正典闭环（2026-11-29）
+
+- 从 run `46224223044` 的 Windows WARP 快照作业提取 N6/N16/N19 候选，完成 PNG CRC、650×440 尺寸与画面内容验收。
+- 三张正典随 `34a3107` 提交，入库哈希与 CI base64 候选逐字节一致。
+- 第四轮 run `46226703221` 全部适用 job success；snapshot **10/10（10 passed / 0 failed）**，P2-4 金图部分闭环，余 N14/N17/N21 真机补证。
+
 ### P2 收口批：bench 复评、主链补证与发布说明（2026-11-27）
 
 - **P2-5**：P1-2 候选隔离 APPDATA 完成 Recent 文件 Enter 与文本片段主链；片段写入后剪贴板序列号变化，记事本 `Ctrl+V` 往返按换行归一后 28 个 Unicode 码位与原文一致，原剪贴板文本恢复。

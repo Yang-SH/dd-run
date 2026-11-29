@@ -1,6 +1,6 @@
 # dd-run 实施方案
 
-> **状态**：生效中 ｜ **版本**：v0.1.74 ｜ **最后更新**：2026-11-29
+> **状态**：生效中 ｜ **版本**：v0.1.75 ｜ **最后更新**：2026-11-29
 > **关联**：[protocol.md](./protocol.md) · [manifest-schema.md](./manifest-schema.md) · [extensions.md](./extensions.md) · [../cmdpal-platform-agnostic-design.md](../cmdpal-platform-agnostic-design.md)
 
 ---
@@ -52,7 +52,7 @@
 | P2-6 search 特殊失败分支 | ✅ 已闭环 | 2026-11-27（隔离 PATH 失败桩） | 三次 `ipc->es` 非空 error 后释放 client；下一次查询恢复 `channel=ipc` 并返回 30 条真实结果 | §2 / search 验收报告 |
 | P2-8 发布说明同步 | 🟨 源码完成 | 2026-11-27（工作副本） | 发布说明 5→7、sidecar 提示 Ctrl+F、防漂移回归 Node 20/20；新 `.sig` 真钥验签待 CI | §2 |
 | P2-12 A16 恢复子腿 | ✅ 已闭环 | 2026-11-27（隔离 APPDATA） | 恢复 canary 后日志出现「重新聚合首屏」，红字消失且右列恢复「直达」，无手动重启；原环境恢复 | §2 |
-| P2-4 三类快照测试 | 🟨 代码就绪，正典待生成 | 2026-11-28 `c0aaa0d`（本地已提交，未推送） | N6 命中态、N16 窗口类别、N19 失效直达标记测试与状态断言落地；CI 显式生成入口/缺图候选回传就绪，三张正典 PNG 与阻塞首跑待执行 | §2 / §3.1 / §7 |
+| P2-4 三类快照测试 | 🟨 金图正典闭环，余真机补证 | 2026-11-29 `34a3107` / run `46226703221` | N6/N16/N19 三张 CI WARP 正典已提交，第四轮 snapshot 10/10 全绿；N14/N17/N21 真机补证仍待执行 | §2 / §3.1 / §7 |
 | P2-3 N13/N15 隔离补证 | 🟨 部分通过 | 2026-11-28（临时 APPDATA） | 修复英文 N13 屏蔽菜单缺失并完成屏蔽/恢复；N15 30 秒刷新通过，枚举中位数 1049.39 ms 未达 ≤50 ms；N7/N9 与性能评审保留 | §2 / §3.1 / §7 |
 
 ## 产物与分发（2026-11-23 实测，v0.3.0 发版件）
@@ -961,11 +961,11 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **候选与隔离**：从 `05225b3` 构建 release 宿主与 sidecar，使用隔离 APPDATA 与 `DDRUN_FRECENCY_OBSERVE=1` 启动（PID 8176）。首次复制误取旧代际 `target/<triple>/release` 产物，二进制符号核对后改取宿主目标实际输出的 `target/release`；真实面板激活写入首日 1 条样本，Top5 命中且排名 1/1182。
 - **证据与后续**：`target/acceptance/p2-2-frecency-20261127/` 保存候选哈希、PID、会话元数据与初始汇总；连续 7 个自然日均有样本后运行 `node tools/frecency-observation.mjs <jsonl> --json` 形成启用/不启用结论。任务未销项。
 
-### P2-4 三类快照测试与 CI 生成入口（2026-11-28，代码就绪）
+### P2-4 三类快照测试与 CI 生成入口（2026-11-29，金图正典闭环）
 
 - **测试与夹具**：新增 N6 标题命中、N16 窗口类别、N19 失效直达标记三条 ignored 快照；N6 断言查询与高亮下标，N16 经生产 `to_panel_item` 构造并断言扩展 id/右列类别，N19 经生产 `custom_command_items` 构造并断言 invalid tag 与本地化前缀。阈值未调整。
 - **CI 生成入口**：`workflow_dispatch.update_snapshots` 开启后由 snapshot runner 执行全部 10 条快照测试、更新失配图，并输出 P2-4 三张带标记的 base64 日志；默认比对缺图时继续执行测试生成 `.new.png`，由 `always()` 步骤回传候选后保持失败（单图缺失时其余正典图直接回传），不自动 bless，并避免首次 PR 因 dispatch 尚不可用而无法自举。
-- **验证与边界**：本机三图逐一临时生成→正常比对，截图确认 `Cal` 高亮、`Windows` 右列与红色 `Path` 标记；临时图已删除。既有 `empty_query_dark` 本机失配 791 像素，故不把本机图作为正典。fmt/Clippy `-D warnings`、Rust **799/0/11**、Node **32/32**、YAML 解析通过；缺图检查/回传脚本实跑且 base64 解码逐字节一致（`target/acceptance/p2-4-audit-20261128/`）。代码与 CI 入口源于 `c0aaa0d`，已随 `216f131` 推送；run `46220832531` 首轮既有 7/10 通过、N6/N16/N19 缺正典并回传候选；三张 PNG 与阻塞比对仍待执行，P2-4 保留。
+- **验证与边界**：本机三图逐一临时生成→正常比对，截图确认 `Cal` 高亮、`Windows` 右列与红色 `Path` 标记；临时图已删除。既有 `empty_query_dark` 本机失配 791 像素，故不把本机图作为正典。fmt/Clippy `-D warnings`、Rust **799/0/11**、Node **32/32**、YAML 解析通过；缺图检查/回传脚本实跑且 base64 解码逐字节一致（`target/acceptance/p2-4-audit-20261128/`）。代码与 CI 入口源于 `c0aaa0d`，已随 `216f131` 推送；run `46220832531` 首轮既有 7/10 通过、N6/N16/N19 缺正典并回传候选。run `46224223044` 候选经 CRC、650×440 尺寸与画面验收后由 `34a3107` 提交；第四轮 run `46226703221` 全部适用 job success，snapshot **10/10（10 passed / 0 failed）**。P2-4 金图部分闭环，余 N14/N17/N21 真机补证。
 
 ### P2-3 N13/N15 隔离补证（2026-11-28，部分通过）
 
@@ -1094,7 +1094,8 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-28 | **800** | +1：N13 英文 `Apps` 类别右键菜单屏蔽回归；真机屏蔽/恢复通过。N15 30 秒刷新通过但枚举中位数 1049.39 ms 未达 ≤50 ms；fmt/Clippy `-D warnings` 全绿 | 🟨 工作副本（P2-3 部分通过） |
 | 2026-11-28 | **801** | +1：审计修复——英文 `Apps` 在空查询默认视图与「搜索应用」开关下统一按扩展 id 判定；英文 `Web` URL 菜单补回复制链接与存为自定义命令；N19 英文失效标记按本地化前缀提取，避免截断为 `Path`；CI 快照比对默认值由空字符串改为 `0`，Node 工作流回归 **5/5** 并纳入 CI（Node **37/37**）。快照夹具显式使用 `OpenView::All`，补可见数量与选中索引断言，10 条 ignored 快照全部通过 | 🟨 工作副本（P2-3/P2-4 未销项） |
 | 2026-11-28 | **801**（无 Rust 测试数变化） | 统一测试集落地：`tests/suite.json` 注册 11 套件/8 视图并校验全局/套件/工具链/命令平台层级，Cargo 退出码 101 归为 FAIL，CLI integration 的 sidecar 路径兼容 CARGO_BUILD_TARGET，非空 artifacts 目录拒绝执行，Node 测试 glob 在实际执行前展开，相对 command.cwd 统一相对 ROOT 解析，Linux/macOS 恢复基于 runner 日志的失败注解，锁 owner 写失败仅回滚自身空目录，summary 保留套件级 suites 状态，CLI 拒绝未知、重复与额外参数，JUnit 总耗时按命令耗时汇总，suite 缺失或 JSON 损坏归为配置错误，workflow selectors 强制字符串数组，显式空 cwd/artifacts/lock 路径拒绝执行，JUnit 清理 XML 非法控制字符，非零退出码禁止映射为 PASS，`tools/test-suite.mjs` 提供 validate/list/dry-run/run/docs、协作锁、超时树清理、JSON/JUnit/日志产物；三平台 CI 的 quality/core/CLI integration 统一路由，`docs/testing.md` 纳入 quality 门禁。Rust **801/0/11（SKIP 0）**、Node **117 passed / 5 skipped**（5 条 POSIX 专属回归），quality/core/CLI integration 均通过；UTF-8 stdout/stderr 跨块解码与 POSIX detached 后代清理已补回归；Windows CLI integration 固定 gnu 工具链，POSIX 运行期持续追踪后代、以继承运行标记识别 reparent 后代，并在进程表不可用或根退出未追踪时显式报告未验证清理，acceptance 平台判定、JUnit 非字符与本地 provenance 口径同步收口；visual 本机比对 **0/10**（3 张缺 CI 正典、7 张既有本机失配，7 张 diff/new 与测前备份哈希一致），三张新候选留档 `target/acceptance/visual-candidates-20261128/`，测试前快照目录已恢复；显式执行的可选套件按实际命令结果汇总，失败不再误报 `OBSERVED/0`；产物记录同源 commit/tree/dirty/hostPlatform，CI SHA 单列 ciCommit 与 provenanceMatches，拒绝与宿主错配的平台命令执行；目录锁改为原子创建、未知即占用，仅按自身 runId 清理，不再递归删除未知锁；超时与 SIGINT/SIGTERM 走有界清理并取消后续套件 | ✅ 已提交并推送（`216f131`；CI 回归修复见下一行） |
-| 2026-11-29 | **802** | CI 跨平台回归修复：`docs --check` 归一化 CRLF/LF 后比较，保留真实内容漂移检测；Linux runner 测试改用宿主平台与全平台 side-effect 套件；macOS `bind` 将 `EEXIST` 与 `AddrInUse` 同归类为 `AlreadyRunning`，首轮 listener 生命周期改动撤回。第二轮 run `46222704557` 的 Windows/Linux/dependencies 成功，macOS 仍因 `EEXIST` 失败，snapshot 7/10 通过、3 张缺正典并回传候选；新增 1 条错误分类回归，本地 fmt/Clippy `-D warnings`、Rust **802/0/11**、Node **118 passed / 5 skipped** 与 docscan 均通过 第三轮 run `46223685397` 的 Windows/Linux/macOS/dependencies 全部通过，唯一失败为 snapshot 7/10（N6/N16/N19 缺正典，候选已回传） | ✅ 三平台门禁通过（P2-4 正典待生成） |
+| 2026-11-29 | **802** | CI 跨平台回归修复：`docs --check` 归一化 CRLF/LF 后比较，保留真实内容漂移检测；Linux runner 测试改用宿主平台与全平台 side-effect 套件；macOS `bind` 将 `EEXIST` 与 `AddrInUse` 同归类为 `AlreadyRunning`，首轮 listener 生命周期改动撤回。第二轮 run `46222704557` 的 Windows/Linux/dependencies 成功，macOS 仍因 `EEXIST` 失败，snapshot 7/10 通过、3 张缺正典并回传候选；新增 1 条错误分类回归，本地 fmt/Clippy `-D warnings`、Rust **802/0/11**、Node **118 passed / 5 skipped** 与 docscan 均通过；第三轮 run `46223685397` 的 Windows/Linux/macOS/dependencies 全部通过，唯一失败为 snapshot 7/10（N6/N16/N19 缺正典，候选已回传） | ✅ 三平台门禁通过（金图正典见下一行） |
+| 2026-11-29 | **802**（无 Rust 测试数变化） | P2-4 金图正典：从 run `46224223044` 提取 N6/N16/N19 候选，完成 CRC、650×440 与画面验收；`34a3107` 提交三张正典，哈希与 CI 候选一致。第四轮 run `46226703221` 全部适用 job success，snapshot **10/10**；余 N14/N17/N21 真机补证 | ✅ 第四轮 CI 全绿（P2-4 金图闭环） |
 
 **两条使用注意**：① 直接运行 `crates/dd-host/tests/roundtrip*.rs` 在样本未构建时仍可能打印 SKIP 并 return；统一 runner 的 `rust-workspace`/`cli-integration` 会构建或校验前置，本轮实测 SKIP=0。② 测试门禁**均为 debug profile**，`#[cfg(debug_assertions)]` 类 release-only 编译错误检不到 —— 交付/发布前必须实跑 `cargo build --release`（见 §7 构建环境记档与 `CHANGELOG` 的 release 阻塞条目）。
 

@@ -63,7 +63,7 @@ test("checkTestingDoc detects stale generated content", () => {
   }
 });
 
-test("P2-4 documentation records pushed code and pending CI goldens", () => {
+test("P2-4 documentation records canonical goldens and the all-green fourth CI run", () => {
   const implementation = readFileSync(join(root, "docs/implementation.md"), "utf8");
   const implementationSection = implementation.slice(
     implementation.indexOf("### P2-4 三类快照测试"),
@@ -71,6 +71,9 @@ test("P2-4 documentation records pushed code and pending CI goldens", () => {
   );
   assert.match(implementationSection, /c0aaa0d/);
   assert.match(implementationSection, /已随 `216f131` 推送/);
+  assert.match(implementationSection, /`34a3107`/);
+  assert.match(implementationSection, /`46226703221`/);
+  assert.match(implementationSection, /10\/10/);
   assert.doesNotMatch(implementationSection, /尚未推送/);
 
   const checklist = readFileSync(join(root, "docs/未完善事项清单-2026-10-25.md"), "utf8");
@@ -80,11 +83,14 @@ test("P2-4 documentation records pushed code and pending CI goldens", () => {
   );
   assert.match(checklistSection, /c0aaa0d/);
   assert.match(checklistSection, /已随 `216f131` 推送/);
+  assert.match(checklistSection, /`34a3107`/);
+  assert.match(checklistSection, /`46226703221`/);
+  assert.match(checklistSection, /10\/10/);
   assert.doesNotMatch(checklistSection, /尚未推送/);
 
   const index = readFileSync(join(root, "docs/INDEX.md"), "utf8");
-  assert.match(checklist, /\*\*版本\*\*：v1\.62/);
-  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.62/);
+  assert.match(checklist, /\*\*版本\*\*：v1\.63/);
+  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.63/);
 });
 
 test("quality suite gates the generated testing document", () => {
