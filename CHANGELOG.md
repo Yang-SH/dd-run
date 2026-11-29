@@ -17,8 +17,8 @@
 
 - Windows `docs --check` 归一化 CRLF/LF 后比较，避免 checkout 行尾差异误报，同时继续拒绝真实内容漂移。
 - Linux runner 回归测试改用宿主平台与全平台 side-effect 套件，不再硬编码 Windows 参数。
-- macOS 单实例并发测试持有成功 listener 至断言结束，避免首个 listener 提前释放造成二次放行。
-- 首轮 CI：dependencies 与三平台 quality 通过；snapshot 既有 7/10 通过，N6/N16/N19 缺正典并回传候选；本地 fmt/Clippy `-D warnings`、Rust **801/0/11**、Node **118 passed / 5 skipped** 与 docscan 均通过；修复后 CI 复跑待确认。
+- macOS 单实例并发竞态根因是 `bind` 返回 `EEXIST` 时未归类为 `AlreadyRunning`；首轮 listener 生命周期判断已纠正并撤回。
+- 首轮 CI：dependencies 与三平台 quality 通过；snapshot 既有 7/10 通过，N6/N16/N19 缺正典并回传候选。第二轮 run `46222704557` 的 Windows/Linux/dependencies 成功，macOS 仍因 `EEXIST` 失败，snapshot 保持 7/10；新增错误分类回归后本地 fmt/Clippy `-D warnings`、Rust **802/0/11**、Node **118 passed / 5 skipped** 与 docscan 均通过，第三轮 CI 待确认。
 
 ### P2 收口批：bench 复评、主链补证与发布说明（2026-11-27）
 

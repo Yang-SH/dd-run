@@ -415,10 +415,19 @@ fn unix_runtime_dir() -> std::io::Result<std::path::PathBuf> {
     Ok(path)
 }
 
+#[cfg(any(unix, test))]
+fn socket_bind_error_is_in_use(kind: std::io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        std::io::ErrorKind::AddrInUse | std::io::ErrorKind::AlreadyExists
+    )
+}
+
 #[cfg(unix)]
 fn bind_and_keep_alive(path: &std::path::Path) -> Result<(), UnixAcquireError> {
     let listener = std::os::unix::net::UnixListener::bind(path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::AddrInUse {
+        // macOS 在并发 bind 竞态下可能返回 EEXIST，语义等同 EADDRINUSE。
+        if socket_bind_error_is_in_use(e.kind()) {
             UnixAcquireError::AlreadyRunning
         } else {
             UnixAcquireError::Io(e)
@@ -724,7 +733,8 @@ mod tests {
         acquire_unix_socket, quarantine_socket_path, rename_socket_noreplace, UnixAcquireError,
     };
     use super::{
-        classify_socket_candidate, runtime_dir_is_private, same_file_identity, SocketCleanup,
+        classify_socket_candidate, runtime_dir_is_private, same_file_identity,
+        socket_bind_error_is_in_use, SocketCleanup,
     };
     #[cfg(unix)]
     use std::path::PathBuf;
@@ -739,6 +749,15 @@ mod tests {
         assert!(!same_file_identity(Some((1, 2)), Some((1, 3))));
         assert!(!same_file_identity(Some((1, 2)), Some((2, 2))));
         assert!(!same_file_identity(None, Some((1, 2))));
+    }
+
+    #[test]
+    fn p1_15_socket_bind_error_classification_covers_macos_already_exists() {
+        use std::io::ErrorKind;
+
+        assert!(socket_bind_error_is_in_use(ErrorKind::AddrInUse));
+        assert!(socket_bind_error_is_in_use(ErrorKind::AlreadyExists));
+        assert!(!socket_bind_error_is_in_use(ErrorKind::PermissionDenied));
     }
 
     #[test]
@@ -971,13 +990,9 @@ mod tests {
 
         let mut acquired = 0;
         let mut already_running = 0;
-        let mut listeners = Vec::new();
         for _ in 0..N {
             match rx.recv().expect("收到并发结果") {
-                Ok(listener) => {
-                    acquired += 1;
-                    listeners.push(listener);
-                }
+                Ok(()) => acquired += 1,
                 Err(UnixAcquireError::AlreadyRunning) => already_running += 1,
                 other => panic!("不应出现不安全路径或 IO 降级：{other:?}"),
             }
