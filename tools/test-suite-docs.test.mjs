@@ -83,8 +83,8 @@ test("P2-4 documentation records pushed code and pending CI goldens", () => {
   assert.doesNotMatch(checklistSection, /尚未推送/);
 
   const index = readFileSync(join(root, "docs/INDEX.md"), "utf8");
-  assert.match(checklist, /\*\*版本\*\*：v1\.61/);
-  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.61/);
+  assert.match(checklist, /\*\*版本\*\*：v1\.62/);
+  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.62/);
 });
 
 test("quality suite gates the generated testing document", () => {
