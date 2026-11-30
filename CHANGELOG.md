@@ -8,7 +8,7 @@
 
 - dependencies 与 snapshot job 分别改走 `test-suite.mjs run deps/visual`，全部原子套件统一由 runner 执行。
 - `visual` 不再硬编码 `UPDATE_SNAPSHOTS=0`，由 CI job 显式传入 0/1，保留快照更新 dispatch 与缺图候选回传语义。
-- 新增工作流回归；Node **121 passed / 5 skipped**，suite validate/docs、YAML 解析与 diff 检查通过。CI 实际执行待提交后验证。
+- 新增工作流回归；Node **121 passed / 5 skipped**，suite validate/docs、YAML 解析与 diff 检查通过。CI run `46415748461` 全部适用 job success，dependencies 与 snapshot 的新 runner 入口均通过。
 
 ### A19 提权窗口复测（2026-11-30）
 
