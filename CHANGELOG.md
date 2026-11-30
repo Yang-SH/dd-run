@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### A19 提权窗口复测（2026-11-30）
+
+- 用户人工确认 UAC 后启动 RID `12288` 的高完整性测试窗口；中等完整性 dd-run 返回 `Dismiss`，前台 HWND 成功切换到目标，未出现预期拒绝 toast。
+- 可控最小化分支受 UIPI 与不可见目标重新聚合过滤限制，未稳定复现；P1-7/P1-14 保持开放，不标记通过。
+- 候选与提权测试进程已清理，真实 config/usage/history/trust 哈希不变；证据 `target/acceptance/p1-uac-20261130/verification-summary.json`。
+
 ### 依赖安全公告修复（2026-11-30）
 
 - 升级 `ed25519-dalek` 至 3.0.0，唯一解析 `curve25519-dalek` 5.1.0，闭合 RUSTSEC-2026-0620（AVX-512 后端标量乘法算术缺陷）。
