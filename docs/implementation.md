@@ -1,6 +1,6 @@
 # dd-run 实施方案
 
-> **状态**：生效中 ｜ **版本**：v0.1.82 ｜ **最后更新**：2026-11-30
+> **状态**：生效中 ｜ **版本**：v0.1.83 ｜ **最后更新**：2026-11-30
 > **关联**：[protocol.md](./protocol.md) · [manifest-schema.md](./manifest-schema.md) · [extensions.md](./extensions.md) · [../cmdpal-platform-agnostic-design.md](../cmdpal-platform-agnostic-design.md)
 
 ---
@@ -1108,6 +1108,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-29 | **802**（无 Rust 测试数变化） | P2-4 金图正典：从 run `46224223044` 提取 N6/N16/N19 候选，完成 CRC、650×440 与画面验收；`34a3107` 提交三张正典，哈希与 CI 候选一致。第四轮 run `46226703221` 全部适用 job success，snapshot **10/10**；余 N14/N17/N21 真机补证 | ✅ 第四轮 CI 全绿（P2-4 金图闭环） |
 | 2026-11-29 | **808** | +2：N15 开始菜单签名与负缓存状态回归；N15 两条 ignored 实机腿（Shell 通知、三次中位数性能）通过，门控热路径中位数 12.005 ms。连同停用扫描回归，当前 Rust **808/0/13**、Node **120/5** | 🟨 当前工作副本（未提交） |
 | 2026-11-30 | **810** | +2：通用扫描器停用 ID 哨兵与 GUI 真实来源装配回归；fmt/Clippy `-D warnings`、Rust **810/0/13**、Node **120 passed / 5 skipped**、测试集 validate/docs、docscan 与 diff 检查通过；N15 复验冷枚举 1161.808 ms、热路径中位数 11.784 ms | 🟨 当前工作副本（未提交） |
+| 2026-11-30 | **810**（无测试数变化） | 依赖安全公告修复：`ed25519-dalek` 3.0.0 / `curve25519-dalek` 5.1.0 闭合 RUSTSEC-2026-0620；CLI 迁移 `getrandom 0.4 SysRng`。`cargo audit --no-fetch` 无漏洞，deny/machete、Rust **810/0/13**、Node **120/5** 通过 | 🟨 工作副本
 
 **两条使用注意**：① 直接运行 `crates/dd-host/tests/roundtrip*.rs` 在样本未构建时仍可能打印 SKIP 并 return；统一 runner 的 `rust-workspace`/`cli-integration` 会构建或校验前置，本轮实测 SKIP=0。② 测试门禁**均为 debug profile**，`#[cfg(debug_assertions)]` 类 release-only 编译错误检不到 —— 交付/发布前必须实跑 `cargo build --release`（见 §7 构建环境记档与 `CHANGELOG` 的 release 阻塞条目）。
 
@@ -1358,5 +1359,6 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-29 | **System/Bookmarks 停用收口**：活动内置 7→5，注册/扫描停用哨兵与真实 sidecar/frozen 两条回归落地；P2-3 N7/N9 转不适用，P2-8 改 5 项。Rust **806/0/12**、Node **120/5** | 🟨 工作副本 |
 | 2026-11-29 | **P2-3 N15 性能闭环**：AppsFolder Shell 变更通知＋开始菜单签名门落地，负缓存失败仍重试；签名/通知/负缓存状态回归与两次 ignored 实机腿通过，热路径中位数 12.005 ms。Rust **808/0/13**、Node **120/5** | 🟨 工作副本 |
 | 2026-11-30 | **工作副本最终收口**：停用 ID 拦截下沉到通用扫描层，CLI/GUI 均不能重新启用；补真实来源装配回归。Rust **810/0/13**、Node **120/5**，N15 复验热路径中位数 11.784 ms | 🟨 工作副本 |
+| 2026-11-30 | **依赖安全公告修复**：升级 ed25519-dalek 3.0.0 与 curve25519-dalek 5.1.0，闭合 RUSTSEC-2026-0620；旧签名格式不变，audit/deny/machete 与全量回归通过 | 🟨 工作副本 |
 
 > 构建环境记档：本机 windows-gnu 链接需补 `as.exe`（与 dlltool 同目录）与 `libshlwapi.a`（2026-09-03 修复）；跑测试前须 `export APPDATA`（否则 apps 图标抽取测试必失败，见 CHANGELOG）。

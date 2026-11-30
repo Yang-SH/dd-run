@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 依赖安全公告修复（2026-11-30）
+
+- 升级 `ed25519-dalek` 至 3.0.0，唯一解析 `curve25519-dalek` 5.1.0，闭合 RUSTSEC-2026-0620（AVX-512 后端标量乘法算术缺陷）。
+- CLI 密钥生成迁移到 `getrandom 0.4` 的 `SysRng`；签名格式、验签 API 与既有 `.sig` 兼容性不变。
+- 本地 `cargo audit --no-fetch` 无漏洞（仅原有 8 条允许警告），`cargo deny check licenses bans` 与 `cargo machete` 通过；Rust **810/0/13**、Node **120 passed / 5 skipped**。
+
 ### 停用书签与系统扩展（2026-11-29）
 
 - 从活动内置注册表移除 `com.ddrun.bookmarks`、`com.ddrun.system`，并在扩展扫描层过滤这两个 ID；旧用户清单、sidecar 清单与 frozen 桩均不能重新启用。

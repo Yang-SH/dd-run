@@ -217,12 +217,12 @@ fn main() -> ExitCode {
 /// 公钥 hex 打印 stdout（轮换 `signing::PUBLISHER_PUBLIC_KEY_HEX` 用）。
 fn gen_sign_key(key_file: Option<&Path>) -> ExitCode {
     use ed25519_dalek::SigningKey;
-    use rand_core::OsRng;
+    use getrandom::{rand_core::UnwrapErr, SysRng};
     let Some(key_file) = key_file else {
         log::warn!("错误：`--gen-sign-key` 需要 `--key <种子文件路径>`");
         return ExitCode::FAILURE;
     };
-    let sk = SigningKey::generate(&mut OsRng);
+    let sk = SigningKey::generate(&mut UnwrapErr(SysRng));
     let seed_hex: String = sk.to_bytes().iter().map(|b| format!("{b:02x}")).collect();
     if std::fs::write(key_file, &seed_hex).is_err() {
         log::warn!("错误：种子文件写入失败（{}）", key_file.display());
