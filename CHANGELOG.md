@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 统一测试集 CI 接线收口（2026-11-30）
+
+- dependencies 与 snapshot job 分别改走 `test-suite.mjs run deps/visual`，全部原子套件统一由 runner 执行。
+- `visual` 不再硬编码 `UPDATE_SNAPSHOTS=0`，由 CI job 显式传入 0/1，保留快照更新 dispatch 与缺图候选回传语义。
+- 新增工作流回归；Node **121 passed / 5 skipped**，suite validate/docs、YAML 解析与 diff 检查通过。CI 实际执行待提交后验证。
+
 ### A19 提权窗口复测（2026-11-30）
 
 - 用户人工确认 UAC 后启动 RID `12288` 的高完整性测试窗口；中等完整性 dd-run 返回 `Dismiss`，前台 HWND 成功切换到目标，未出现预期拒绝 toast。

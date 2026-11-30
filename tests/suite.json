@@ -131,7 +131,7 @@
           "id": "snapshot-compare",
           "program": "cargo",
           "args": ["test", "-p", "dd-gui", "--lib", "snapshot", "--", "--ignored"],
-          "env": { "UPDATE_SNAPSHOTS": "0", "CARGO_INCREMENTAL": "0" }
+          "env": { "CARGO_INCREMENTAL": "0" }
         }
       ]
     },

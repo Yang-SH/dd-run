@@ -150,18 +150,8 @@ jobs:
         with:
           tool: cargo-audit,cargo-deny,cargo-machete
 
-      - name: Security audit (RustSec advisory-db)
-        run: cargo audit
-
-      - name: Unused dependencies
-        run: cargo machete
-
-      # 清单 §2.1（2026-10-30）：许可证 + bans 门禁，直接阻塞（无
-      # continue-on-error）。deny.toml = 仓库根目录实测最小集（本机
-      # `cargo deny check licenses bans` exit 0 先证，2026-10-28/30 两轮）；
-      # 新增依赖引入清单外许可证 → 此处 fail，须在 deny.toml 逐条审批后扩充。
-      - name: Licenses & bans (cargo-deny)
-        run: cargo deny check licenses bans
+      - name: Dependency gates (unified runner)
+        run: node tools/test-suite.mjs run deps --platform linux
 
   # O6 首批（2026-10-11）：三方平台构建矩阵——三平台均通过统一 runner
   # 阻塞执行 quality（build/fmt/clippy）、core（Rust/Node）与 CLI integration；
@@ -301,8 +291,8 @@ jobs:
           $value.ToLowerInvariant() | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           if ($missing) { Write-Host "Missing P2-4 golden PNGs: $($missing -join ', '). The failed snapshot step will emit .new.png candidates; decode and commit them as canonical PNGs." }
 
-      - name: Snapshot tests (golden comparison)
-        run: cargo test -p dd-gui --lib snapshot -- --ignored
+      - name: Snapshot tests (unified runner)
+        run: node tools/test-suite.mjs run visual --platform windows
 
       - name: Emit P2-4 golden PNG candidates as base64
         if: always() && (inputs.update_snapshots == true || steps.p2_4_goldens.outputs.missing == 'true')

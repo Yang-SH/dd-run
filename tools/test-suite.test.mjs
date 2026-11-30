@@ -173,6 +173,32 @@ test("CI routes quality and core through the unified runner on all platforms", (
   assert.match(workflow, /find target\/test-results[\s\S]*panicked at/);
 });
 
+test("CI routes dependency and visual gates through the unified runner", () => {
+  const workflow = readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8").replace(/\r\n/g, "\n");
+  assert.match(workflow, /node tools\/test-suite\.mjs run deps --platform linux/);
+  assert.match(workflow, /node tools\/test-suite\.mjs run visual --platform windows/);
+  for (const legacy of [
+    "run: cargo audit",
+    "run: cargo machete",
+    "run: cargo deny check licenses bans",
+    "run: cargo test -p dd-gui --lib snapshot -- --ignored",
+  ]) {
+    assert.equal(workflow.includes(legacy), false, `legacy CI command remains: ${legacy}`);
+  }
+
+  const suite = loadSuite(suitePath);
+  const visual = buildDryRun(suite, "pr-windows", "windows", { UPDATE_SNAPSHOTS: "1" })
+    .suites.find((entry) => entry.id === "visual");
+  assert.equal(visual.commands[0].env.UPDATE_SNAPSHOTS, "1");
+  const deps = buildDryRun(suite, "pr-linux", "linux", {})
+    .suites.find((entry) => entry.id === "deps");
+  assert.deepEqual(deps.commands.map((command) => command.args), [
+    ["audit"],
+    ["machete"],
+    ["deny", "check", "licenses", "bans"],
+  ]);
+});
+
 test("CI uploads runner artifacts even after failure", () => {
   const workflow = readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8").replace(/\r\n/g, "\n");
   const uploads = workflow.match(/actions\/upload-artifact[\s\S]*?target\/test-results\//g) ?? [];
