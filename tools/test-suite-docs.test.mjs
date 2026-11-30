@@ -99,8 +99,8 @@ test("P2-4 documentation records canonical goldens and the all-green fourth CI r
   assert.doesNotMatch(checklistSection, /尚未推送/);
 
   const index = readFileSync(join(root, "docs/INDEX.md"), "utf8");
-  assert.match(checklist, /\*\*版本\*\*：v1\.70/);
-  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.70/);
+  assert.match(checklist, /\*\*版本\*\*：v1\.71/);
+  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.71/);
 });
 
 test("P2-2 documentation records the interrupted observation and reused PID", () => {
@@ -131,10 +131,10 @@ test("disabled System/Bookmarks and N15 are removed from current acceptance debt
   assert.doesNotMatch(conclusion, /N3 Chrome[^\n]*条件保留/);
   assert.match(conclusion, /15 条执行任务登记：P0 0 条、P1 9 条、P2 6 条/);
   assert.match(conclusion, /P2-3[^\n]*N15[^\n]*闭环/);
-  assert.match(checklist, /\*\*版本\*\*：v1\.70/);
+  assert.match(checklist, /\*\*版本\*\*：v1\.71/);
 
   const index = readFileSync(join(root, "docs/INDEX.md"), "utf8");
-  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.70/);
+  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.71/);
 
   const changelog = readFileSync(join(root, "CHANGELOG.md"), "utf8");
   assert.match(changelog, /System 专用往返用例已移除/);
