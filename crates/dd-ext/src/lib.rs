@@ -1,9 +1,10 @@
 //! dd-ext —— 共享扩展运行时。
 //!
 //! 背景与决策：M4 实施决策 **D1-A「共享扩展运行时」**（见 [`docs/m4-record.md`](../../docs/m4-record.md) §0）——
-//! 6 个内置扩展（Apps / Calc / System / WebSearch / Shell / Bookmarks）共用一套协议样板：
+//! 当前启用 5 个内置扩展（Apps / Calc / WebSearch / Shell / Windows）共用一套协议样板：
 //! stdin 主循环、NDJSON 成帧、JSON-RPC 信封解析、方法分发、结果/错误/通知发送。
-//! 若各扩展手写（`dd-ext-sample` 单文件 ~500 行样板），5 个扩展将产生 ~2500 行重复；
+//! M9 当时的 6 个内置包含 System / Bookmarks；二者自 2026-11-29 起产品停用、实现保留。
+//! 当时若其余 5 个扩展手写（`dd-ext-sample` 单文件 ~500 行样板），将产生 ~2500 行重复；
 //! 抽到本 crate 后，扩展只声明 [`ExtensionSpec`]（身份 + 命令集合 + invoke 处理器），
 //! 产物仍是 1 进程/扩展（ADR-1 子进程隔离不变，见 [`docs/implementation.md`](../../docs/implementation.md) §4）。
 //!

@@ -1,6 +1,6 @@
 //! M4 P4 内置扩展（`dd-ext-*`）的全链路往返测试（支撑 m4-record.md P4 / A10）。
 //!
-//! 与 `roundtrip.rs` 同构：不持有协议消息副本，全部由 `dd-host` 与 5 个内置
+//! 与 `roundtrip.rs` 同构：不持有协议消息副本，全部由 `dd-host` 与 4 个有独立 exe 的内置
 //! 扩展在运行时按 [`docs/protocol.md`](../../docs/protocol.md) 产生。
 //!
 //! 覆盖点（P4 决策「扩展侧先行」+ Task #4）：
@@ -8,19 +8,18 @@
 //!    与 [`dd_host::builtin::BUILTINS`] 注册表一致（防注册表与扩展自述漂移）；
 //! 2. **顶层命令**：`top_level_commands` 每扩展可取回（非空）；
 //! 3. **兜底契约**（§6.2）：calc / websearch / shell 的 `fallback_commands` 非空
-//!    且模板含 `{query}`；apps / system 无兜底 → 空列表；
+//!    且模板含 `{query}`；apps / windows 无兜底 → 空列表；
 //! 4. **invoke 关键链路**：
 //!    - calc：表达式求值 → `ShowToast("= 2")` + `host/set_clipboard` 被记录；
 //!    - websearch：fallback query → `Dismiss` + `host/open_url` URL 正确（编码）；
-//!    - system：危险命令首发 → `Confirm{is_critical:true}`（**不重发**，重发会真关机）；
 //!    - apps / shell：**不 invoke**（会真启动应用 / 真执行命令，属 A10 真机核对项）。
 //!
-//! 运行前置：正常 `cargo test --workspace` 会先构建 5 个 `dd-ext-*.exe`。
-//! 若产物缺失（干净 target / 单独 `cargo test -p dd-host`），测试**跳过**而非失败。
+//! 运行前置：正常 `cargo test --workspace` 会先构建 4 个启用扩展的独立 exe。
+//! 产物缺失时跳过而非失败；停用扩展不进入本往返测试。
 
 use std::path::{Path, PathBuf};
 
-use dd_host::builtin::{ensure_builtins, BUILTINS};
+use dd_host::builtin::BUILTINS;
 use dd_host::manifest::{from_builtin, LoadedExtension};
 use dd_host::process::ExtensionProcess;
 use dd_protocol::messages::{InvokeContext, InvokeParams};
@@ -37,11 +36,21 @@ fn builtin_exe_dir() -> PathBuf {
     dir
 }
 
-/// 5 个内置扩展是否**全部**已构建（产物存在）。未全部构建时测试应**跳过**
-/// 而非 assert 失败——避免干净 target / 单独 `cargo test -p dd-host` 的"神秘失败"。
-/// 正常 `cargo test --workspace` 会先构建 dd-ext，故该前置总是满足。
+/// 有独立 exe 的已启用内置扩展（Windows 窗口切换器仅 in-process，无 bin）。
+fn executable_builtins() -> impl Iterator<Item = &'static dd_host::builtin::BuiltinSpec> {
+    BUILTINS.iter().filter(|spec| spec.exe != "dd-ext-windows")
+}
+
+/// 4 个独立 exe 是否全部已构建；未全部构建时跳过，避免干净 target 下误报。
 fn all_builtins_present(exe_dir: &Path) -> bool {
-    ensure_builtins(exe_dir).len() == BUILTINS.len()
+    executable_builtins().all(|spec| {
+        let name = if cfg!(windows) {
+            format!("{}.exe", spec.exe)
+        } else {
+            spec.exe.to_string()
+        };
+        exe_dir.join(name).is_file()
+    })
 }
 
 /// 按注册表构造某个内置扩展的 [`LoadedExtension`]（指向真实 exe）。
@@ -87,7 +96,7 @@ fn spawn_builtin(exe_dir: &Path, spec: &dd_host::builtin::BuiltinSpec) -> Extens
     process
 }
 
-/// ① 注册表与握手一致性：5 个内置扩展全部能 spawn + 握手，且 `ProviderInfo`
+/// ① 注册表与握手一致性：4 个有独立 exe 的内置扩展全部能 spawn + 握手，且 `ProviderInfo`
 /// 与 [`BUILTINS`] **扩展自述侧**逐字段一致（id / display_name / frozen /
 /// has_fallback / capabilities——宿主落桩策略 `host_frozen` 是宿主侧编排，
 /// 见 dd-host builtin.rs 单测，不在此断言）。
@@ -101,7 +110,7 @@ fn builtin_initialize_matches_registry() {
         return;
     }
 
-    for spec in BUILTINS {
+    for spec in executable_builtins() {
         // 每次 spawn + 握手并读回 ProviderInfo
         let ext = load_builtin(&exe_dir, spec);
         let mut p2 = ExtensionProcess::spawn(&ext).expect("spawn");
@@ -137,7 +146,7 @@ fn builtin_top_level_commands_non_empty() {
         );
         return;
     }
-    for spec in BUILTINS {
+    for spec in executable_builtins() {
         let mut process = spawn_builtin(&exe_dir, spec);
         let cmds = process
             .top_level_commands()
@@ -162,7 +171,7 @@ fn builtin_top_level_commands_non_empty() {
 }
 
 /// ③ 兜底契约（§6.2）：有兜底的 3 个扩展 → 模板非空含 `{query}`；
-/// 无兜底的 2 个（apps/system）→ 空列表（宿主据此判定"无兜底能力"）。
+/// 无兜底的 apps → 空列表（宿主据此判定"无兜底能力"）。
 #[test]
 fn builtin_fallback_commands_contract() {
     let exe_dir = builtin_exe_dir();
@@ -173,9 +182,9 @@ fn builtin_fallback_commands_contract() {
         return;
     }
     let expects_fallback = ["com.ddrun.calc", "com.ddrun.websearch", "com.ddrun.shell"];
-    let no_fallback = ["com.ddrun.apps", "com.ddrun.system"];
+    let no_fallback = ["com.ddrun.apps"];
 
-    for spec in BUILTINS {
+    for spec in executable_builtins() {
         let mut process = spawn_builtin(&exe_dir, spec);
         let templates = process.fallback_commands().expect("fallback_commands 成功");
         if expects_fallback.contains(&spec.id) {
@@ -298,7 +307,7 @@ fn builtin_websearch_fallback_invoke_builds_encoded_url() {
         );
         return;
     }
-    let spec = &BUILTINS[3]; // com.ddrun.websearch
+    let spec = &BUILTINS[2]; // com.ddrun.websearch
     let mut process = spawn_builtin(&exe_dir, spec);
 
     let params = InvokeParams {
@@ -334,52 +343,6 @@ fn builtin_websearch_fallback_invoke_builds_encoded_url() {
                     == Some("https://www.google.com/search?q=rust%20command%20palette")
         }),
         "应记录 host/open_url（编码后的 URL）：{requests:?}"
-    );
-
-    process.close().expect("优雅关闭");
-}
-
-/// ⑥ system：危险命令首发 → `Confirm{is_critical:true}`（§8.3）。
-/// **不重发 confirmed=true**——那会真的 shutdown/restart/logoff（A10 真机人工核对项）。
-#[test]
-fn builtin_system_dangerous_first_invoke_confirms() {
-    let exe_dir = builtin_exe_dir();
-    if !all_builtins_present(&exe_dir) {
-        eprintln!(
-            "SKIP: 内置扩展未全部构建，先 `cargo build`（cargo test --workspace 会自动构建）"
-        );
-        return;
-    }
-    let spec = &BUILTINS[2]; // com.ddrun.system
-    let mut process = spawn_builtin(&exe_dir, spec);
-
-    let params = InvokeParams {
-        id: "system.shutdown".to_string(),
-        sender: Sender::TopLevel,
-        context: None,
-    };
-    let result = process.invoke(&params).expect("invoke 成功");
-    assert!(
-        matches!(
-            result,
-            CommandResult::Confirm {
-                is_critical: true,
-                ..
-            }
-        ),
-        "关机首发应返回 Confirm(is_critical=true)"
-    );
-
-    // 未知命令 → ShowToast（扩展侧防御）
-    let nope = InvokeParams {
-        id: "system.nope".to_string(),
-        sender: Sender::TopLevel,
-        context: None,
-    };
-    let result = process.invoke(&nope).expect("invoke 成功");
-    assert!(
-        matches!(result, CommandResult::ShowToast { .. }),
-        "未知命令应 ShowToast：{result:?}"
     );
 
     process.close().expect("优雅关闭");

@@ -1,6 +1,6 @@
 # dd-run 实施方案
 
-> **状态**：生效中 ｜ **版本**：v0.1.75 ｜ **最后更新**：2026-11-29
+> **状态**：生效中 ｜ **版本**：v0.1.82 ｜ **最后更新**：2026-11-30
 > **关联**：[protocol.md](./protocol.md) · [manifest-schema.md](./manifest-schema.md) · [extensions.md](./extensions.md) · [../cmdpal-platform-agnostic-design.md](../cmdpal-platform-agnostic-design.md)
 
 ---
@@ -32,6 +32,7 @@
 | 协议两项定稿（`-32002` / `PageInfo`） | ✅ 已定稿 | 2026-09-17（工作副本） | `-32002` 判为**扩展侧可用错误码**（宿主不产出）、`PageInfo` **维持不传递**；`protocol.md` §9.2/§8.5 注记改终态口径，INDEX §5 两项关闭 | [§2 协议两项定稿](#协议两项定稿-32002--pageinfo2026-09-17-定稿) |
 | 文件搜索 `Ctrl+F` + Shell 真实图标（v3.6） | ✅ 已落地（两项未达标已处置：E1 / E2） | 2026-09-19（工作副本） | 宿主 `Ctrl+F` 任意页直达文件搜索（栈深恒 2、Root 查询带入）；文件结果图标改 **Shell 真实图标**（`Icon::Path` + `file-icons/` 落盘缓存，失败回落 glyph）；图标管线自 apps 上移共享；协议/清单零改动。未达标两项已处置（E1：首抽 703.8 ms → 同步 0.32 ms；E2：sidecar +104.5 KB → 增量 61,952 B ≤ 64 KB） | [§2](#文件搜索-ctrlf-直达--shell-真实图标v36-2026-09-19-落地) · [search-file §10](./search-file.md) |
 | 全局热键默认值 Alt+Space（2026-11-23） | ✅ 已落地 | 2026-11-23（工作副本） | 默认值 `Win+Alt+Space` → `Alt+Space`（对齐 ALTRun）；R-21 黑名单收为三组合、Alt+Space 改中性接管说明；已存在用户配置不迁移 | [hotkey-alt-space-default-2026-11-23.md](./hotkey-alt-space-default-2026-11-23.md) |
+| System/Bookmarks 产品停用 | 🟨 工作副本收口 | 2026-11-29 | 活动内置 7→5；实现与单元测试保留，注册/扫描停用哨兵与真实 sidecar/frozen 回归落地；P2-3 N7/N9 转不适用，P2-8 改 5 项 | §2 / §3.1 |
 | 审计修复批（N15 / Ctrl+Backspace / O15） | ✅ 已提交 | 2026-11-24 `b8ecb2b` | 唤起刷新触发链、输入键门控、聚合计时语义与 winget 产物路径修复；758/0/7 + Node 2/2 | §2 / §3.1 |
 | N14 `?` 输入消费修复 | ✅ 已提交 | 2026-11-25 `b8ecb2b` | `Text("?")` 仅在根页空查询且非 IME 时消费；空根页正向 + 非空/嵌套/IME 反例共 4 条回归；763/0/7 | §3.1 / §7 |
 | N15 跨平台门控与刷新窗口修复 | ✅ 已提交 | 2026-11-25 `b8ecb2b` | 刷新判定纯函数化并平台化测试；宿主按最近聚合完成时刻对齐 Apps 枚举窗口；新增 3 条回归；766/0/7 | §3.1 / §7 |
@@ -46,14 +47,14 @@
 | P1-8/A20 片段导入往返 | ✅ 已闭环 | 2026-11-27（Computer Use + 隔离 APPDATA） | `59c5b83` 候选包导出→清空→两步导入→面板命中→Enter；剪贴板 28 个 Unicode 码位一致，8 项机器态保留；原文本与原实例恢复（Chromium 自定义剪贴板格式未序列化） | §2 / §7 |
 | P2-7 速查页键表补齐 | ✅ 已闭环 | 2026-11-26 `5db0492` / run `45738965580` | `Ctrl+Backspace` / `Right` 中英双语行、一致性回归与 CI 正典 `?` 页金图完成；金图 22,584 B，SHA256 `C82A14F4…5ED3` | §2 / §3.1 |
 | P2-11 frecency 观测埋点 | ✅ 已落地 | 2026-11-27（工作副本） | 默认关闭的本地 JSONL 记录 Root 空查询 Top5、实际命中项与样本量；核对修复纯空白查询、测试隔离与分派后写入，Rust 799/0/8；P2-2 七日观测已启动 | §2 / §3.1 |
-| P2-2 frecency 一周观测 | 🟨 已启动 | 2026-11-27（隔离 APPDATA） | 新增 JSONL 汇总工具与 10 项 Node 回归（tools 全量 32/32）；`05225b3` 同代 release 候选 PID 8176 已写入首日真实样本，待连续 7 个自然日后重算 | §2 / §3.1 |
+| P2-2 frecency 一周观测 | 🟨 观测中断，待持久会话重启 | 2026-11-29 复核 | 首日 1 条有效样本；原观测进程已退出，PID `8176` 已被 `WorkBuddy.exe` 复用，连续七日时钟中断。需持久会话重启同代候选后重新积累 7 天 | §2 / §3.1 |
 | P2-1 bench 趋势复评 | 🟨 继续观察 | 2026-11-27 | 6 个 PR / 30 组中位数绝对偏差 p50 0.7%、p90 3.0%、p95 5.2%、最大 6.6%；main 分支保护 API 404，转阻塞前置未满足 | §2 / §3.1 |
 | P2-5 ALTRun N11/N18 主链 | ✅ 已闭环 | 2026-11-27（P1-2 候选 + 隔离 APPDATA） | Recent Enter 打开 canary；片段写入后剪贴板序列号变化，记事本 Ctrl+V 往返 28 个 Unicode 码位一致，原剪贴板文本恢复 | §2 |
 | P2-6 search 特殊失败分支 | ✅ 已闭环 | 2026-11-27（隔离 PATH 失败桩） | 三次 `ipc->es` 非空 error 后释放 client；下一次查询恢复 `channel=ipc` 并返回 30 条真实结果 | §2 / search 验收报告 |
-| P2-8 发布说明同步 | 🟨 源码完成 | 2026-11-27（工作副本） | 发布说明 5→7、sidecar 提示 Ctrl+F、防漂移回归 Node 20/20；新 `.sig` 真钥验签待 CI | §2 |
+| P2-8 发布说明同步 | 🟨 源码完成 | 2026-11-29（工作副本） | 发布说明改为 5 个已启用内置，System/Bookmarks 标注保留停用，sidecar 提示 Ctrl+F；新 `.sig` 真钥验签待 CI | §2 |
 | P2-12 A16 恢复子腿 | ✅ 已闭环 | 2026-11-27（隔离 APPDATA） | 恢复 canary 后日志出现「重新聚合首屏」，红字消失且右列恢复「直达」，无手动重启；原环境恢复 | §2 |
-| P2-4 三类快照测试 | 🟨 金图正典闭环，余真机补证 | 2026-11-29 `34a3107` / run `46226703221` | N6/N16/N19 三张 CI WARP 正典已提交，第四轮 snapshot 10/10 全绿；N14/N17/N21 真机补证仍待执行 | §2 / §3.1 / §7 |
-| P2-3 N13/N15 隔离补证 | 🟨 部分通过 | 2026-11-28（临时 APPDATA） | 修复英文 N13 屏蔽菜单缺失并完成屏蔽/恢复；N15 30 秒刷新通过，枚举中位数 1049.39 ms 未达 ≤50 ms；N7/N9 与性能评审保留 | §2 / §3.1 / §7 |
+| P2-4 三类快照测试 | 🟨 金图正典闭环，余真机补证 | 2026-11-29 `34a3107` / run `46226703221` | N6/N16/N19 三张 CI WARP 正典已提交，第四轮 snapshot 10/10 全绿；N14 Ctrl+3–8 实按通过，IME Ctrl+1 组词态阻塞；N17 GitHub 受控目标隐藏态触发已通过，N21 单屏离屏位置 clamp 通过，副屏拖拽/混合 DPI 仍阻塞 | §2 / §3.1 / §7 |
+| P2-3 N15 性能与 N13 补证 | ✅ 已闭环 | 2026-11-29（Windows 实机） | N13 屏蔽/恢复与英文状态过滤通过；N7/N9 随停用不适用；N15 采用 Shell 通知＋开始菜单签名门，热路径中位数 12.005 ms（≤50 ms） | §2 / §3.1 / §7 |
 
 ## 产物与分发（2026-11-23 实测，v0.3.0 发版件）
 
@@ -77,7 +78,7 @@
 
 - 全局热键唤起的跨平台面板（Windows / macOS / Linux）
 - 4 类页面中的 **ListPage + DetailPage**（设计文档 §4.5）
-- 5 个内置扩展：Apps / Calc / System / WebSearch / Shell
+- MVP 原始 5 个内置扩展：Apps / Calc / System / WebSearch / Shell；**当前启用** Apps / Calc / WebSearch / Shell / Windows，System/Bookmarks 实现保留但产品停用
 - 扩展机制：**清单发现 + 子进程 JSON-RPC（第三方 / sidecar）**，**内置扩展走 in-process**（见 ADR-1）；支持第三方扩展
 - frozen / stub / LRU 懒加载
 
@@ -193,7 +194,7 @@
 
 | 任务 | 说明 |
 |---|---|
-| 内置扩展 ×5 | Apps / Calc / System / WebSearch / Shell——**全部为 ✅ 跨平台或「按 OS」平台相关，无一是 Windows 专属**（见设计文档 §7 平台列） |
+| M4 内置扩展 ×5（原始口径） | Apps / Calc / System / WebSearch / Shell——**全部为 ✅ 跨平台或「按 OS」平台相关，无一是 Windows 专属**（见设计文档 §7 平台列）；当前 System 停用，活动 5 项见 §2 |
 | 平台适配 | Apps 索引按 OS 分路径（Win `shell:AppsFolder` 应用本体 + 开始菜单 `.lnk` 兜底 / macOS `/Applications` / Linux `.desktop`+PATH）；System 与 Shell 按 OS 分命令 |
 | 崩溃恢复 | stdout EOF / 非 0 退出码检测 → in-flight 请求立即失败 → stub 回退 → 宿主继续运行 |
 | 连续崩溃保护 | 连续 N 次（建议 3）后标记"暂时不可用"，宿主重启或手动重试才恢复 |
@@ -955,31 +956,40 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **核对修复**：纯空白查询与空查询同样计入；测试态禁用观测落盘；JSONL 写入移到命令分派之后，避免慢盘延迟激活。
 - **后续**：P2-2 七日观测已启动，待连续 7 个自然日样本齐全后重算；排序仍只用 `count`，`last_ts` 的 recency 衰减不在本批启用。权威字段与公式见 [未完善事项清单](./未完善事项清单-2026-10-25.md) §4.3。
 
-### P2-2 frecency 观测启动与汇总工具（2026-11-27，进行中）
+### P2-2 frecency 观测启动与汇总工具（2026-11-27 启动，2026-11-29 中断）
 
 - **工具**：新增 `tools/frecency-observation.mjs`，读取本地 JSONL 并输出逐日样本量、Top5 构成、命中率、连续天数完成判定与 JSON 结果；完成字段统一为 `min_days_complete`，与 `--min-days` 语义一致。10 项 Node 回归覆盖坏行、JSONL 字段契约、真实日历日期、连续七天判定、阈值结论、CLI 严格参数校验、空路径拒绝与跨平台默认路径，已纳入 CI `Node tool tests`，Node 合计 **32/32**，Rust **799/0/8** 守恒。
 - **候选与隔离**：从 `05225b3` 构建 release 宿主与 sidecar，使用隔离 APPDATA 与 `DDRUN_FRECENCY_OBSERVE=1` 启动（PID 8176）。首次复制误取旧代际 `target/<triple>/release` 产物，二进制符号核对后改取宿主目标实际输出的 `target/release`；真实面板激活写入首日 1 条样本，Top5 命中且排名 1/1182。
-- **证据与后续**：`target/acceptance/p2-2-frecency-20261127/` 保存候选哈希、PID、会话元数据与初始汇总；连续 7 个自然日均有样本后运行 `node tools/frecency-observation.mjs <jsonl> --json` 形成启用/不启用结论。任务未销项。
+- **中断证据与后续**：`observation-summary-20261129.json` 仍只有首日 1 条有效样本；`process-check-20261129.json` 记录原观测进程已退出且 PID `8176` 已被 `WorkBuddy.exe` 复用。连续七日时钟中断，需在持久会话重启同代候选并重新积累 7 个自然日样本；任务未销项。
+
+### 系统/书签停用与当前工作副本基线（2026-11-29）
+
+- **产品边界**：`builtin_specs()` 与宿主 `BUILTINS` 仅保留 Apps/Calc/WebSearch/Shell/Windows；`is_disabled_builtin` 拒绝 `com.ddrun.bookmarks` / `com.ddrun.system`，通用 `manifest::scan_dir` 在 CLI/GUI 之前统一过滤。System/Bookmarks 模块、System 独立 bin 与单元测试保留。
+- **回归**：通用扫描器新增停用 ID 哨兵；GUI 真实来源装配覆盖用户目录、sidecar 与 frozen 清单，两条新增回归均通过。旧 frozen 桩文件不删除，但停用 ID 不进入 `load_one`；普通第三方 sidecar 保持原行为。
+- **CLI 边界**：通用 `manifest::scan_dir` 统一拒绝停用 ID，CLI 的 scan/roundtrip/conformance 均无法再选中或 spawn；跳过原因属于产品停用，不冒充清单错误。
+- **任务与文档**：P2-3 的 N7/N9 转为不适用，N15 性能亦已闭环、P2-3 销项；N3 Chrome 书签移入停用前历史；P2-8 发布说明改为 5 个已启用内置，真钥验签仍待 CI。System 专用往返用例已移除，CHANGELOG 不再声称往返测试保留。
+- **当前基线**：工作副本 Rust **810 passed / 0 failed / 13 ignored**、Node **120 passed / 5 skipped**；远程 main `6206bc5` 的 CI run `46242013050` 全部适用 job success。工作副本尚未提交，远程 CI 不覆盖该副本。
 
 ### P2-4 三类快照测试与 CI 生成入口（2026-11-29，金图正典闭环）
 
 - **测试与夹具**：新增 N6 标题命中、N16 窗口类别、N19 失效直达标记三条 ignored 快照；N6 断言查询与高亮下标，N16 经生产 `to_panel_item` 构造并断言扩展 id/右列类别，N19 经生产 `custom_command_items` 构造并断言 invalid tag 与本地化前缀。阈值未调整。
 - **CI 生成入口**：`workflow_dispatch.update_snapshots` 开启后由 snapshot runner 执行全部 10 条快照测试、更新失配图，并输出 P2-4 三张带标记的 base64 日志；默认比对缺图时继续执行测试生成 `.new.png`，由 `always()` 步骤回传候选后保持失败（单图缺失时其余正典图直接回传），不自动 bless，并避免首次 PR 因 dispatch 尚不可用而无法自举。
-- **验证与边界**：本机三图逐一临时生成→正常比对，截图确认 `Cal` 高亮、`Windows` 右列与红色 `Path` 标记；临时图已删除。既有 `empty_query_dark` 本机失配 791 像素，故不把本机图作为正典。fmt/Clippy `-D warnings`、Rust **799/0/11**、Node **32/32**、YAML 解析通过；缺图检查/回传脚本实跑且 base64 解码逐字节一致（`target/acceptance/p2-4-audit-20261128/`）。代码与 CI 入口源于 `c0aaa0d`，已随 `216f131` 推送；run `46220832531` 首轮既有 7/10 通过、N6/N16/N19 缺正典并回传候选。run `46224223044` 候选经 CRC、650×440 尺寸与画面验收后由 `34a3107` 提交；第四轮 run `46226703221` 全部适用 job success，snapshot **10/10（10 passed / 0 failed）**。P2-4 金图部分闭环，余 N14/N17/N21 真机补证。
+- **验证与边界**：本机三图逐一临时生成→正常比对，截图确认 `Cal` 高亮、`Windows` 右列与红色 `Path` 标记；临时图已删除。既有 `empty_query_dark` 本机失配 791 像素，故不把本机图作为正典。fmt/Clippy `-D warnings`、Rust **799/0/11**、Node **32/32**、YAML 解析通过；缺图检查/回传脚本实跑且 base64 解码逐字节一致（`target/acceptance/p2-4-audit-20261128/`）。代码与 CI 入口源于 `c0aaa0d`，已随 `216f131` 推送；run `46220832531` 首轮既有 7/10 通过、N6/N16/N19 缺正典并回传候选。run `46224223044` 候选经 CRC、650×440 尺寸与画面验收后由 `34a3107` 提交；第四轮 run `46226703221` 全部适用 job success，snapshot **10/10（10 passed / 0 failed）**。P2-4 金图部分闭环。N14 Ctrl+3–8 已逐项实按通过，当前第 3–8 行均正确激活；IME 组词期 Ctrl+1 因无法进入真实 IME 组词态记为阻塞，非通过。N17 GitHub 受控目标隐藏态触发已通过：`Ctrl+Alt+G` 触发槽 1，日志与 Edge 地址栏均为 `https://github.com/Yang-SH/dd-run`，面板未显示；N14 证据见 `target/acceptance/p2-4-n14-20261129/`，N17 证据见 `target/acceptance/p2-4-n17-20261129/`。N21 单屏离屏位置 clamp 已通过：记忆位置 `(-500,-500)` 恢复到 `(0,0)`，`(5000,5000)` 恢复到 `(1270,500)`，窗口均完整落在 1920×1032 工作区内；证据见 `target/acceptance/p2-4-n21-20261129/`。P2-4 仍保留 N14 IME、N21 副屏拖拽/混合 DPI 真机补证。
 
-### P2-3 N13/N15 隔离补证（2026-11-28，部分通过）
+### P2-3 N13/N15 补证与 N15 性能闭环（2026-11-29，已闭环）
 
 - **隔离与构建**：经维护者同意，无破坏性子腿使用临时 APPDATA；P1-2 候选仅等长修改单实例互斥名，避免停止 P2-2 观测进程 PID 8176。N13 修复后重新构建 debug 宿主。
 - **N13**：英文 `Apps` 类别未命中原中文 `应用` 门控，`Hide this app` 缺失；新增回归先红后绿，应用菜单臂接受中英类别。VS Code 屏蔽→消失/toast→设置页可见→删除恢复→行回归通过。
-- **N15**：受控时序 11.824 秒唤起无 canary、55.701 秒唤起后重枚举并出现；30 秒门控通过。release 直驱 `top_level_commands` 隔离环境三次 1048.50/1055.35/1049.39 ms，中位数 1049.39 ms，≤50 ms 未达标，保留失败并交签名门评审。
-- **验证与清理**：fmt/Clippy `-D warnings`、Rust **800/0/11**；证据 `target/acceptance/p2-3-20261128/verification-summary.json`。候选停止、canary 清理、真实数据哈希不变、PID 8176 存活；N7 回收站/媒体键与 N9 真实 vendor 未执行，任务不销项。
+- **N15 历史性能失败**：受控时序 11.824 秒唤起无 canary、55.701 秒唤起后重枚举并出现，30 秒门控通过；release 直驱 `top_level_commands` 隔离环境三次 1048.50/1055.35/1049.39 ms，中位数 1049.39 ms，≤50 ms 未达标。
+- **N15 性能实现**：新增常驻 `AppsFolder` Shell 变更通知线程与开始菜单文件签名；30 秒窗口期满后，两者均未变化则复用快照，Shell 通知不可用时回退全量枚举，负缓存失败仍按窗口重试。新增签名变化、Shell 通知、负缓存状态与三次中位数性能回归。
+- **N15 性能结果**：Windows 实机冷枚举 **1179.554 ms**，门控热路径三次中位数 **12.005 ms（≤50 ms）**；Shell 通知集成腿通过。历史证据 `target/acceptance/p2-3-20261128/verification-summary.json` 保留，N7/N9 随停用不适用，P2-3 销项。
 
 ### P2 收口批：bench 复评、主链补证与发布说明（2026-11-27）
 
 - **P2-1**：复核 6 个 PR run 的 30 组 base/head 中位数，绝对偏差 p50 **0.7%**、p90 **3.0%**、p95 **5.2%**、最大 **6.6%**，最大正向退化 **+5.2%**；两组 GPU bench 因 Linux 无 wgpu 适配器持续跳过。`main` 分支保护 API 返回 404，故继续保留 `continue-on-error`，不声称已转阻塞。
 - **P2-5**：P1-2 候选隔离 APPDATA 完成 Recent lnk Enter 与片段主链。片段写入后剪贴板序列号 **1656→1661**；记事本 Ctrl+V 后 Select-All/Copy 往返，按换行归一后 **28 个 Unicode 码位**与原文一致；原剪贴板文本哈希恢复。
 - **P2-6**：隔离 PATH 用 `where.exe` 副本作必失败 `es.exe` 桩。Everything 重启后连续三次 `kind=error` / `channel=ipc->es`，日志确认释放 client；下一次查询恢复 `channel=ipc`、30 条真实结果。真实 `es.exe` 未修改，桌面实例恢复。
-- **P2-8**：`package.sh` / `release.yml` 内置扩展数 5→7，sidecar 清单提示改 `Ctrl+F`，新增防漂移回归；Node **20/20**、`bash -n` 通过。清单字节变化后的新 `.sig` 仍待 CI 真钥签发验签。
+- **P2-8**：`package.sh` / `release.yml` 内置扩展数最终为 5（System/Bookmarks 保留实现但停用），sidecar 清单提示改 `Ctrl+F`，新增防漂移回归；Node **20/20**、`bash -n` 通过。同代 sidecar exe 变更后的新 `.sig` 仍待 CI 真钥签发验签。
 - **P2-12**：隔离 APPDATA 恢复失效 path 的 canary 文件，日志出现「重新聚合首屏」，右列红字消失并恢复「直达」；无手动重启，真实数据哈希不变。
 - **证据**：`target/acceptance/p2-5-mainchain-20261127/`、`target/acceptance/p2-6-search-failure-20261127/`、`target/acceptance/p2-12-a16-20261127/`。
 
@@ -998,7 +1008,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | A7 | LRU 保活 N 个，超出释放并标 stub | M3 |
 | A8 | 扩展崩溃后宿主不退出、可恢复 | M4 |
 | A9 | 列表更新走"事件 + 全量拉取" | M2 |
-| A10 | 内置扩展覆盖 Apps/Calc/System/WebSearch/Shell | M4 |
+| A10 | 内置扩展覆盖 Apps/Calc/System/WebSearch/Shell（原始 M4 口径；当前 System 停用，活动清单见 §2） | M4 |
 | A11 | 核心路径 100% 键盘可达（口径：真机人工走查，无自动化覆盖率度量） | M1 |
 | A12 | 协议双向方法齐全，能力调用不阻塞 UI | M0 + M1 |
 
@@ -1096,6 +1106,8 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-28 | **801**（无 Rust 测试数变化） | 统一测试集落地：`tests/suite.json` 注册 11 套件/8 视图并校验全局/套件/工具链/命令平台层级，Cargo 退出码 101 归为 FAIL，CLI integration 的 sidecar 路径兼容 CARGO_BUILD_TARGET，非空 artifacts 目录拒绝执行，Node 测试 glob 在实际执行前展开，相对 command.cwd 统一相对 ROOT 解析，Linux/macOS 恢复基于 runner 日志的失败注解，锁 owner 写失败仅回滚自身空目录，summary 保留套件级 suites 状态，CLI 拒绝未知、重复与额外参数，JUnit 总耗时按命令耗时汇总，suite 缺失或 JSON 损坏归为配置错误，workflow selectors 强制字符串数组，显式空 cwd/artifacts/lock 路径拒绝执行，JUnit 清理 XML 非法控制字符，非零退出码禁止映射为 PASS，`tools/test-suite.mjs` 提供 validate/list/dry-run/run/docs、协作锁、超时树清理、JSON/JUnit/日志产物；三平台 CI 的 quality/core/CLI integration 统一路由，`docs/testing.md` 纳入 quality 门禁。Rust **801/0/11（SKIP 0）**、Node **117 passed / 5 skipped**（5 条 POSIX 专属回归），quality/core/CLI integration 均通过；UTF-8 stdout/stderr 跨块解码与 POSIX detached 后代清理已补回归；Windows CLI integration 固定 gnu 工具链，POSIX 运行期持续追踪后代、以继承运行标记识别 reparent 后代，并在进程表不可用或根退出未追踪时显式报告未验证清理，acceptance 平台判定、JUnit 非字符与本地 provenance 口径同步收口；visual 本机比对 **0/10**（3 张缺 CI 正典、7 张既有本机失配，7 张 diff/new 与测前备份哈希一致），三张新候选留档 `target/acceptance/visual-candidates-20261128/`，测试前快照目录已恢复；显式执行的可选套件按实际命令结果汇总，失败不再误报 `OBSERVED/0`；产物记录同源 commit/tree/dirty/hostPlatform，CI SHA 单列 ciCommit 与 provenanceMatches，拒绝与宿主错配的平台命令执行；目录锁改为原子创建、未知即占用，仅按自身 runId 清理，不再递归删除未知锁；超时与 SIGINT/SIGTERM 走有界清理并取消后续套件 | ✅ 已提交并推送（`216f131`；CI 回归修复见下一行） |
 | 2026-11-29 | **802** | CI 跨平台回归修复：`docs --check` 归一化 CRLF/LF 后比较，保留真实内容漂移检测；Linux runner 测试改用宿主平台与全平台 side-effect 套件；macOS `bind` 将 `EEXIST` 与 `AddrInUse` 同归类为 `AlreadyRunning`，首轮 listener 生命周期改动撤回。第二轮 run `46222704557` 的 Windows/Linux/dependencies 成功，macOS 仍因 `EEXIST` 失败，snapshot 7/10 通过、3 张缺正典并回传候选；新增 1 条错误分类回归，本地 fmt/Clippy `-D warnings`、Rust **802/0/11**、Node **118 passed / 5 skipped** 与 docscan 均通过；第三轮 run `46223685397` 的 Windows/Linux/macOS/dependencies 全部通过，唯一失败为 snapshot 7/10（N6/N16/N19 缺正典，候选已回传） | ✅ 三平台门禁通过（金图正典见下一行） |
 | 2026-11-29 | **802**（无 Rust 测试数变化） | P2-4 金图正典：从 run `46224223044` 提取 N6/N16/N19 候选，完成 CRC、650×440 与画面验收；`34a3107` 提交三张正典，哈希与 CI 候选一致。第四轮 run `46226703221` 全部适用 job success，snapshot **10/10**；余 N14/N17/N21 真机补证 | ✅ 第四轮 CI 全绿（P2-4 金图闭环） |
+| 2026-11-29 | **808** | +2：N15 开始菜单签名与负缓存状态回归；N15 两条 ignored 实机腿（Shell 通知、三次中位数性能）通过，门控热路径中位数 12.005 ms。连同停用扫描回归，当前 Rust **808/0/13**、Node **120/5** | 🟨 当前工作副本（未提交） |
+| 2026-11-30 | **810** | +2：通用扫描器停用 ID 哨兵与 GUI 真实来源装配回归；fmt/Clippy `-D warnings`、Rust **810/0/13**、Node **120 passed / 5 skipped**、测试集 validate/docs、docscan 与 diff 检查通过；N15 复验冷枚举 1161.808 ms、热路径中位数 11.784 ms | 🟨 当前工作副本（未提交） |
 
 **两条使用注意**：① 直接运行 `crates/dd-host/tests/roundtrip*.rs` 在样本未构建时仍可能打印 SKIP 并 return；统一 runner 的 `rust-workspace`/`cli-integration` 会构建或校验前置，本轮实测 SKIP=0。② 测试门禁**均为 debug profile**，`#[cfg(debug_assertions)]` 类 release-only 编译错误检不到 —— 交付/发布前必须实跑 `cargo build --release`（见 §7 构建环境记档与 `CHANGELOG` 的 release 阻塞条目）。
 
@@ -1122,7 +1134,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **背景**：CmdPal 在 Windows 上用进程外 COM 隔离扩展（设计文档 §6.2）。跨平台无 COM，需选择等价物。
 - **决策（二分）**：
   1. **第三方扩展 / sidecar：独立子进程 + stdin/stdout NDJSON JSON-RPC**。进程隔离成立——扩展崩溃不影响宿主，且扩展可用任意语言实现（M8 已实证 Python 全表面走通协议全链路）。
-  2. **内置扩展（apps / calc / system / websearch / shell）：宿主进程内（in-process）**。M9 起由宿主直接驱动 `dd_ext::serve_line`，**不再 spawn 子进程、不再内嵌扩展 exe**——`dd-gui/build.rs` 的 `EMBED_EXES` 已清空为 `&[]`，`embedded::materialize()` 恒返回 `None`。`embedded` 模块**保留为将来内嵌 sidecar 的扩展点**。协议 v1.0 零改动（in-process 与子进程走同一套 NDJSON 路由，字节等价）。
+  2. **当前启用的内置扩展（apps / calc / websearch / shell / windows）：宿主进程内（in-process）**。M9 起由宿主直接驱动 `dd_ext::serve_line`，**不再 spawn 子进程、不再内嵌扩展 exe**——`dd-gui/build.rs` 的 `EMBED_EXES` 已清空为 `&[]`，`embedded::materialize()` 恒返回 `None`。`embedded` 模块**保留为将来内嵌 sidecar 的扩展点**。System/Bookmarks 实现保留但产品停用，不进入活动注册表。协议 v1.0 零改动（in-process 与子进程走同一套 NDJSON 路由，字节等价）。
 - **理由**（对子进程路径成立）：① 零沙箱运行时；② 跨平台直出；③ 调试简单（`tail -f` 看协议流）；④ 扩展可用任意语言编写。
 - **代价与缓解**：进程启动有开销 → 用 frozen/stub 磁盘缓存 + LRU 保活缓解（M3）；内置走 in-process 消除启动开销与单文件分发负担。
 - **备选方案**：WASM 沙箱（`wasmtime` / `extism`）——隔离更强、启动更快，但宿主需实现沙箱运行时，且扩展必须能编译到 WASM。
@@ -1266,7 +1278,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-10-11 | **O9 + F4（O10）/ O11 收口批次**（《O9–O14 优化方向规划》v1.4 首批，严审 P4 + 卫生项 MSRV 闭合，**F 系列 F1–F11 至此全部落地**）：① **O9 确认门覆盖嵌套 shell**——`shell.rs` 新增 `NESTED_SHELL_HEADS`（cmd/call/powershell/pwsh/wmic/robocopy，段首词命中整段过确认门）+ 含 `^` 转义查询整体确认，+3 组 11 断言单测（7 条 P4 绕过样例逐条可复现，先红后绿已实证——临时回退旧判定逻辑 8 断言 FAILED、负例仍过，恢复后全绿）；② **F4 MSRV + 拒绝 `.cmd`/`.bat`**——6 crate 声明 `rust-version = "1.95"`（**实测修正**：依赖图 eframe/egui 0.36.2 下限 1.95、自有源码用 1.88 API，原稿 1.77.2 为不可兑现声明；≥ BatBadBut 修复线不变式满足，偏差见修复实施方案 §F4 实施版）+ `resolve_executable` 裸名只补 `.exe` + 新测试 `resolve_executable_no_longer_completes_cmd_bat` + manifest-schema.md §4 同步；③ **O11 CI/仓库卫生**——ci.yml/release.yml 全部 action SHA pin（4 个，deref commit + 行尾版本注释）+ job `timeout-minutes`（check/audit 30、release 45）+ 根目录 3 个设计稿 HTML 归档 `docs/archive/`（README/文档活链接同步改写）；④ 随批修存量 clippy `explicit_auto_deref`（panel.rs，干净 HEAD 即触发）。规划文档更名登记：`docs/dd-run 优化方向规划（O9–O14）v1.md` → `o9-o14-optimization-plan.md`（INDEX §D 登记） | ✅ 工作副本（611 passed / clippy `-D warnings` / fmt 零差异 / docscan 0 漂移；O9 正向 + 绕过真机走查待用户会话） |
 | 2026-10-11 | **O12 巨型文件拆分（《O9–O14 优化方向规划》第二批）**：三文件目录化 + 纯搬运——① `ui/settings_view.rs` 4104 → `ui/settings_view/` 7 文件（mod 488 保留 draw_settings 页面入口 + appearance/general/search/extensions/hotkey_dialog 卡族 + widgets 自绘控件族）；② `settings.rs` 2299 → `settings/` 4 文件（mod 759 保留 Settings/load-save/备份 + prefs 枚举族 534 / search 引擎表 52 / tests 976）；③ `app/keys.rs` 1330 → `app/keys/` 4 文件（mod 176 保留接线与单测 + navigation 254 / hotkey_capture 202 / settings_actions 728）。零行为改动：行级 multiset 核对，行数为 cargo fmt 后终态（settings_view 唯一差异 = draw_material_card 签名 cargo fmt 重排；keys 唯一差异 = 「── 键盘 ──」分区注释随 handle_keys 归位 + super::HotkeyConfirm 随层级调路径）；外部路径 `settings_view::{SettingsCategory,accent_soft,draw_ext_chip}` / `settings::*` 27 处引用经 pub use 重导出零改动；伴生可见性改动仅编译器指示的跨子模块项 pub(super) 化（settings_view 15 项 / keys 2 项）。三个独立 commit（`d191340`/`a558d0f`/`eda5c0e`），不与功能改动混批 | ✅ 工作副本（611 passed / clippy `-D warnings` / fmt 零差异 / docscan 0 漂移 + conformance（calc/bookmarks）与 roundtrip 自检通过；真机走查待用户会话） |
 | 2026-10-11 | **O14/F12 批次一：发行方签名验签分支**（《extension-signing-plan.md》§4 推荐方案 D1-A/D2-A/D3/D5）：① 新增 `dd-host::signing`——`.sig` 旁挂文本解析（88 字符 base64 + trusted comment 双 SHA256 锚，手写编解码防引入 base64 crate）+ 域分隔捆绑消息（`dd-run-ext-sig-v1`：清单字节 + exe 双锚）+ ed25519 验签（`ed25519-dalek 2.2` 裁剪特性接入，lock 实测 +23 条目/实际图约 14 包）；② trust 三态整合——签名分支先于台账/钉扎链短路：Valid 免同意（细化：用户 Deny 优先，R-12 ⑤ 同款）/ Invalid fail-closed `Pending` + `Assessment.sig_invalid` 告警位（比现状严：Allow+哈希一致原本直通、R-12 升级重钉静默窗口被签名锚闭合）/ Absent 原判定流零变化；③ 内置公钥为占位钥（openssl 现场生成、种子即弃——当前任何 .sig 均判 Invalid，预期 fail-closed；批次二轮换真钥 + CI secret 签发链）；④ 非 Windows `check_signature` 恒 Absent（捆绑锚哈希仍 Windows-only，随 O6；ed25519 验签已跨平台就绪）。新测试 12 条，先红后绿实证（恒 Absent 桩下 3 条签名依赖腿 FAILED） | ✅ 工作副本（623 passed / clippy `-D warnings` / fmt 全绿；批次二待 CI secret、批次三文档与审计入账） |
-| 2026-10-11 | **O14/F12 批次三（可独立部分）：设置页签名告警 + 契约登记**：① 设置页扩展卡新增 `sig_invalid` 告警行——沿 R-12 `set.ext.tamper_warn` 告警先例（ExtRow 字段 + extension_rows 映射 + danger 色告警行 + i18n 键 `set.ext.sig_warn` 中英双语），签名校验失败的用户可见性与钉扎篡改同口径；+1 传播单测；② **manifest-schema.md §9「分发签名」登记**——.sig 发现/格式/校验/三态语义成文（顺带修复 INDEX 快速导航存量漂移：该导航本就指向 §9 而文档只到 §8）；③ **security-audit v1.9：S-12 入账**——原「明确不做①：扩展签名」正式立项（批次一已落地、批次二真钥待 CI secret）；④ 实施修正：`.sig` 零协议承载面 → protocol.md 与设计文档 §8.2 均无需改动（选型稿批次三承诺相应收敛） | ✅ 工作副本（624 passed / clippy `-D warnings` / fmt 全绿 / docscan 0 漂移） |
+| 2026-10-11 | **O14/F12 批次三（可独立部分）：设置页签名告警 + 契约登记**：① 设置页扩展卡新增 `sig_invalid` 告警行——沿 R-12 `set.ext.tamper_warn` 告警先例（ExtRow 字段 + extension_rows 映射 + danger 色告警行 + i18n 键 `set.ext.sig_warn` 中英双语），签名校验失败的用户可见性与钉扎篡改同口径；+1 传播单测；② **manifest-schema.md「分发签名」登记（现 §11）**——.sig 发现/格式/校验/三态语义成文（顺带修复 INDEX 快速导航存量漂移：该导航本就指向 §9 而文档只到 §8）；③ **security-audit v1.9：S-12 入账**——原「明确不做①：扩展签名」正式立项（批次一已落地、批次二真钥待 CI secret）；④ 实施修正：`.sig` 零协议承载面 → protocol.md 与设计文档 §8.2 均无需改动（选型稿批次三承诺相应收敛） | ✅ 工作副本（624 passed / clippy `-D warnings` / fmt 全绿 / docscan 0 漂移） |
 | 2026-10-11 | **O14/F12 批次二（工具链部分）：签发/校验 CLI + 构建链钩子**：① `dd-host::signing` 补签发侧——`sign_ext`（清单+exe 双哈希 → 捆绑签名 → .sig 文本，与 parse_sig 严格互逆；格式单一来源）+ `verifying_key_from_hex`/`check_signature_parts`（路径核心，CLI 离线校验免构造 LoadedExtension）+ 互逆单测；② `dd-run-cli` 三个子命令——`--gen-sign-key`（OsRng 生成，种子写文件 + 公钥打印，密钥仪式入口）/ `--sign-ext` / `--verify-ext-sig`（ed25519-dalek + rand_core 随 dd-run-cli 显式声明，lock 零新增——两者均已在图中）；③ `package.sh` §6.5 签名钩子：`DDRUN_SIGN_KEY` 未设置自动跳过（构建照常，随包扩展回落同意流）；④ release.yml job env 注入 `secrets.DDRUN_SIGN_KEY`。E2E 实测：gen→sign→verify 通过 / 篡改一字节拒绝 / 换钥拒绝。**集成验证（同日）**：无钥路径全量 `package.sh` 走查（钩子正确跳过，dist/release sha256 一致 `f3439233…`）；**体积隔离实测**（worktree 构建基线）——pre-O14（`64871c9`）宿主 8,678,400 B vs 当前 8,778,752 B（**+100,352 B ≈ +1.16%**；核对修正：实测区间经 git log 验证只含 O14 改动——O9/F4/O11/O12 均在基线前，+100 KB 完整归因于扩展签名；sidecar 832,512 B 两轮恒定 = 对照组）；分发冒烟 conformance calc ✓ / GUI 6s 存活（103 MB WS、冷启动 985 ms、6 内置 warm；filesearch Pending 为 dev 机钉扎已知行为）。**仅余密钥仪式**（人工：gen → 种子入 secret → 公钥轮换常量 → 端到端内置钥腿）。**核对产出补记（2026-10-11）**：批次二 release.yml 集成缺口——secret 注入的 `DDRUN_SIGN_KEY` 为内容（hex 串）而 package.sh §6.5 按文件路径消费（`-f` + `--key`），按原配置 CI 会静默跳过签名；已补「Materialize signing key」步（secret → `RUNNER_TEMP` 临时文件 + `GITHUB_ENV` 重指路径，未配置零操作），js-yaml 校验过 | ✅ 工作副本（625 passed / clippy `-D warnings` / fmt 全绿） |
 | 2026-10-11 | **O6 首批（Phase 3 启动）：CI 三平台矩阵探索批 + D2 哈希缺口跨平台收口**：① `ci.yml` 新增 ubuntu/macOS build/test job（**continue-on-error 非阻塞探索批**——GUI 系统依赖首轮可能红，收敛后升级门禁；clippy/fmt 仍以 Windows 门禁为准）；② **D2 缺口正式收口**——trust.rs 非 Windows stub 改为纯 Rust `sha2` 实现（64 KiB 分块与 CNG 同口径；sha2 已在依赖图 = ed25519-dalek 算法内依赖，**lock 零新增**），`hash_available()` 全平台 true，assess/钉扎/签名三态在 Linux/macOS 同语义（fail-closed）；③ 随批：NIST 向量与文件哈希两测试摘除 cfg(windows) 门（Linux CI 上即跑）、GUI 无哈希告警死分支移除、O14 验签全平台生效（选型稿 D2 口径更新）。O14 立项文档的「哈希跨平台化随 O6」承诺兑现。**交叉检查实测两处平台缺口并修复**（`cargo check --target linux/apple` 本机预检法，不需目标平台机器）：① **O5-a 连带发现**——eframe 特性收窄时 `default-features = false` 连带关掉 x11/wayland 后端，winit 在 Linux 直接 compile_error（Windows 上无人察觉）；补 `["glow", "x11", "wayland"]`（x11/wayland 对 Windows/macOS 目标无作用，default_fonts 移除语义不变）；② `platform.rs` 的 `apply_window_chrome`/`set_window_border` 两个 DWM 实现缺 `#[cfg(windows)]` 门（与同文件既有平台分支惯例不一致，Windows 上靠 stub 被门出而侥幸）——补门后 linux/apple 双目标 check 零 error；**CI 首轮红→relay 回放诊断→修复→门禁转正**：E0463（config.toml 硬编码 windows-gnu 目标，探索批 env 覆盖）→ Build 双平台绿 → Test 双平台红（`dropdown_width_clamps_zh_and_en` 前提为 Windows 系统字体→优雅跳过；`resolve_file_url_to_path_prefers_existing_literal_file` 语义为 Windows explorer 链路→cfg(windows) 门）→ **摘 continue-on-error 升级为阻塞门禁**（build/test/conformance smoke 三步）+ 测试失败以 ::error:: 注解输出（匿名可查） | ✅ 工作副本（625 passed / clippy `-D warnings` / fmt 全绿 / docscan 0 漂移；**CI #96 四作业全绿**（windows/linux/macOS 门禁 + audit；探索轮两红经 relay 回放诊断修复——relay 工作流用后即删）。期间 CI 工具化记录：startup_failure 与注解输出两次修复（YAML 拼接错位 / env 缩进残留 ）。**linux 门禁首红 = 预存 flaky**（`stdout_eof_is_reported_as_process_exited`：docs-only 提交亦红，spawn/调度抖动使失败路径滑成 Timeout）——按 CI #58 先例有界重试修复（3×30s 界，`4d6633d`，CI 复绿）） |
 | 2026-10-11 | **O6 批次二：spawn 类 roundtrip 接入三平台门禁 + 运行时收敛清单**：① 门禁扩展——`--roundtrip`（协议全链路 + 真实子进程 spawn，sample 扩展）接入 linux/macOS 门禁（conformance calc 之外）；② **守卫审计**（真机腿前置预作业）——`windows_sys` 六消费面（热键/托盘/DWM/单实例/捕获钩子/sidecar 工具链）逐一确认 `#[cfg(windows)]` + 非 Windows stub 齐备（编译级零裸奔，三平台门禁实证），**降级语义与真机腿清单成文**于 optimization-plan §2.6.1（含互斥替代决策点与热键跨平台选型待办） | ✅ 工作副本（625 passed / clippy `-D warnings` / fmt 全绿 / docscan 0 漂移；roundtrip 本机 87 ms） |
@@ -1340,5 +1352,11 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-28 | **P2-4 产出核对修正**：缺图预检改为测试生成 `.new.png` 后由 `always()` 回传并保持失败，消除首次 PR 的 dispatch 自举死角；任务未销项 | 🟨 工作副本 |
 | 2026-11-28 | **P2-3 N13/N15 补证**：N13 英文菜单修复并完成屏蔽/恢复；N15 30 秒刷新通过、枚举性能未达标；真实数据恢复且 P2-2 观测进程保留 | 🟨 部分通过 |
 | 2026-11-28 | **审计修复批**：CI 快照比对默认值显式设为 `0`；英文 Apps 状态过滤、英文 Web 菜单与 N19 英文标记修复；快照夹具改用 `OpenView::All` 并补可见数量/选中断言，10 条 ignored 快照通过。Rust **801/0/11**、Node **37/37**；P2-3/P2-4 未销项 | 🟨 工作副本 |
+| 2026-11-29 | **统一测试集 CI 收口**：三平台质量/核心/集成门禁与 snapshot 正典闭环；第四轮 run `46226703221` snapshot 10/10，最新远程 main run `46242013050` 全部适用 job success | ✅ 已推送 |
+| 2026-11-29 | **P2-2 观测中断复核**：原观测进程退出且 PID `8176` 已被 `WorkBuddy.exe` 复用，连续七日时钟中断，待持久会话重启 | 🟨 阻塞 |
+| 2026-11-29 | **P2-4 真机部分补证**：N14 Ctrl+3–8、N17 GitHub 受控目标、N21 单屏 clamp 通过；余 N14 IME 组词态与 N21 副屏/混合 DPI | 🟨 部分通过 |
+| 2026-11-29 | **System/Bookmarks 停用收口**：活动内置 7→5，注册/扫描停用哨兵与真实 sidecar/frozen 两条回归落地；P2-3 N7/N9 转不适用，P2-8 改 5 项。Rust **806/0/12**、Node **120/5** | 🟨 工作副本 |
+| 2026-11-29 | **P2-3 N15 性能闭环**：AppsFolder Shell 变更通知＋开始菜单签名门落地，负缓存失败仍重试；签名/通知/负缓存状态回归与两次 ignored 实机腿通过，热路径中位数 12.005 ms。Rust **808/0/13**、Node **120/5** | 🟨 工作副本 |
+| 2026-11-30 | **工作副本最终收口**：停用 ID 拦截下沉到通用扫描层，CLI/GUI 均不能重新启用；补真实来源装配回归。Rust **810/0/13**、Node **120/5**，N15 复验热路径中位数 11.784 ms | 🟨 工作副本 |
 
 > 构建环境记档：本机 windows-gnu 链接需补 `as.exe`（与 dlltool 同目录）与 `libshlwapi.a`（2026-09-03 修复）；跑测试前须 `export APPDATA`（否则 apps 图标抽取测试必失败，见 CHANGELOG）。

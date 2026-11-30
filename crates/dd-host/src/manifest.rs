@@ -90,12 +90,17 @@ pub enum SkipReason {
     EntryNotExecutable(PathBuf),
     /// 规则 9：`capabilities` 含未知方法名
     UnknownCapability(String),
+    /// 产品已停用的保留内置 ID，磁盘清单不得重新启用。
+    DisabledBuiltin { id: String },
 }
 
 impl SkipReason {
-    /// 规则 5 的"不含当前平台"是静默跳过（非错误），其余均为错误。
+    /// 平台不适用与产品停用均为静默跳过（非错误），其余均为错误。
     pub fn is_error(&self) -> bool {
-        !matches!(self, SkipReason::OtherPlatform { .. })
+        !matches!(
+            self,
+            SkipReason::OtherPlatform { .. } | SkipReason::DisabledBuiltin { .. }
+        )
     }
 }
 
@@ -119,6 +124,7 @@ impl fmt::Display for SkipReason {
             Self::DuplicateId { id } => write!(f, "扩展 id 重复：`{id}`"),
             Self::EntryNotExecutable(p) => write!(f, "entry.command 不存在：{}", p.display()),
             Self::UnknownCapability(name) => write!(f, "未知的 host/* 方法名：`{name}`"),
+            Self::DisabledBuiltin { id } => write!(f, "内置扩展已停用：`{id}`"),
         }
     }
 }
@@ -552,6 +558,15 @@ pub fn scan_dir(dir: &Path, opts: &ScanOptions) -> ScanOutcome {
     for file in files {
         match load_manifest(&file, opts) {
             Ok(ext) => {
+                if crate::builtin::is_disabled_builtin(&ext.manifest.id) {
+                    outcome.skipped.push(SkippedExtension {
+                        path: file,
+                        reason: SkipReason::DisabledBuiltin {
+                            id: ext.manifest.id,
+                        },
+                    });
+                    continue;
+                }
                 // 规则 7：id 唯一（后加载者跳过）
                 if !seen.insert(ext.manifest.id.clone()) {
                     outcome.skipped.push(SkippedExtension {
@@ -904,6 +919,38 @@ mod tests {
         assert_eq!(
             err,
             SkipReason::UnknownCapability("host/launch_nuke".into())
+        );
+    }
+
+    #[test]
+    fn scan_rejects_disabled_builtins_before_cli_or_gui_can_spawn_them() {
+        let tmp = TempDir::new("disabled-builtins");
+        tmp.write("bin/ext", "");
+        tmp.write(
+            "bookmarks.json",
+            &minimal_manifest("com.ddrun.bookmarks", "bin/ext"),
+        );
+        tmp.write(
+            "system.json",
+            &minimal_manifest("com.ddrun.system", "bin/ext"),
+        );
+        tmp.write(
+            "third-party.json",
+            &minimal_manifest("com.third.party", "bin/ext"),
+        );
+
+        let outcome = scan_dir(tmp.path(), &opts(current_platform(), "0.1.0"));
+        let ids: Vec<_> = outcome
+            .loaded
+            .iter()
+            .map(|ext| ext.manifest.id.as_str())
+            .collect();
+        assert_eq!(ids, ["com.third.party"]);
+        assert_eq!(outcome.skipped.len(), 2);
+        assert!(
+            outcome.skipped.iter().all(|item| !item.reason.is_error()),
+            "产品停用是静默跳过，不应冒充清单错误：{:?}",
+            outcome.skipped
         );
     }
 

@@ -103,12 +103,14 @@ mod sys {
     use super::*;
     use crate::shell_icon;
     use std::collections::HashSet;
+    use std::hash::{DefaultHasher, Hash, Hasher};
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::OnceLock;
 
     use windows_sys::core::{GUID, HRESULT};
-    use windows_sys::Win32::Foundation::SIZE;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, SIZE, WPARAM};
     // DeleteDC / GDI 位图读取已上移 `crate::shell_icon`（2026-09-19）；此处仅留
     // 工厂链路自用的句柄释放。
     use windows_sys::Win32::Graphics::Gdi::{DeleteObject, HBITMAP};
@@ -116,14 +118,20 @@ mod sys {
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER,
         COINIT_APARTMENTTHREADED,
     };
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows_sys::Win32::UI::Shell::{
-        BHID_SFObject, FOLDERID_AppsFolder, SHCreateItemFromIDList, SHCreateItemFromParsingName,
-        SHCreateItemWithParent, SHGetKnownFolderIDList, SHCONTF_FOLDERS, SHCONTF_INCLUDEHIDDEN,
-        SHCONTF_NONFOLDERS, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY, SIIGBF_BIGGERSIZEOK,
-        SIIGBF_ICONONLY,
+        BHID_SFObject, FOLDERID_AppsFolder, SHCNRF_InterruptLevel, SHCNRF_NewDelivery,
+        SHCNRF_ShellLevel, SHChangeNotifyEntry, SHChangeNotifyRegister, SHCreateItemFromIDList,
+        SHCreateItemFromParsingName, SHCreateItemWithParent, SHGetKnownFolderIDList,
+        SHCNE_ASSOCCHANGED, SHCNE_CREATE, SHCNE_DELETE, SHCNE_UPDATEDIR, SHCNE_UPDATEITEM,
+        SHCONTF_FOLDERS, SHCONTF_INCLUDEHIDDEN, SHCONTF_NONFOLDERS, SIGDN_DESKTOPABSOLUTEPARSING,
+        SIGDN_NORMALDISPLAY, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyIcon, DispatchMessageW, GetMessageW,
+        RegisterClassW, TranslateMessage, HWND_MESSAGE, MSG, WM_APP, WNDCLASSW,
+    };
 
     /// 结果列表上限：避免异常环境产生超大首屏（截断并记日志）。
     const MAX_APPS: usize = 400;
@@ -331,12 +339,152 @@ mod sys {
     struct AppCacheInner {
         apps: std::sync::Arc<Vec<App>>,
         enumerated_at: std::time::Instant,
+        start_menu_signature: u64,
+        enumeration_failed: bool,
     }
 
     static APP_CACHE: OnceLock<std::sync::RwLock<Option<AppCacheInner>>> = OnceLock::new();
 
-    /// N15 纯门控（可单测）：无缓存 → 必枚举；有缓存且距上次枚举 < 间隔 →
-    /// 复用快照；窗口期满 → 重枚举。
+    const APPS_FOLDER_CHANGE_MESSAGE: u32 = WM_APP + 0x4D1;
+    static APPS_FOLDER_DIRTY: AtomicBool = AtomicBool::new(true);
+    static APPS_FOLDER_WATCH_READY: AtomicBool = AtomicBool::new(false);
+    static APPS_FOLDER_WATCH_ACTIVE: AtomicBool = AtomicBool::new(false);
+    static APPS_FOLDER_WATCHER: OnceLock<()> = OnceLock::new();
+
+    unsafe extern "system" fn apps_folder_window_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if message == APPS_FOLDER_CHANGE_MESSAGE {
+            APPS_FOLDER_DIRTY.store(true, Ordering::Release);
+            return 0;
+        }
+        DefWindowProcW(hwnd, message, wparam, lparam)
+    }
+
+    fn run_apps_folder_watcher() {
+        unsafe {
+            let class_name: Vec<u16> = std::ffi::OsStr::new("ddrunAppsFolderWatcher\0")
+                .encode_wide()
+                .collect();
+            let instance = GetModuleHandleW(std::ptr::null());
+            let window_class = WNDCLASSW {
+                lpfnWndProc: Some(apps_folder_window_proc),
+                hInstance: instance,
+                lpszClassName: class_name.as_ptr(),
+                ..Default::default()
+            };
+            RegisterClassW(&window_class);
+            let hwnd = CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                class_name.as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                std::ptr::null_mut(),
+                instance,
+                std::ptr::null(),
+            );
+            let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+            if hwnd.is_null()
+                || SHGetKnownFolderIDList(&FOLDERID_AppsFolder, 0, std::ptr::null_mut(), &mut pidl)
+                    != 0
+            {
+                APPS_FOLDER_WATCH_READY.store(true, Ordering::Release);
+                return;
+            }
+            let entry = SHChangeNotifyEntry {
+                pidl,
+                fRecursive: 1,
+            };
+            // Shell 注册项在进程生命周期内持有该 PIDL。
+            let events = (SHCNE_CREATE
+                | SHCNE_DELETE
+                | SHCNE_UPDATEDIR
+                | SHCNE_UPDATEITEM
+                | SHCNE_ASSOCCHANGED) as i32;
+            let sources = SHCNRF_ShellLevel | SHCNRF_InterruptLevel | SHCNRF_NewDelivery;
+            let registration = SHChangeNotifyRegister(
+                hwnd,
+                sources,
+                events,
+                APPS_FOLDER_CHANGE_MESSAGE,
+                1,
+                &entry,
+            );
+            APPS_FOLDER_WATCH_ACTIVE.store(registration != 0, Ordering::Release);
+            APPS_FOLDER_WATCH_READY.store(true, Ordering::Release);
+            if registration == 0 {
+                return;
+            }
+            let mut message: MSG = std::mem::zeroed();
+            while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            APPS_FOLDER_WATCH_ACTIVE.store(false, Ordering::Release);
+        }
+    }
+
+    fn ensure_apps_folder_watcher() {
+        APPS_FOLDER_WATCHER.get_or_init(|| {
+            std::thread::spawn(run_apps_folder_watcher);
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !APPS_FOLDER_WATCH_READY.load(Ordering::Acquire) {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    fn start_menu_signature() -> u64 {
+        start_menu_signature_for_roots(&start_menu_roots())
+    }
+
+    fn start_menu_signature_for_roots(roots: &[PathBuf]) -> u64 {
+        let mut stack = roots.to_vec();
+        let mut entries = Vec::new();
+        while let Some(dir) = stack.pop() {
+            let Ok(read) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in read.flatten() {
+                let Ok(file_type) = entry.file_type() else {
+                    continue;
+                };
+                let path = entry.path();
+                if file_type.is_dir() {
+                    stack.push(path);
+                } else if matches!(
+                    path.extension().and_then(|value| value.to_str()),
+                    Some("lnk" | "url")
+                ) {
+                    if let Ok(meta) = entry.metadata() {
+                        entries.push((path, meta.len(), meta.modified().ok()));
+                    }
+                }
+            }
+        }
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut hasher = DefaultHasher::new();
+        for (path, len, modified) in entries {
+            path.hash(&mut hasher);
+            len.hash(&mut hasher);
+            modified.hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// N15 纯门控（可单测）：无缓存 → 必检查；有缓存且距上次检查 < 间隔 →
+    /// 复用快照；窗口期满 → 检查 Shell/文件签名并按需重枚举。
     fn should_reenumerate(cached_at: Option<std::time::Instant>, now: std::time::Instant) -> bool {
         match cached_at {
             None => true,
@@ -344,12 +492,10 @@ mod sys {
         }
     }
 
-    /// 应用列表快照（N15：30 s 窗口门控重枚举——原 `OnceLock` 一次缓存导致
-    /// 新装应用须**重启宿主**才可见；现窗口期满的聚合即全量重枚举）。
+    /// 应用列表快照（N15：30 s 窗口门控重枚举）。
     ///
-    /// **刻意不做「.lnk 根签名变化才重枚举」的窄门**：UWP/打包应用新装不产生
-    /// 开始菜单 .lnk，纯 `AppsFolder` 变化会被签名门漏掉——与「免重启」目标
-    /// 矛盾；成本由真机计时腿约束（altrun 方案 N15 验收）。
+    /// AppsFolder 由 Shell 变更通知标记脏态，开始菜单由文件签名标记变化；两者
+    /// 都未变化时复用快照，避免每 30 秒支付一次全量 Shell 枚举成本。
     ///
     /// 返回 `Arc` 快照：读路径零拷贝（调用方 `top_level_commands` / invoke
     /// 索引寻址语义不变，`Arc<Vec<App>>` 自动解引用）。
@@ -370,9 +516,27 @@ mod sys {
                 return inner.apps.clone();
             }
         }
-        let apps = std::sync::Arc::new(negative_cached(enumerate_apps));
+        ensure_apps_folder_watcher();
+        let shell_changed = !APPS_FOLDER_WATCH_ACTIVE.load(Ordering::Acquire)
+            || APPS_FOLDER_DIRTY.swap(false, Ordering::AcqRel);
+        let signature = start_menu_signature();
+        let dirty_during_check = APPS_FOLDER_DIRTY.load(Ordering::Acquire);
+        if let Some(inner) = guard.as_mut() {
+            if !shell_changed
+                && !dirty_during_check
+                && !inner.enumeration_failed
+                && inner.start_menu_signature == signature
+            {
+                inner.enumerated_at = std::time::Instant::now();
+                return inner.apps.clone();
+            }
+        }
+        let (apps, enumeration_failed) = negative_cached_with_status(enumerate_apps);
+        let apps = std::sync::Arc::new(apps);
         *guard = Some(AppCacheInner {
             enumerated_at: std::time::Instant::now(),
+            start_menu_signature: signature,
+            enumeration_failed,
             apps: apps.clone(),
         });
         apps
@@ -385,12 +549,17 @@ mod sys {
     /// 死 UNC 场景还可能再挂一次网络超时）。此处就地接住并落**负缓存**（空列表
     /// 随窗口落定）；N15 起恢复口径升级：窗口（30 s）期满的下一次聚合自动重试
     /// ——不再依赖重启宿主（R-04 原口径的放宽，语义更优）。
+    #[cfg(test)]
     fn negative_cached(enumerate: impl FnOnce() -> Vec<App>) -> Vec<App> {
+        negative_cached_with_status(enumerate).0
+    }
+
+    fn negative_cached_with_status(enumerate: impl FnOnce() -> Vec<App>) -> (Vec<App>, bool) {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(enumerate)) {
-            Ok(apps) => apps,
+            Ok(apps) => (apps, false),
             Err(_) => {
-                log::warn!("[dd-ext-apps] 应用枚举 panic——落负缓存（本进程内不再重付全量枚举）");
-                Vec::new()
+                log::warn!("[dd-ext-apps] 应用枚举 panic——落负缓存，下次门控仍重试");
+                (Vec::new(), true)
             }
         }
     }
@@ -1334,6 +1503,103 @@ mod sys {
             assert!(should_reenumerate(Some(stale), now), "窗口期满重枚举");
         }
 
+        #[test]
+        fn n15_start_menu_signature_tracks_changes() {
+            let root = std::env::temp_dir().join(format!(
+                "dd-ext-n15-signature-{}-{}",
+                std::process::id(),
+                std::time::Instant::now().elapsed().as_nanos()
+            ));
+            std::fs::create_dir_all(&root).unwrap();
+            let shortcut = root.join("app.lnk");
+            std::fs::write(&shortcut, b"a").unwrap();
+            let first = start_menu_signature_for_roots(std::slice::from_ref(&root));
+            std::fs::write(&shortcut, b"longer").unwrap();
+            let second = start_menu_signature_for_roots(std::slice::from_ref(&root));
+            assert_ne!(first, second);
+            std::fs::remove_file(&shortcut).unwrap();
+            let third = start_menu_signature_for_roots(std::slice::from_ref(&root));
+            assert_ne!(second, third);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        #[ignore = "Windows Shell 集成腿：验证 AppsFolder 变更通知"]
+        fn n15_apps_folder_notification_marks_dirty() {
+            use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNF_IDLIST};
+
+            ensure_apps_folder_watcher();
+            assert!(
+                APPS_FOLDER_WATCH_ACTIVE.load(Ordering::Acquire),
+                "AppsFolder 监视器应成功注册"
+            );
+            APPS_FOLDER_DIRTY.store(false, Ordering::Release);
+            unsafe {
+                let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+                assert_eq!(
+                    SHGetKnownFolderIDList(
+                        &FOLDERID_AppsFolder,
+                        0,
+                        std::ptr::null_mut(),
+                        &mut pidl,
+                    ),
+                    0
+                );
+                SHChangeNotify(
+                    SHCNE_UPDATEDIR as i32,
+                    SHCNF_IDLIST,
+                    pidl.cast_const().cast(),
+                    std::ptr::null(),
+                );
+                CoTaskMemFree(pidl.cast());
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while !APPS_FOLDER_DIRTY.load(Ordering::Acquire) && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(APPS_FOLDER_DIRTY.load(Ordering::Acquire));
+        }
+
+        #[test]
+        #[ignore = "N15 真机性能腿：需 Windows 实机，目标 ≤50 ms"]
+        fn n15_enumeration_budget() {
+            let cold_started = std::time::Instant::now();
+            let cold_apps = app_list();
+            let cold_elapsed = cold_started.elapsed();
+            let mut samples = Vec::new();
+            let mut app_count = cold_apps.len();
+            for _ in 0..3 {
+                {
+                    let cache = APP_CACHE.get().expect("app_list 应初始化缓存");
+                    let mut cached = cache.write().unwrap_or_else(|error| error.into_inner());
+                    cached.as_mut().expect("app_list 应填充缓存").enumerated_at =
+                        std::time::Instant::now()
+                            - REENUM_MIN_INTERVAL
+                            - std::time::Duration::from_secs(1);
+                }
+                let started = std::time::Instant::now();
+                let apps = app_list();
+                samples.push(started.elapsed());
+                app_count = apps.len();
+            }
+            samples.sort();
+            let median = samples[1];
+            println!(
+                "N15 enumeration: cold {} apps in {:.3} ms; gated {} apps in {:.3} ms (target ≤50 ms)",
+                cold_apps.len(),
+                cold_elapsed.as_secs_f64() * 1000.0,
+                app_count,
+                median.as_secs_f64() * 1000.0
+            );
+            assert!(
+                median <= std::time::Duration::from_millis(50),
+                "N15 重枚举超阈：{} apps / {:.3} ms",
+                app_count,
+                median.as_secs_f64() * 1000.0
+            );
+        }
+
         /// N2 夹具：最小 App（图标回落 glyph、AppsFolder 启动——单测不触 COM）。
         fn fixture_app(title: &str) -> App {
             App {
@@ -1434,6 +1700,17 @@ mod sys {
                 1,
                 "枚举体只应执行一次（负缓存命中，不重付全量枚举）"
             );
+        }
+
+        #[test]
+        fn n15_negative_cache_status_forces_retry() {
+            let (apps, failed) = negative_cached_with_status(|| panic!("注入的枚举失败"));
+            assert!(apps.is_empty());
+            assert!(failed);
+
+            let (apps, failed) = negative_cached_with_status(Vec::new);
+            assert!(apps.is_empty());
+            assert!(!failed);
         }
 
         /// R-09 夹具专用：`IShellLinkW` vtbl 只到 SetPath（槽 20——IDL 序

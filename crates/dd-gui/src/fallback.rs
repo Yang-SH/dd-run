@@ -241,9 +241,9 @@ mod tests {
     #[test]
     fn empty_result_marks_exhausted_and_no_rerender() {
         let mut store = FallbackStore::new();
-        store.store("com.ddrun.system", "System", Vec::new());
+        store.store("com.ddrun.apps", "Apps", Vec::new());
         assert!(store.is_empty(), "空结果 → 无兜底项");
-        assert!(!store.wants("com.ddrun.system"), "已确认无兜底 → 不再拉取");
+        assert!(!store.wants("com.ddrun.apps"), "已确认无兜底 → 不再拉取");
         assert!(store.render("x", Lang::ZhCn).is_empty());
     }
 

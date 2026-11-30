@@ -2,7 +2,7 @@
 # 产出**单文件** dd-run.exe（宿主二进制，内置扩展 in-process）。
 #
 # 原理（M9 起）：
-# - 内置扩展（apps/calc/system/websearch/shell）**进程内化**——宿主直接调
+# - 已启用内置扩展（apps/calc/websearch/shell/windows）**进程内化**——宿主直接调
 #   `dd_ext::serve_line`，不 spawn 子进程、不内嵌 exe（见 docs/m9-inprocess-builtins.md）。
 #   单文件 = 仅宿主 dd-run.exe 一个二进制；体积较 M8/内嵌期大幅下降。
 # - 文件搜索 sidecar（dd-ext-search.exe）**保持子进程**（ADR-1 对其仍生效），
@@ -142,8 +142,8 @@ dd-run ${VER} (${TAG}) — portable single-file build
   （config.json 设置 / usage.json 使用频次 / extensions.d/ 扩展 / cache/ 缓存 / logs/ 运行日志与 panic 取证）
 
 说明：
-  - 7 个内置扩展（apps/bookmarks/calc/system/websearch/shell/windows；windows 仅 Windows）in-process 内置于宿主
-    进程，单文件即全部；第三方扩展放数据目录 extensions.d/ 即被发现。
+  - 5 个已启用内置扩展（apps/calc/websearch/shell/windows；windows 仅 Windows）in-process 内置于宿主进程，单文件即全部
+  - 书签与系统扩展代码保留但已停用，不注册、不加载；第三方扩展放数据目录 extensions.d/ 即被发现。
   - 字体：界面文字使用系统字体（不内嵌）。中文显示需系统装有 CJK 字体
     （Debian/Ubuntu：fonts-noto-cjk；macOS 系统自带苹方）；缺失时拉丁
     文字可读、中文显示为方块。

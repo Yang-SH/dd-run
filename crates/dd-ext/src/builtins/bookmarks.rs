@@ -1,5 +1,8 @@
 //! 内置扩展：浏览器书签搜索（N3，2026-10-04；future-features-plan §4.3）。
 //!
+//! **当前状态（2026-11-29）**：实现与测试保留，但产品已停用——不进入
+//! `builtin_specs()` / 活动 `BUILTINS`，宿主扫描也会拒绝此 ID 的磁盘清单。
+//!
 //! - 数据：**只读**解析 Chromium 系书签 JSON（Chrome / Edge / Brave / Vivaldi
 //!   的 `%LOCALAPPDATA%\<vendor>\User Data\<profile>\Bookmarks`），按文件 mtime
 //!   门控增量重建（进程内缓存，未变文件不重解析）；索引条目设上限

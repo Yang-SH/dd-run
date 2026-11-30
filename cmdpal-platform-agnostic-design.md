@@ -1,6 +1,6 @@
 # PowerToys Command Palette（CmdPal）参考设计：以 Rust 为主的跨平台实现
 
-> **状态**：生效中 ｜ **版本**：v1.0 ｜ **最后更新**：2026-09-13
+> **状态**：生效中 ｜ **版本**：v1.1 ｜ **最后更新**：2026-11-29
 > **关联**：[docs/implementation.md](./docs/implementation.md)（实施主线与验收映射）· [docs/protocol.md](./docs/protocol.md)（扩展协议 v1.0）· [docs/manifest-schema.md](./docs/manifest-schema.md)
 
 ---
@@ -27,7 +27,7 @@ CmdPal 是 PowerToys Run 的下一代实现，官方定位为"一站式启动器
 
 **本文不覆盖**：CmdPal 的具体 C#/WinUI 代码、MSIX 打包/商店分发、具体模糊搜索算法内部实现（仅给概念模型与 Rust 参照选型）。
 
-> **实施进度说明**：里程碑状态、ADR 决策、真机验收结论一律见 [`docs/implementation.md`](./docs/implementation.md)（M0–M9 已全部关闭，发布 **v0.1.1**）。本文仅保留「设计意图与抽象模型」，不展开实施进度。
+> **实施进度说明**：里程碑状态、ADR 决策、真机验收结论一律见 [`docs/implementation.md`](./docs/implementation.md)（M0–M9 已全部关闭，当前发布 **v0.3.0**）。本文仅保留「设计意图与抽象模型」，不展开实施进度。
 
 ---
 
@@ -74,7 +74,7 @@ CmdPal 采用 **宿主（Host）+ 多扩展进程（Extension）** 的隔离架�
 - 宿主通过 **包目录（AppExtensionCatalog）** 或（未打包时）**注册表**发现扩展，见 §6.1。
 - 扩展契约是**语言无关接口**（指 CmdPal 原生契约的事实属性，见 §1 ✅ 引文）：只要某语言能实现该接口并通过 IPC 编组，就能写扩展。本文实现目标为 Rust，故改用"子进程 + JSON-RPC"（第三方/sidecar 扩展的 MVP 默认，见 §6.2）或"宿主进程内 in-process"（内置扩展，见 §6.2）表达同一意图（§8），因为这是非 Windows / 非 COM 环境下更自然的等价物。
 
-> **dd-run 进程模型（已落地，与上游不同）**：上游每个扩展独立进程；dd-run 的 **第三方 / sidecar 扩展**沿用子进程 + JSON-RPC（ADR-1 对其仍生效），而 **5 个内置扩展（apps/calc/system/websearch/shell）M9 起改为宿主进程内 in-process**（不再各自 spawn 子进程），协议逻辑零重写。详见 §6.2 与 [`docs/archive/m9-inprocess-builtins.md`](./docs/archive/m9-inprocess-builtins.md)。
+> **dd-run 进程模型（已落地，与上游不同）**：上游每个扩展独立进程；dd-run 的 **第三方 / sidecar 扩展**沿用子进程 + JSON-RPC（ADR-1 对其仍生效），内置扩展自 M9 起改为宿主进程内 in-process。**当前启用 Apps / Calc / WebSearch / Shell / Windows 共 5 个**；M9 初始的 System 与后来新增的 Bookmarks 均保留代码但已停用，不能由旧清单重新加载。详见 §6.2、[M9 记录](./docs/archive/m9-inprocess-builtins.md) 与 [功能总览 §8](./docs/user-feature-importance-overview.md#8-不纳入功能排序但保留代码的能力)。
 
 ---
 
@@ -84,7 +84,7 @@ CmdPal 采用 **宿主（Host）+ 多扩展进程（Extension）** 的隔离架�
 
 ### 4.1 默认唤起方式
 
-⚠️ **文档不一致（已核验）**：`README.md` 写明当前默认绑定为 **`Win+Alt+Space`**；而 anatomy 文档的示例配图/文字使用 **`Win+Ctrl+.`**。以 README 的 `Win+Alt+Space` 为当前默认，示例文档中的 chord 为早期写法。你的参照实现可自选全局热键（见 §8.1）。
+⚠️ **文档不一致（已核验）**：dd-run 当前默认绑定为 **`Alt+Space`**（可在设置中更改）；CmdPal anatomy 文档的示例配图/文字使用 **`Win+Ctrl+.`**，属上游示例而非 dd-run 默认。你的参照实现可自选全局热键（见 §8.1）。
 
 ### 4.2 可视区域（Visual Regions）
 
@@ -109,7 +109,7 @@ CmdPal 采用 **宿主（Host）+ 多扩展进程（Extension）** 的隔离架�
 5. **返回**：`CommandResultKind::GoBack` 或 `GoHome` 驱动页面栈回退。⚠️ anatomy 文档未显式描述返回键，但 SDK 的 `CommandResultKind` 含 `GoBack`/`GoHome`，故返回导航由结果类型驱动。
 
 键盘映射建议（参照 CmdPal 思路，自定义）：
-- `Win+Alt+Space`（或自选）：唤起/隐藏面板
+- `Alt+Space`（或自选）：唤起/隐藏面板
 - `↑`/`↓` 或 `Tab`/`Shift+Tab`：在列表项间移动
 - `Enter`：执行默认命令 / 进入页
 - `Esc`：关闭或返回上一级
@@ -260,7 +260,7 @@ IListItem（列表项）
 
 dd-run 参照实现（**与上游不同，已落地**）：
 - **第三方 / sidecar 扩展**（含文件搜索 `dd-ext-search`）：独立子进程 + stdin/stdout JSON-RPC（MVP 默认，ADR-1 对其仍生效）；零沙箱运行时、跨平台直出、调试简单。
-- **5 个内置扩展（apps/calc/system/websearch/shell）**：**M9 起改为宿主进程内 in-process**——宿主直接调 `dd_ext::serve_line`，不再各自 spawn 子进程；崩溃以 `std::panic::catch_unwind` 兜底（单扩展 panic → 该扩展标 Failed、宿主存活）。**协议 v1.0 零改动**（DDD 见 [`docs/archive/m9-inprocess-builtins.md`](./docs/archive/m9-inprocess-builtins.md)）。
+- **当前 5 个启用内置扩展（apps/calc/websearch/shell/windows）**：宿主直接调 `dd_ext::serve_line`，不各自 spawn 子进程；崩溃以 `std::panic::catch_unwind` 兜底（单扩展 panic → 该扩展标 Failed、宿主存活）。**协议 v1.0 零改动**（M9 初始清单另含 System，现行范围见 §3 与 [功能总览 §8](./docs/user-feature-importance-overview.md#8-不纳入功能排序但保留代码的能力)）。
 - **WASM 实例** ⚠️ **未实施**：隔离更强、启动更快，但需宿主实现沙箱运行时。
 
 ### 6.3 缓存策略（frozen / fresh / stub）
@@ -279,7 +279,7 @@ dd-run 参照实现（**与上游不同，已落地**）：
 - **桩复热的 Rust 等价**：点击桩项 → 拉起子进程 → 走协议 `get_command`（§8.2）取回真实命令；失败或超时则回退 stub 并报错（对应 §10 A6；崩溃场景见 A8）。
 - **释放的 Rust 等价**：调协议 `close`、终止子进程，命令重新标为 stub（对应上文 ✅ 的"释放 COM 引用"）。
 
-> ⚠️ **in-process 内置扩展的差异（M9）**：5 个内置扩展 in-process 后**不读、不落磁盘桩**，也不参与 LRU warm 集合管理；上述 frozen/stub/LRU 语义主要适用于**子进程扩展**（第三方 / sidecar）。内置扩展的"就绪"由宿主进程内直接调用保证，崩溃由 `catch_unwind` 兜底（A6/A7/A8 的判定口径见 §10）。
+> ⚠️ **in-process 内置扩展的差异（M9）**：内置扩展 in-process 后**不读、不落磁盘桩**，也不参与 LRU warm 集合管理；上述 frozen/stub/LRU 语义主要适用于**子进程扩展**（第三方 / sidecar）。内置扩展的"就绪"由宿主进程内直接调用保证，崩溃由 `catch_unwind` 兜底（A6/A7/A8 的判定口径见 §10）。
 
 ### 6.4 跨进程通信注意事项
 
@@ -340,7 +340,7 @@ dd-run 参照实现（**与上游不同，已落地**）：
 
 参照实现 MVP 建议内置（**默认技术路径见 §6.1/§6.2**）：Apps（启动应用）+ Calc + System + WebSearch + Shell，其余作为可插扩展。⚠️ **MVP 这 5 项均为 ✅ 或 按 OS，无一是 Windows 专属项**——可直接作为 dd-run 的 MVP 范围（见 [`docs/implementation.md`](./docs/implementation.md)）。⚠️ Apps 索引在跨平台下按 OS 分路径：Windows 枚举开始菜单 `.lnk` + PATH；macOS 扫描 `/Applications`；Linux 读 `.desktop` 与 PATH——该步为平台相关，非中立契约的一部分。
 
-> ✅ **已落地**：dd-run 已内置这 5 个扩展（M4 完成功能清单；**M9 起改为宿主进程内 in-process 运行**，见 §6.2）。9 个 Windows Windows 专属项与 Gallery 等均不在 MVP（README 非目标）。
+> ✅ **现状（2026-11-29）**：M4 初始 5 项与 M9 in-process 化均已完成；当前启用 Apps / Calc / WebSearch / Shell / Windows。System 与 Bookmarks 代码保留但已停用，9 个 Windows 专属项与 Gallery 等仍不在 MVP（README 非目标）。
 
 ---
 
@@ -353,13 +353,13 @@ dd-run 参照实现（**与上游不同，已落地**）：
 | CmdPal 能力 | Rust 实现 | 说明 |
 |-------------|-----------|------|
 | 宿主浮动 UI 面板 | `egui` + `eframe`（或 `Slint` / `iced`） | egui 即时模式，出面板最快 |
-| 全局热键 | Windows：`windows-sys`（`RegisterHotKey`）；macOS / Linux：`rdev` / `global-hotkey`（二者本身跨平台） | 原生实现，无需外部 AHK；`Win+Alt+Space` 仅为 Windows 默认键位，其他平台自选（见 §4.1） |
+| 全局热键 | Windows：`windows-sys`（`RegisterHotKey`）；macOS / Linux：`global-hotkey` | 原生实现，无需外部 AHK；dd-run 当前默认 `Alt+Space`，可在设置中更改（见 §4.1） |
 | 应用索引 + 模糊搜索 | 按 OS 分路径：Windows 用 `shell:AppsFolder` 本体枚举 + 开始菜单 `.lnk` 兜底（无 PATH exe 噪音；实现见 `apps.rs`）；macOS 扫描 `/Applications`；Linux 读 `.desktop` + PATH；匹配用 `skim` 或 `nucleo` | 与 §7 跨平台注记一致；实现层采用 `nucleo`（见 implementation.md M4） |
 | 扩展 IPC（MVP 默认 JSON-RPC） | **JSON-RPC** 子进程（stdin/stdout，第三方/sidecar 用）；**in-process** 内置扩展直接调 `dd_ext::serve_line`（M9） | 比 WinRT 接口更轻、更跨平台；JSON-RPC 零沙箱运行时、最简单 |
 | 配置/状态 | `serde` + 本地文件 | — |
 | 列表变更通知 | 事件 + 全量 `GetItems()` 拉取 | 对应 §5.5 跨进程约束 |
 
-> ⚠️ **未实施（实际构建/真机验收仅 Windows）**：macOS / Linux 的全局热键（`rdev`/`global-hotkey`）与索引分路径目前**仅有设计层、无实际构建产物与真机验收**（README：macOS/Linux 计划 v0.2）。`cargo-xwin` 跨平台产出 Windows `.exe` 亦为设计目标，未在本仓库验证（见 §8.3）。
+> ⚠️ **当前边界**：macOS / Linux 的全局热键与应用索引已有实现，并由三平台阻塞 CI 构建预览版；真机验收仍进行中。`cargo-xwin` 从 Linux/macOS 产出 Windows `.exe` 仍是未验证的设计目标（见 §8.3）。
 
 ### 8.2 最小宿主骨架（设计示意，非编译产物）
 
@@ -475,18 +475,18 @@ trait HostHandle: Send + Sync {       // 对应 §5.1 IExtensionHost + §6.4 能
 //   request:  {"method":"host/open_url","url":"..."}
 ```
 
-落地与真机验收进度见 [`docs/implementation.md`](./docs/implementation.md)（M0–M9 已全部关闭，发布 **v0.1.1**）。骨架中的 `Page::Form` / `Page::Markdown` 与 `get_command`（frozen 桩复热）当前分别属于「⚠️ 未实施」与「仅子进程扩展路径」——内置扩展 in-process 后不读磁盘桩（见 §6.3）。
+落地与真机验收进度见 [`docs/implementation.md`](./docs/implementation.md)（M0–M9 已全部关闭，当前发布 **v0.3.0**）。骨架中的 `Page::Form` / `Page::Markdown` 与 `get_command`（frozen 桩复热）当前分别属于「⚠️ 未实施」与「仅子进程扩展路径」——内置扩展 in-process 后不读磁盘桩（见 §6.3）。
 
 ### 8.3 工具链：彻底摆脱 VS / Windows SDK
 
-依据前序调研（WebSearch 核验）与 v0.1.1 实测，下列为**已达成事实或待验证目标**：
+依据前序调研（WebSearch 核验）与历代实测，下列为**当前事实、历史快照或待验证目标**：
 
 - **✅ 免 VS / Windows SDK（Windows 开发）**：纯 Rust GUI crate（egui 用 glow/wgpu）自带所需绑定，本地仅需 `rustup` + `cargo`。**验证方法**：在干净 Windows 环境（未装 VS）执行 `cargo build` 成功即通过——v0.1.1 已在未装 VS 的 Windows 环境构建通过。
-- **⚠️ 待核实：跨平台产出原生 `.exe`（cargo-xwin）**：从 Linux/macOS 直接产出 Windows `.exe`，自动下载 MSVC CRT + SDK 库。**验证方法**：`cargo-xwin build --target x86_64-pc-windows-msvc --release` 成功产出 `target/x86_64-pc-windows-msvc/release/<bin>.exe`；CRT 由 cargo-xwin 自动拉取，无需本机 VS/SDK。本仓库当前仅 Windows 有实际构建产物（macOS/Linux ⚠️ 未实施）。
-- **✅ 单文件静态 exe 体积（目标 < 10MB，已达成）**：`dist/dd-run-0.2.0.exe` = **8.3 MB**（8,670,720 B，`strip = "symbols"`；v0.2.0 发版件实测，`dist/` 唯一产物即此值，较内嵌 5 内置 exe 时 ↓ 2.2 MB；2026-09-13 快照为 8,601,088 B）。**验证方法**：`cargo build --release` 后查看；用 `cargo bloat` 复核体积来源。
+- **⚠️ 待核实：跨平台产出原生 `.exe`（cargo-xwin）**：从 Linux/macOS 直接产出 Windows `.exe`，自动下载 MSVC CRT + SDK 库。**验证方法**：`cargo-xwin build --target x86_64-pc-windows-msvc --release` 成功产出 `target/x86_64-pc-windows-msvc/release/<bin>.exe`；CRT 由 cargo-xwin 自动拉取，无需本机 VS/SDK。本仓库当前由 Windows/Linux/macOS CI 分别构建原生预览产物；cargo-xwin 路径本身未验证。
+- **✅ 单文件 exe 体积（目标 < 10MB，已达成）**：当前 v0.3.0 CI 发版件 `dd-run-0.3.0.exe` = **9,244,672 B**（约 8.82 MiB，`strip = "symbols"`）；历史 v0.2.0 为 8,670,720 B，2026-09-13 快照为 8,601,088 B。**验证方法**：`cargo build --release` 后查看；用 `cargo bloat` 复核体积来源。
 - **✅ 冷启动数据就绪（目标毫秒级，已达成）**：无 .NET 运行时、无 XAML 解析；**数据就绪 ~2ms（A2 实测达标，M3 真机复验）**。**验证方法**：Windows `Measure-Command` 计真机首屏渲染耗时（注：CLI 的 `--bench-startup` 参数属早期设想，未实现；当前启动埋点计时见代码内 `state.rs`）；`total` 首帧受 GUI/wgpu + CJK 字体（msyh ~19.7MB）加载影响较高，瓶颈记录于 implementation.md R2，**不调目标值**。
 
-上述体积与冷启动数值为 **v0.1.1 实测结论**（非待验证目标）；其余（cargo-xwin 跨平台产出等）仍为**设计目标，须按验证方法实测确认**。
+上述当前体积为 **v0.3.0 CI 发版件实测**，冷启动数值为 **M3 历史实测**；cargo-xwin 跨平台产出仍是**设计目标，须按验证方法实测确认**。
 
 ---
 
@@ -499,7 +499,7 @@ trait HostHandle: Send + Sync {       // 对应 §5.1 IExtensionHost + §6.4 能
 - ✅ 跨进程列表更新用"变更事件 + 全量 `GetItems()`"，**不**推增量集合（A9）。
 - ✅ 扩展契约与语言解耦（CmdPal 原生属性，见 §1 ✅ 引文），本文以 Rust 实现：宿主侧定义接口，扩展侧实现，通过 IPC 编组。
 - ✅ 页面类型至少覆盖 List + Detail；Form/Markdown/Grid 按需（⚠️ Form/Markdown 当前未实施）。
-- ⚠️ 默认热键以 `Win+Alt+Space` 为准（README，**此为 CmdPal 在 Windows 的默认**），anatomy 示例的 `Win+Ctrl+.` 为早期写法；跨平台宿主在其他 OS 上自选键位（见 §8.1，⚠️ macOS/Linux 未实施）。
+- ⚠️ dd-run 默认热键为 `Alt+Space`（可在设置中更改）；CmdPal anatomy 示例的 `Win+Ctrl+.` 不是 dd-run 默认。macOS/Linux 已有实现与 CI 预览构建，真机验收进行中（见 §8.1）。
 - ⚠️ CmdPal 仍 preview，v1.0 前 API 可能 breaking change，落地以你拉取的代码为准。
 - ✅ 一致性补强：§8.2 的 Rust `CommandResult` 已补齐至与 §5.2 一致的 8 种 `Kind`；`CommandProvider` 已补 `close()` 与变更事件钩子，对应 `IClosable` / `INotifyItemsChanged`；`IFallbackHandler` 已统一改名为 `IFallbackProvider`（见 §5.3/§6.3）。
 - ✅ 完整性补强：§8.2 已补契约相关类型（`CommandItem` / `Sender` / `Page` / `HostHandle`）与双向协议方法（`get_items` / `items_changed` / `get_command` / `close` + extension→host 能力请求）；§10 的 A1–A12 覆盖 §2 承诺的三项指标（A2 / A3 / A11）。
@@ -521,7 +521,7 @@ trait HostHandle: Send + Sync {       // 对应 §5.1 IExtensionHost + §6.4 能
 | A7 | LRU 保活最近 **N 个（默认 N=8，可配置）**，超出释放并重新标 stub（**M3**）；⚠️ 仅适用于子进程扩展，in-process 内置不参与 | LRU 行为单测 |
 | A8 | 扩展崩溃后宿主不退出、可恢复（**M4 关闭**）：子进程 kill → EOF/非0 → stub 回退；in-process 由 `catch_unwind` 兜底 | 故障注入测试 |
 | A9 | 跨进程列表更新走"事件 + 全量拉取"，无增量集合推送（协议审查通过，**M2**） | 协议审查（见 `docs/protocol.md`） |
-| A10 | 内置扩展覆盖 Apps/Calc/System/WebSearch/Shell（**M4 完成，M9 in-process 落地**） | 功能清单核对 |
+| A10 | 当前启用内置扩展覆盖 Apps/Calc/WebSearch/Shell/Windows；M4 初始清单含 System，M9 完成 in-process 化，System 与 Bookmarks 自 2026-11-29 停用并保留代码 | 功能清单核对 |
 | A11 | 核心路径（唤起/搜索/选择/执行/返回/关闭）**全程键盘可完成、无需鼠标**，覆盖率目标 **100%**（**M1 真机验收通过**） | 逐路径键盘走查 |
 | A12 | 协议双向方法齐全（host→ext 7 请求 + ext→host 3 请求，共 10 请求 + 2 通知，见 `docs/protocol.md` §1.3）；能力调用异步、不阻塞 UI（**M0 + M1**） | 协议审查 + UI 卡顿观察 |
 
@@ -531,7 +531,7 @@ trait HostHandle: Send + Sync {       // 对应 §5.1 IExtensionHost + §6.4 能
 
 ## 11. 参考来源（出处均于 2026-08-31 抓取、2026-09-01 核验）
 
-> **"核验"的边界**：下表的"核验"仅指**出处可达、内容已对照**；**§8.3 中体积 8.2MB 与冷启动数据就绪 ~2ms 为 v0.1.1 实测值**（M9 / M3），其余（cargo-xwin 跨平台产出等）仍为**设计目标，须按该节验证方法实测确认**。
+> **"核验"的边界**：下表的"核验"仅指**出处可达、内容已对照**；**§8.3 中当前体积 9,244,672 B 为 v0.3.0 CI 发版件实测，冷启动数据就绪 ~2ms 为 M3 历史实测**；cargo-xwin 跨平台产出仍是**设计目标，须按该节验证方法实测确认**。
 
 | 来源 | 路径/URL | 用途 |
 |------|----------|------|

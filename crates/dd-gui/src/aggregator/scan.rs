@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use crate::settings::Lang;
 use crate::text;
 use dd_ext::ExtensionSpec;
-use dd_host::builtin::merge_builtins;
+use dd_host::builtin::{is_disabled_builtin, merge_builtins};
 use dd_host::manifest::{self, LoadedExtension, ScanOptions};
 use dd_host::trust::{self, Assessment, ExtOrigin, LedgerState};
 
@@ -20,7 +20,7 @@ pub struct ExtensionSources {
     /// 全部已扫描扩展（内置 + 磁盘）。**含**未获信任者——设置页要展示它们并提供
     /// 「允许 / 阻止」；只进入 spawn 集合的是经 [`is_trusted`] 过滤后的子集。
     pub exts: Vec<LoadedExtension>,
-    /// 内置 in-process 规格表（`id → ExtensionSpec`），仅内置 6 个。
+    /// 内置 in-process 规格表（`id → ExtensionSpec`），仅已启用 5 个。
     pub inproc_specs: HashMap<String, ExtensionSpec>,
     /// 异常备注（仅目录不可读等异常时非空）。
     pub note: String,
@@ -73,15 +73,24 @@ fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
 /// 扫描扩展目录并**合并内置扩展**（M4 P4 → M9 in-process）。
 ///
 /// 返回 [`ExtensionSources`]（S-05 起）：
-/// - **扩展列表**：内置 6 个（**恒注册，不依赖磁盘 exe**；N3 起含 bookmarks）+ 扩展目录中的第三方
-///   清单（同 id 以内置优先，`merge_builtins` 去重）。列表用于 UI 展示与
-///   id/名称查询；内置项的 `command` 为名义路径，**不会被 spawn**。
-/// - **规格表**：`id → ExtensionSpec`，仅内置 6 个。宿主据此以 in-process 方式
+/// - **扩展列表**：已启用内置 5 个（**恒注册，不依赖磁盘 exe**）+ 扩展目录中的第三方
+///   清单（同 id 以内置优先，`merge_builtins` 去重）。停用的 bookmarks / system ID
+///   在扫描阶段过滤，旧清单不能重新启用。列表用于 UI 展示与 id/名称查询；内置项的
+///   `command` 为名义路径，**不会被 spawn**。
+/// - **规格表**：`id → ExtensionSpec`，仅已启用内置 5 个。宿主据此以 in-process 方式
 ///   驱动内置扩展（[`crate::ext_client::ExtClient::open_builtin`]）。
 /// - **信任判定表**：每个扩展一条（内置判为 `Builtin` → 自动信任）。
 /// - **备注**：仅在异常时非空（目录不可读），供 UI 提示。M9 起内置恒可用，
 ///   不再有"找不到内置 exe"类备注。
 pub fn load_extension_sources(lang: Lang) -> ExtensionSources {
+    load_extension_sources_from_dirs(lang, manifest::extensions_dir(), sidecar_extensions_dir())
+}
+
+fn load_extension_sources_from_dirs(
+    lang: Lang,
+    user_dir: Option<PathBuf>,
+    sidecar_dir: Option<PathBuf>,
+) -> ExtensionSources {
     // M9：内置扩展恒注册（in-process，无需 exe / 无需物化内嵌 exe）。
     let builtins = dd_host::builtin::builtin_registrations();
     // 运行期规格（按生效语言构造；宿主已在聚合前经 `dd_ext::i18n::set_lang` 设语言）。
@@ -95,12 +104,7 @@ pub fn load_extension_sources(lang: Lang) -> ExtensionSources {
     let mut skipped: Vec<(String, String)> = Vec::new();
     // 扫描结果**携带来源**（S-05）：去重前先记下，合并后仍能判定
     // （`merge_scanned_dirs` 同 id 保留用户目录项 → 该 id 的来源即 UserDir）。
-    let scanned = merge_sidecar_scan(
-        manifest::extensions_dir(),
-        sidecar_extensions_dir(),
-        &mut note,
-        &mut skipped,
-    );
+    let scanned = scan_enabled_extensions(user_dir, sidecar_dir, &mut note, &mut skipped);
     let origin_by_id: HashMap<String, ExtOrigin> = scanned
         .iter()
         .map(|(e, o)| (e.manifest.id.clone(), *o))
@@ -174,7 +178,7 @@ pub fn load_extension_sources(lang: Lang) -> ExtensionSources {
 
 /// 覆盖**宿主自有扩展**的显示名（本地化）。
 ///
-/// - **内置 6 个**：用扩展自述的 `display_name`（`dd_ext::builtins::builtin_specs()`
+/// - **已启用内置 5 个**：用扩展自述的 `display_name`（`dd_ext::builtins::builtin_specs()`
 ///   已按生效语言构造）——宿主不重复维护名称（单一事实来源）。
 /// - **随包 sidecar**（非内置，如文件搜索 `com.ddrun.filesearch`）：清单 `name`
 ///   无 i18n 字段（manifest-schema v1.0 冻结），故对宿主自有 id 用宿主文案表覆盖。
@@ -290,9 +294,145 @@ pub(super) fn merge_sidecar_scan(
     scanned
 }
 
+pub(super) fn scan_enabled_extensions(
+    user_dir: Option<PathBuf>,
+    sidecar_dir: Option<PathBuf>,
+    note: &mut String,
+    skipped: &mut Vec<(String, String)>,
+) -> Vec<(LoadedExtension, ExtOrigin)> {
+    filter_disabled_builtins(merge_sidecar_scan(user_dir, sidecar_dir, note, skipped))
+}
+
+fn filter_disabled_builtins(
+    scanned: Vec<(LoadedExtension, ExtOrigin)>,
+) -> Vec<(LoadedExtension, ExtOrigin)> {
+    scanned
+        .into_iter()
+        .filter(|(ext, _)| !is_disabled_builtin(&ext.manifest.id))
+        .collect()
+}
+
 fn push_note(note: &mut String, msg: &str) {
     if !note.is_empty() {
         note.push('；');
     }
     note.push_str(msg);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dd_host::manifest::from_builtin;
+
+    #[test]
+    fn disabled_builtins_are_filtered_from_scanned_extensions() {
+        let make =
+            |id: &str| from_builtin(PathBuf::from("unused.exe"), id, "Test", false, &[], "1.0.0");
+        let scanned = vec![
+            (make("com.ddrun.bookmarks"), ExtOrigin::UserDir),
+            (make("com.ddrun.system"), ExtOrigin::UserDir),
+            (make("com.ddrun.calc"), ExtOrigin::Sidecar),
+            (make("com.third.party"), ExtOrigin::UserDir),
+        ];
+        let active: Vec<_> = filter_disabled_builtins(scanned)
+            .into_iter()
+            .map(|(ext, _)| ext.manifest.id)
+            .collect();
+        assert_eq!(active, ["com.ddrun.calc", "com.third.party"]);
+    }
+
+    fn write_manifest(dir: &std::path::Path, id: &str, frozen: bool) {
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let entry = dir.join("bin").join("ext");
+        std::fs::write(&entry, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::write(
+            dir.join(format!("{id}.json")),
+            format!(
+                r#"{{"schema_version":"1.0","id":"{id}","name":"Test","version":"1.0.0","frozen":{frozen},"entry":{{"command":"bin/ext"}}}}"#
+            ),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn disabled_sidecar_manifests_never_enter_active_sources() {
+        let root = std::env::temp_dir().join(format!(
+            "dd-gui-disabled-sidecar-{}-{}",
+            std::process::id(),
+            std::time::Instant::now().elapsed().as_nanos()
+        ));
+        let user_dir = root.join("user");
+        let sidecar_dir = root.join("sidecar");
+        write_manifest(&sidecar_dir, "com.ddrun.bookmarks", false);
+        write_manifest(&sidecar_dir, "com.ddrun.system", false);
+        write_manifest(&sidecar_dir, "com.third.party", false);
+
+        let mut note = String::new();
+        let mut skipped = Vec::new();
+        let active =
+            scan_enabled_extensions(Some(user_dir), Some(sidecar_dir), &mut note, &mut skipped);
+        let ids: Vec<_> = active
+            .into_iter()
+            .map(|(ext, origin)| (ext.manifest.id, origin))
+            .collect();
+        assert_eq!(ids, [("com.third.party".to_string(), ExtOrigin::Sidecar)]);
+        assert!(skipped.is_empty(), "合法清单不应产生解析错误：{skipped:?}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn disabled_manifests_never_enter_real_source_assembly() {
+        let root = std::env::temp_dir().join(format!(
+            "dd-gui-disabled-sources-{}-{}",
+            std::process::id(),
+            std::time::Instant::now().elapsed().as_nanos()
+        ));
+        let user_dir = root.join("user");
+        let sidecar_dir = root.join("sidecar");
+        write_manifest(&user_dir, "com.ddrun.bookmarks", false);
+        write_manifest(&sidecar_dir, "com.ddrun.system", true);
+        write_manifest(&sidecar_dir, "com.third.party", false);
+
+        let sources =
+            load_extension_sources_from_dirs(Lang::ZhCn, Some(user_dir), Some(sidecar_dir));
+        assert!(sources
+            .exts
+            .iter()
+            .all(|ext| !is_disabled_builtin(&ext.manifest.id)));
+        assert!(sources
+            .exts
+            .iter()
+            .any(|ext| ext.manifest.id == "com.third.party"));
+        assert_eq!(sources.inproc_specs.len(), 5);
+        assert!(sources
+            .inproc_specs
+            .keys()
+            .all(|id| !is_disabled_builtin(id)));
+        assert!(sources.skipped.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn disabled_frozen_sidecar_never_reaches_stub_loading() {
+        let root = std::env::temp_dir().join(format!(
+            "dd-gui-disabled-frozen-{}-{}",
+            std::process::id(),
+            std::time::Instant::now().elapsed().as_nanos()
+        ));
+        let sidecar_dir = root.join("sidecar");
+        write_manifest(&sidecar_dir, "com.ddrun.system", true);
+        write_manifest(&sidecar_dir, "com.third.party", true);
+
+        let mut note = String::new();
+        let mut skipped = Vec::new();
+        let active = scan_enabled_extensions(None, Some(sidecar_dir), &mut note, &mut skipped);
+        let ids: Vec<_> = active.into_iter().map(|(ext, _)| ext.manifest.id).collect();
+        assert_eq!(ids, ["com.third.party"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

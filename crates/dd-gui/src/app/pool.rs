@@ -15,7 +15,7 @@ use std::time::Duration;
 // 基线在该默认下维持有效），实际容量在 `PaletteApp::new` 读配置构造。
 /// warm 进程**空闲超时回收**阈值（C 批次性能打磨，2026-09-10）。
 ///
-/// 动机：预热容量默认 8 大于扩展总数（内置 6 + 官方 sidecar 1 = 7）→
+/// 动机：预热容量默认 8 大于扩展总数（内置 5 + 官方 sidecar 1 = 6）→
 /// **LRU 永不触发驱逐**，保活集行为上"只增不减"（稳态常驻全部扩展）。空闲超过
 /// 本阈值即按既有驱逐路径释放（close + 回落 stub），下次使用走桩复热。
 pub(crate) const WARM_IDLE_TTL: Duration = Duration::from_secs(120);

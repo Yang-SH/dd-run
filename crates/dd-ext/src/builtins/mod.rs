@@ -17,15 +17,36 @@ pub mod websearch;
 /// 同款；非 Windows 构建空表）。
 pub mod windows;
 
-/// 运行期构造全部内置扩展规格（按生效语言 `DDRUN_LANG` 选文案）。
+/// 运行期构造已启用的内置扩展规格（按生效语言 `DDRUN_LANG` 选文案）。
+/// Bookmarks / System 的实现与单测保留，但不在产品中注册。
 pub fn builtin_specs() -> Vec<ExtensionSpec> {
     vec![
         apps::spec(),
-        bookmarks::spec(),
         calc::spec(),
-        system::spec(),
         websearch::spec(),
         shell::spec(),
         windows::spec(),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_builtin_specs_are_not_returned() {
+        let ids: Vec<_> = builtin_specs().into_iter().map(|spec| spec.id).collect();
+        assert_eq!(
+            ids,
+            [
+                "com.ddrun.apps",
+                "com.ddrun.calc",
+                "com.ddrun.websearch",
+                "com.ddrun.shell",
+                "com.ddrun.windows",
+            ]
+        );
+        assert_eq!(bookmarks::spec().id, "com.ddrun.bookmarks");
+        assert_eq!(system::spec().id, "com.ddrun.system");
+    }
 }

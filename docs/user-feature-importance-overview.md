@@ -1,15 +1,15 @@
 # dd-run 功能总览（按重要性）
 
-> **状态**：生效中 ｜ **版本**：v1.2 ｜ **最后更新**：2026-11-24
+> **状态**：生效中 ｜ **版本**：v1.3 ｜ **最后更新**：2026-11-29
 > **关联**：[README.zh-CN.md](../README.zh-CN.md) · [文件搜索用户指南](./search.md) · [设置与个性化方案](./settings-personalization-plan.md) · [扩展开发指南](./extensions.md)
 
 ---
 
 ## 1. 结论与重要度排序
 
-**dd-run 的核心价值是“全局唤起 → 一次搜索 → 键盘执行”**。应用启动、聚合搜索和文件搜索构成主路径；自定义直达、网页搜索、书签、计算器与文本片段构成高频增强；外观、扩展、更新和诊断属于支撑能力。
+**dd-run 的核心价值是“全局唤起 → 一次搜索 → 键盘执行”**。应用启动、聚合搜索和文件搜索构成主路径；自定义直达、网页搜索、计算器与文本片段构成高频增强；外观、扩展、更新和诊断属于支撑能力。
 
-重要度按**日常使用频率、对核心流程的影响、用户配置成本**综合排序，不代表开发难度或代码体积。Windows 快速命令与系统组均属于 `com.ddrun.system`，不进入下表，保留位置见 [§8](#8-不纳入功能排序但保留代码的能力)。
+重要度按**日常使用频率、对核心流程的影响、用户配置成本**综合排序，不代表开发难度或代码体积。书签（`com.ddrun.bookmarks`）与 Windows 快速命令/系统组（`com.ddrun.system`）已停用，不进入下表；实现保留位置与恢复条件见 [§8](#8-不纳入功能排序但保留代码的能力)。
 
 | 重要度 | 功能 | 用户价值 | 主要入口 |
 |---|---|---|---|
@@ -21,7 +21,6 @@
 | P1 高频增强 | 自定义直达命令 | 用短关键词打开常用网站或本地路径 | 设置 → 常规 → 自定义命令 |
 | P1 高频增强 | URL / 路径直接打开 | 粘贴链接或路径生成直达项，确认后执行 | 根页直接输入 |
 | P1 高频增强 | 网页搜索与搜索引擎管理 | 从面板进入多个搜索引擎 | 无匹配兜底；设置 → 搜索 |
-| P1 高频增强 | 浏览器书签 | 搜索并打开 Chromium 系浏览器书签 | 搜索书签或浏览器名 |
 | P1 高频增强 | 计算器 | 计算表达式并复制结果 | 无匹配时选择 `= …` |
 | P1 高频增强 | 文本片段 | 搜索常用文本并复制到剪贴板 | 设置 → 常规 → 文本片段 |
 | P1 高频增强 | 使用频次、置顶与最近文件 | 让常用项更靠前，快速回到最近工作 | 自动排序；右键置顶；空查询首屏 |
@@ -103,14 +102,14 @@
 
 实现：`crates/dd-gui/src/settings.rs`、`crates/dd-gui/src/aggregator/items.rs`、`crates/dd-gui/src/app/host_actions.rs`、`crates/dd-gui/src/app/keys/hotkey_capture.rs`。
 
-### 3.2 网页搜索与书签
+### 3.2 网页搜索
 
 - 网页搜索提供 Google、Bing、Baidu、DuckDuckGo、GitHub 五个预设；默认只启用 Google。
 - 可添加包含 `{q}` 的自定义 HTTP(S) 搜索模板，也可删除全部引擎。
-- 书签搜索支持 Chrome、Edge、Brave、Vivaldi 的本地书签，最多读取 2000 条；不支持 Firefox。
-- 打开网页或书签后面板是否关闭取决于具体动作：执行网页搜索会关闭，打开书签通常保持面板。
+- 执行网页搜索后面板关闭。
+- 浏览器书签搜索已停用；解析实现与测试保留，不在产品中加载。
 
-实现：`crates/dd-ext/src/builtins/websearch.rs`、`crates/dd-ext/src/builtins/bookmarks.rs`、`crates/dd-gui/src/settings/search.rs`。
+实现：`crates/dd-ext/src/builtins/websearch.rs`、`crates/dd-gui/src/settings/search.rs`。
 
 ### 3.3 计算器与文本片段
 
@@ -218,7 +217,7 @@
 
 | 能力 | Windows | macOS | Linux |
 |---|---|---|---|
-| 核心搜索、应用启动、计算器、网页搜索、书签、片段 | 支持 | 支持 | 支持 |
+| 核心搜索、应用启动、计算器、网页搜索、片段 | 支持 | 支持 | 支持 |
 | 托盘、开机自启 | 支持 | 不支持 | 不支持 |
 | DWM 材质、系统圆角与材质边框 | 支持 | 不适用 | 不适用 |
 | 全局热键 | 支持 | 已实现，真机验收进行中 | X11 支持；Wayland 不支持 |
@@ -283,19 +282,20 @@ Windows 是主力支持平台；macOS / Linux 为免安装预览版，不能把�
 
 ## 8. 不纳入功能排序但保留代码的能力
 
-> 本节仅登记**文档排除边界与代码保留位置**。本次没有删除、隐藏或停用任何代码，也没有改变软件行为。
+> 本节登记**已停用能力的代码保留位置与恢复条件**。2026-11-29 起，书签与系统扩展不再进入产品注册表或聚合流程；实现、独立可执行入口与单元测试保留。
 
-已确认排除范围：Windows 快速命令与系统组都是 `com.ddrun.system` 内的功能，本次仅将这一扩展移出功能排序；窗口切换器与 Shell 不属于排除对象。
+宿主会在扫描用户目录和便携 sidecar 时过滤这两个 ID，因此旧配置或残留清单不能重新启用它们；已有 frozen 桩也不会进入聚合。窗口切换器与 Shell 不受影响。
 
 | 排除项 | 原能力 | 保留实现 | 主要符号 |
 |---|---|---|---|
+| 浏览器书签（Bookmarks） | Chromium 系本地书签搜索与打开 | `crates/dd-ext/src/builtins/bookmarks.rs` | `spec`、`parse_bookmarks_json`、`snapshot`、`handle_invoke` |
 | Windows 快速命令 / 系统组（System） | 锁屏、睡眠、关机、重启、注销；Windows 设置、回收站、音量与媒体 | `crates/dd-ext/src/builtins/system.rs` | `spec`、`commands`、`WIN_SETTINGS`、`handle_get_items`、`handle_invoke` |
-| 内置注册与运行接线 | 保证 System 仍可被宿主发现和调用 | `crates/dd-ext/src/builtins/mod.rs`、`crates/dd-host/src/builtin.rs` | `builtin_specs`、`BUILTINS`、`builtin_registrations`、`merge_builtins` |
-| System 独立可执行薄壳 | 保留 System 单独运行入口 | `crates/dd-ext/src/bin/system.rs` | `main` |
+| 内置注册与停用判定 | 活动注册表排除两个 ID；扫描层拒绝旧清单重新启用 | `crates/dd-ext/src/builtins/mod.rs`、`crates/dd-host/src/builtin.rs`、`crates/dd-gui/src/aggregator/scan.rs` | `builtin_specs`、`BUILTINS`、`is_disabled_builtin` |
+| System 独立可执行薄壳 | 保留开发/兼容验证入口，不随产品启用 | `crates/dd-ext/src/bin/system.rs` | `main` |
 
 **不排除项**：窗口切换器（`com.ddrun.windows`）保留在 [§3.5](#35-窗口切换)；Shell 终端与命令执行（`com.ddrun.shell`）保留在 [§3.6](#36-shell-终端与命令执行)。
 
-若未来要真正从软件中移除，需要同时处理扩展注册、设置页启停列表、聚合结果、缓存与测试，不能只删除文档或某一个 `spec()`。
+若未来恢复启用，需同时修改 `builtin_specs()`、活动 `BUILTINS` 表和 `is_disabled_builtin()` 三处，并同步注册表、扫描与回归测试；只恢复 `spec()` 或放入清单不会生效。
 
 ## 9. 已知边界与阅读提醒
 
@@ -326,6 +326,7 @@ Windows 是主力支持平台；macOS / Linux 为免安装预览版，不能把�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v1.3 | 2026-11-29 | 停用书签与系统扩展的产品入口，保留实现和测试；同步功能、平台与保留代码说明 |
 | v1.2 | 2026-11-24 | 默认热键提醒同步：README 已修正为 `Alt+Space`，删除残留旧口径 |
 | v1.1 | 2026-11-24 | 修正核对发现的 5 处明确错误：右键动作平台归属、URL/路径直达执行语义、着色控件显示方式、按键与交互栏目归属、`Right` 键语义 |
 | v1.0 | 2026-11-24 | 首次按用户口径整理全部可见功能；将 Windows 快速命令/系统组移出功能排序并登记代码保留位置；不改功能代码 |

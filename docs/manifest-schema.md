@@ -1,6 +1,6 @@
 # dd-run 扩展清单 schema v1.0
 
-> **状态**：已冻结 ｜ **版本**：v1.0 ｜ **最后更新**：2026-09-13 ｜ 与 [`protocol.md`](./protocol.md) 配套使用；上手路径见 [`extensions.md`](./extensions.md)。
+> **状态**：已冻结 ｜ **版本**：v1.0 ｜ **最后更新**：2026-11-29 ｜ 与 [`protocol.md`](./protocol.md) 配套使用；上手路径见 [`extensions.md`](./extensions.md)。
 > **关联**：[protocol.md](./protocol.md) · [extensions.md](./extensions.md) · [INDEX.md](./INDEX.md)
 > **上游依据**：[`cmdpal-platform-agnostic-design.md`](../cmdpal-platform-agnostic-design.md) §6.1（扩展发现，MVP 默认 = 清单文件扫描）、§6.3（frozen）。
 
@@ -151,9 +151,9 @@
 
 ## 10. 内置扩展如何注册
 
-> **本节已随实现演进更新至 2026-09-13（M7 → M9）**。MVP 设想「内置扩展也走清单扫描」已被现行实现取代；**M9 之后「编译期内嵌 + 子进程 spawn」也不再适用**。以下为当前口径。
+> **本节已随实现演进更新至 2026-11-29（M7 → M9 → 内置停用）**。MVP 设想「内置扩展也走清单扫描」已被现行实现取代；**M9 之后「编译期内嵌 + 子进程 spawn」也不再适用**。以下为当前口径。
 
-**内置 5 扩展（Apps / Calc / System / WebSearch / Shell，见 [`cmdpal-platform-agnostic-design.md`](../cmdpal-platform-agnostic-design.md) §7）不通过清单文件注册**：
+**当前启用 5 个内置扩展（Apps / Calc / WebSearch / Shell / Windows）不通过清单文件注册**：
 
 - 注册事实源 = `dd-host` 的 `builtin::BUILTINS` 硬编码表（id / 名称 / frozen / capabilities，与各扩展 `initialize` 自述对齐）；GUI 侧据此产出内置注册项，并靠 `merge_builtins` 并入聚合结果——**内置 id 最优先**，用户/sidecar 清单不能覆盖或顶替同名内置扩展。
 - **运行形态 = 宿主进程内（in-process）**：内置扩展**不再各自 `spawn` 子进程**，而是由宿主进程内经 `dd_ext::serve_line` 直调。
@@ -164,7 +164,13 @@
 
 **加载优先级**（同 `id` 去重、先者优先）：内置（`merge_builtins`）＞ 用户数据目录 ＞ 便携 sidecar。
 
-## 9. 分发签名（O14/F12，批次三登记）
+**停用保留项（2026-11-29）**：`com.ddrun.bookmarks` 与 `com.ddrun.system` 的实现和测试保留，但已从活动 `BUILTINS` / `builtin_specs()` 移除；宿主扫描用户目录与便携 sidecar 时也会过滤这两个 ID，旧清单或 frozen 桩均不能重新启用。恢复须同步修改活动注册表与 `dd-host::builtin::is_disabled_builtin`，详见 [功能总览 §8](./user-feature-importance-overview.md#8-不纳入功能排序但保留代码的能力)。
+
+---
+
+## 11. 分发签名（O14/F12，批次三登记）
+
+> 本节在 2026-11-29 章节编号整理前曾登记为 §9；现行「版本与演进」固定为 §9、「内置扩展如何注册」固定为 §10。
 
 随包分发物可携带**发行方 detached 签名**（O14/F12 立项与完整选型见 [`extension-signing-plan.md`](./extension-signing-plan.md)；实现 `dd-host/src/signing.rs`）。本节登记宿主的 `.sig` 发现与校验规则——**清单 schema 与字节零改动**，本节为扫描层分发契约（不触碰协议 §13 的 NDJSON 方法面，无需 MINOR 递增）：
 
@@ -172,4 +178,4 @@
 - **格式**（3 行文本）：`untrusted comment:` 行 + 88 字符 base64 Ed25519 签名（86 数据字符 + 2 个 `=` 填充）+ `trusted comment: manifest=<清单 SHA256 hex> exe=<exe SHA256 hex>`（捆绑锚）；
 - **校验**：发行方公钥编译期内置（宿主即信任根）；清单与 exe 双哈希先与 trusted comment 逐字节比对，再对域分隔捆绑消息（`dd-run-ext-sig-v1`）做 `verify_strict` 验签；
 - **三态**（判定链先于台账/钉扎，见 trust 模块文档）：Valid → 免同意 `AutoTrusted`（**用户 Deny 仍优先**）；Invalid（解析/验签/双哈希任一失败）→ fail-closed `Pending` + `sig_invalid` 告警位（设置页告警行）；Absent → 既有判定；
-- **发布状态（2026-10-11）**：批次一（验签机器 + 三态整合 + 12 单测）已落地；内置公钥为**占位钥**（种子即弃）——当前任何 `.sig` 都判 Invalid 属预期；批次二以发行方真钥（CI secret 签发链）轮换并附随包 `.sig`。
+- **发布状态（2026-11-29）**：验签、三态整合、CI 真钥签发与设置页告警均已落地；v0.2.1 发行包内 `.sig` 已经真公钥校验通过。占位公钥与“所有 `.sig` 均 Invalid”仅为批次一历史状态，不再适用。

@@ -4,9 +4,10 @@
 //! 与 [`docs/implementation.md`](../../docs/implementation.md) M1「首屏聚合」任务：
 //! - **并行**：每扩展一个线程（进程对象线程独占），互不阻塞（A12 能力调用不阻塞 UI）；
 //! - **错误隔离**：单个扩展失败只记入 [`SourceSummary`]，不影响其他扩展与整体渲染；
-//! - **内置扩展常驻**（M4 P4 → M9 in-process）：`dd-ext-apps/calc/system/websearch/shell`
-//!   由宿主**内存自注册**（manifest-schema §10：内置不通过清单文件注册 →
-//!   宿主启动时直接内存构造 `LoadedExtension`）。**M9 起内置扩展以 in-process 方式运行**
+//! - **内置扩展常驻**（M4 P4 → M9 in-process）：当前启用 5 个内置扩展
+//!   （apps/calc/websearch/shell/windows），由宿主**内存自注册**（manifest-schema §10：
+//!   内置不通过清单文件注册 → 宿主启动时直接内存构造 `LoadedExtension`）。
+//!   System/Bookmarks 已停用、实现保留，不参与当前注册与聚合。**M9 起内置扩展以 in-process 方式运行**
 //!   （宿主进程内直接调 `dd_ext::serve_line`，见 [`crate::ext_client`]），注册不再
 //!   依赖磁盘 `dd-ext-*.exe`（[`dd_host::builtin::builtin_registrations`]），也
 //!   不再物化内嵌 exe；第三方 / sidecar 仍为子进程，扩展目录中的清单与其**并存**，
@@ -698,7 +699,6 @@ mod tests {
         let zh_cases = [
             ("com.ddrun.apps", "应用"),
             ("com.ddrun.calc", "命令"),
-            ("com.ddrun.system", "设置"),
             ("com.ddrun.websearch", "网页"),
             ("com.ddrun.shell", "命令"),
             ("com.example.unknown", "命令"),
@@ -714,7 +714,6 @@ mod tests {
         let en_cases = [
             ("com.ddrun.apps", "Apps"),
             ("com.ddrun.calc", "Command"),
-            ("com.ddrun.system", "Settings"),
             ("com.ddrun.websearch", "Web"),
             ("com.ddrun.shell", "Command"),
             ("com.example.unknown", "Command"),
@@ -993,7 +992,7 @@ mod n11_tests {
             item("com.ddrun.apps", "1", "A", "应用"),
             item("com.ddrun.host", "custom:b", "B", "直达"),
             item("com.ddrun.apps", "2", "C", "应用"),
-            item("com.ddrun.bookmarks", "bm", "D", "书签"),
+            item("com.ddrun.shell", "sh", "D", "命令"),
         ];
         let keys = vec![
             "app:C".to_string(),

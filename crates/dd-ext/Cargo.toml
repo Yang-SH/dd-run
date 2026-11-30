@@ -52,6 +52,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Gdi",
     # N16：OpenProcess / QueryFullProcessImageNameW（窗口进程名提取，windows.rs）
     "Win32_System_Threading",
+    "Win32_System_LibraryLoader",
     # N16：DwmGetWindowAttribute / DWMWA_CLOAKED（UWP 幽灵窗口过滤，windows.rs）
     "Win32_Graphics_Dwm",
 ] }

@@ -894,12 +894,11 @@ mod tests {
     }
 
     #[test]
-    fn footer_action_maps_five_builtin_extensions() {
+    fn footer_action_maps_supported_extensions() {
         let cases = [
             ("com.ddrun.apps", "打开应用"),
             ("com.ddrun.filesearch", "打开文件"),
             ("com.ddrun.calc", "计算"),
-            ("com.ddrun.system", "打开设置"),
             ("com.ddrun.websearch", "打开网页"),
             ("com.ddrun.shell", "运行命令"),
         ];

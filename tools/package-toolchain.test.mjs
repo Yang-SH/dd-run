@@ -353,10 +353,10 @@ test("release notes and sidecar hint match the current builtin set", () => {
   const root = join(toolsDir, "..");
   const builtins = readFileSync(join(root, "crates/dd-ext/src/builtins/mod.rs"), "utf8");
   const builtinCount = (builtins.match(/^\s+\w+::spec\(\),$/gm) || []).length;
-  assert.equal(builtinCount, 7);
-  assert.match(packageScript, /7 个内置扩展/);
+  assert.equal(builtinCount, 5);
+  assert.match(packageScript, /5 个已启用内置扩展/);
   const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8");
-  assert.match(workflow, /7 个内置扩展/);
+  assert.match(workflow, /5 个已启用内置扩展/);
   const manifest = readFileSync(join(root, "examples/extensions.d/com.ddrun.filesearch.json"), "utf8");
   assert.match(manifest, /Ctrl\+F/);
   assert.doesNotMatch(manifest, /Type 'f '/);

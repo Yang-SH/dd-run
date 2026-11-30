@@ -194,13 +194,11 @@ fn resolve_executable_prefers_exact_name_and_skips_cmd_bat() {
 /// 现状注原文：内置注册写入 `host_frozen()`——含兜底命令者被宿主**主动降级
 /// 为 `false`**，与 calc/websearch/shell 自述 `frozen=true` 相反。
 ///
-/// 断言：自述 `frozen=true` 且 `has_fallback=true` 的三个内置（calc /
-/// websearch / shell）`host_frozen()` 全为 `false`；无兜底的 system 保持
-/// `true`。有人调整 §6.3 降级策略时此测试红，提示同步 manifest-schema.md
-/// §10 表与 protocol.md §6.1 注。
+/// 断言：三个含兜底能力的内置（calc / websearch / shell）均被降级为 fresh。
+/// Bookmarks / System 已停用，不进入活动注册表。
 #[test]
 fn builtin_fallback_providers_are_degraded_to_fresh() {
-    use dd_host::builtin::BUILTINS;
+    use dd_host::builtin::{is_disabled_builtin, BUILTINS};
     let degraded: Vec<&str> = BUILTINS
         .iter()
         .filter(|s| s.frozen && s.has_fallback)
@@ -219,14 +217,9 @@ fn builtin_fallback_providers_are_degraded_to_fresh() {
             spec.id
         );
     }
-    // 文档点名对照：system（无兜底、自述 true）不降级
-    let system = BUILTINS
-        .iter()
-        .find(|s| s.id == "com.ddrun.system")
-        .unwrap();
-    assert!(system.frozen, "system 自述 frozen=true");
-    assert!(!system.has_fallback, "system 无兜底");
-    assert!(system.host_frozen(), "system 可落磁盘桩（A6）");
+    assert!(is_disabled_builtin("com.ddrun.bookmarks"));
+    assert!(is_disabled_builtin("com.ddrun.system"));
+    assert!(BUILTINS.iter().all(|spec| !is_disabled_builtin(spec.id)));
 }
 
 /// 契约锚：docs/manifest-schema.md §5 `icon` 行 deprecated 注（C5 收口）。

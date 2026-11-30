@@ -1,6 +1,6 @@
 # dd-run 后续功能规划（N1–N5）
 
-> **状态**：已落地（N1–N5 全部落地，真机走查 2026-10-07 批量确认通过；验收行 2026-10-28 回写补齐） ｜ **版本**：v1.11 ｜ **最后更新**：2026-11-24
+> **状态**：已落地（N1–N5 全部落地；N3 书签与 System 产品入口已于 2026-11-29 停用、代码保留；真机走查 2026-10-07 批量确认通过） ｜ **版本**：v1.12 ｜ **最后更新**：2026-11-29
 > **关联**：[implementation.md](./implementation.md) · [optimization-plan.md](./optimization-plan.md) · [settings-personalization-plan.md](./settings-personalization-plan.md) · [protocol.md](./protocol.md) · [manifest-schema.md](./manifest-schema.md) · [security-audit-2026-09-23.md](./security-audit-2026-09-23.md) · [INDEX.md](./INDEX.md)
 
 ---
@@ -15,7 +15,7 @@
 |---|---|---|---|---|---|---|
 | N1 | 自定义直达命令 | 关键词 → URL / 本地路径，选中即执行——**✅ 已落地（2026-10-04，见 §4.1 落地注记）** | 零改动 | 零 | P1 | 中 |
 | N2 | 内置扩展配置通道 | 宿主声明设置项 + 环境变量注入（泛化 `DD_WEBSEARCH_ENGINES` 惯例）——**✅ 已落地（2026-10-04，见 §4.2 落地注记）** | 零改动 | 零 | P2 | 中 |
-| N3 | 浏览器书签搜索 | 新内置 in-process 扩展，本地读 Chromium 系书签——**✅ 已落地（2026-10-04，见 §4.3 落地注记）** | 零改动 | 零 | P2 | 中 |
+| N3 | 浏览器书签搜索 | 新内置 in-process 扩展，本地读 Chromium 系书签——**✅ 已实现；2026-11-29 起产品停用、代码保留（见 §4.3）** | 零改动 | 零 | P2 | 中 |
 | N4 | LRU 预热容量可配置 | 正式承接 `optimization-plan.md` §2.7.1 转功能项——**✅ 已落地（2026-10-03，见 §4.4 落地注记）** | 零改动 | 零 | P1 | 小 |
 | N5 | 设置导入 / 导出 | 本机迁移；机器态与信任台账明确不随行——**✅ 已落地（2026-10-04，见 §4.5 落地注记）** | 零改动 | 零 | P3 | 小 |
 
@@ -39,7 +39,7 @@
 - 不与**README 非目标**冲突：扩展商店（Gallery）、云端同步、遥测、账号体系、移动/Web 端维持不做（[README.zh-CN.md](../README.zh-CN.md)「非目标」节）。
 - 不与**在途项**重复立项：T9 / T10（[settings-personalization-plan.md](./settings-personalization-plan.md) §4）、I3（[icons-typography-plan.md](./icons-typography-plan.md)）、O6 跨平台 M10 与 O5-a（[optimization-plan.md](./optimization-plan.md)）维持原渠道推进，本文只引用不重述。
 - 不与**已证伪项 / 已移除交互**冲突：`panic = "abort"` 与内置 crate 拆分维持证伪结论（O5-b）；带参数前缀直达须记取 `f ` 前缀移除的先例（§5 缓办清单）。
-- 不与**已实现能力**重复：拼音匹配（M6）、系统命令五件套等已落地能力不再立项（§5 尾表）。
+- 不与**已实现能力**重复：拼音匹配（M6）等已落地能力不再立项；系统命令五件套已有历史实现，但产品入口已停用，恢复须重新立项（§5 尾表）。
 - 不占用**已占用的编号空间**：见 §2.3。
 
 ### 2.3 冲突面核查矩阵
@@ -64,7 +64,7 @@
 |---|---|---|
 | ① 环境变量配置通道 | 搜索引擎表经 `inject_websearch_env` 在加载期写入扩展 manifest 的 `entry.env` 内存副本，spawn 与 in-process spec 统一消费；扩展侧解析失败回落内置默认表 | `crates/dd-gui/src/aggregator/env.rs` 的 `inject_websearch_env`（批次 B 目录化后落点，2026-10-30） |
 | ② 设置文件向前兼容 | `Settings::parse_json` 对垃圾输入回落默认值、**容忍未知字段**（有单测锁定）——新增配置字段不破坏旧版本读新配置 | `crates/dd-gui/src/settings.rs` 约 :709 起、约 :1035 起 |
-| ③ 内置扩展注册表 | 7 个内置扩展以 `spec()` 注册（`com.ddrun.{apps,calc,system,websearch,shell,bookmarks,windows}`），in-process 运行、不经 spawn、不涉信任台账；新增内置扩展 = 新模块 + 注册表加行 | `crates/dd-host/src/builtin.rs` 约 :63-130 |
+| ③ 内置扩展注册表 | 当前启用 5 个内置扩展（`com.ddrun.{apps,calc,websearch,shell,windows}`）；书签/系统实现保留但已停用，由 `is_disabled_builtin` 拦截旧清单；新增内置扩展 = 新模块 + 注册表加行 | `crates/dd-host/src/builtin.rs` 的 `BUILTINS` / `is_disabled_builtin` |
 | ④ `host/open_url` 白名单 | S-03 后仅放行 `http` / `https` / `file`；`file://` 走 ShellExecute「双击等价」（含 UNC），文件搜索打开动作依赖它 | `crates/dd-gui/src/app/host_actions.rs` 约 :111-136 |
 | ⑤ 宿主级虚拟条目 | 宿主在聚合结果中直接提供「设置」等非扩展条目（`CommandRef::Invoke` 走宿主内部分发） | `crates/dd-gui/src/app/invoke.rs` :102（宿主内部分发）、`crates/dd-gui/src/navigation.rs` 约 :117-127 |
 
@@ -116,7 +116,9 @@
 
 **落地注记（2026-10-04）**：通道如设计兑现，两处实现细化——① `ext_settings` 值类型由设计稿的 `serde_json::Value` 收窄为 `String`（v1 消费者只需字符串，且 `Value` 无 `Eq` 会破坏 `Settings` derive），容器用 `BTreeMap` 保证序列化确定性；② in-process 内置（apps）对 `entry.env` 不敏感，屏蔽名单走**内存通道直接注入**（websearch `set_configured_engines_json` 先例）+ **输出层过滤**（`top_level_commands`，`APP_CACHE` 进程级 OnceLock 使枚举层过滤会滞后到重启；条目 id 保持全量枚举原始下标，`handle_invoke` 索引寻址不变）。通用 env 注入 `inject_ext_settings`（`DD_EXT_CFG_<KEY>`，S-10 键名白名单 + `PROTECTED_ENV_KEYS` 复查双保险）覆盖子进程扩展。设置 UI 落扩展卡 apps 行内「设置」小按钮展开的屏蔽名单编辑器（宿主持有声明与渲染，仅内置扩展提供）。apps-filtering-plan §4.5「不做用户自定义黑名单 UI」由此承接销项。台账 implementation.md §5（583 快照）。
 
-### 4.3 N3 · 浏览器书签搜索（新内置 in-process 扩展）
+### 4.3 N3 · 浏览器书签搜索（实现保留，产品已停用）
+
+> **当前状态（2026-11-29）**：`com.ddrun.bookmarks` 已从活动内置注册表和磁盘扫描加载中移除；实现与测试保留。以下设计、验收和落地注记保留为历史记录，不再表示当前产品行为。
 
 **动机**：书签是「我知道它存在但记不住 URL」的高频目标；现网络上仅有搜索引擎、本机无入口。
 
@@ -185,7 +187,7 @@
 | Firefox 书签 | 缓办 | `mozlz4` / `sqlite` 解码需引依赖，违背本文零依赖判据；待 Chromium 系验证需求后评估 |
 | 主题市场 / 在线主题 | ❌ 不做 | 云端分发与非目标冲突；本地自定义主题属 T10「另行立项」范围，不在此重复立项 |
 
-**已实现、不再立项的能力**（避免重复提案的对照表）：拼音全拼/首字母匹配（M6，`fuzzy.rs` + `state.rs pinyin_haystack`）、系统命令（锁屏/睡眠/关机/重启/注销，含 S-06 确认，`dd-ext/src/builtins/system.rs`）、自定义搜索引擎 `{q}` 模板、Ctrl+F 文件直达、Shell 真实图标、窗口材质与着色三档、两步确认/上下文菜单/Toast、信任审批 UI（S-05）。
+**已实现、不再立项的能力**（避免重复提案的对照表）：拼音全拼/首字母匹配（M6，`fuzzy.rs` + `state.rs pinyin_haystack`）、自定义搜索引擎 `{q}` 模板、Ctrl+F 文件直达、Shell 真实图标、窗口材质与着色三档、两步确认/上下文菜单/Toast、信任审批 UI（S-05）。系统命令五件套（锁屏/睡眠/关机/重启/注销，含 S-06 确认，`dd-ext/src/builtins/system.rs`）代码保留，但 `com.ddrun.system` 自 2026-11-29 停用，不列为当前产品能力。
 
 ---
 
@@ -196,7 +198,7 @@
 1. **N4**（最小、判据最硬——optimization-plan 已取证转功能项）——**✅ 已落地（2026-10-03，§4.4）**；
 2. **N1**（用户价值最大、复用面最全）——**✅ 已落地（2026-10-04，§4.1）**；
 3. **N2**（生态地基，试点先行）——**✅ 已落地（2026-10-04，§4.2）**；
-4. **N3**（内置扩展增量，独立可拆）——**✅ 已落地（2026-10-04，§4.3）**；
+4. **N3**（内置扩展增量，独立可拆）——**✅ 已实现；2026-11-29 起产品停用、代码保留（§4.3）**；
 5. **N5**（迁移补全）——**✅ 已落地（2026-10-04，§4.5）。五项提案全部落地；后续按真机走查结果销项，新提案须重新走 §2 立项判据。**
 
 每批遵循项目既有纪律（[optimization-plan.md](./optimization-plan.md) §3 尾注）：**方案/设计稿先行 → 仅改工作副本、不自动 commit → fmt/clippy/test 三关全绿 + 新增单测 → 真机走查 → 人工审核提交**；实施后回写 `implementation.md` §2 / §3.1 与本文状态列。优先级为建议值，实际排期由维护者决定。
@@ -220,3 +222,4 @@
 | v1.1 | 2026-10-02 | 核对式体检修订：惯例 ⑤ 锚点自 `aggregator.rs` 约 :1066（已落入测试模块）改指 `app/invoke.rs` :102 + `navigation.rs` 约 :117-127；惯例 ② 与 `Settings::save` 行号实测刷新（:709 / :1035 / :960）；§4.3 / §5 / N5 补 R-12 首跑钉扎时效注记（「trust.json 永不导出」理由随之加强） |
 | v1.10 | 2026-10-28 | 核对轮回写：§4.1 / §4.3 / §4.4 / §4.5 六个真机验收行 `- [ ]` → `- [x]` 并注记「2026-10-07 批量确认，walkthrough §1.x」（头部状态行 v1.9 起即记「批量确认通过」，验收行为漏改）；§4.3 Chrome 腿改「按本机条件受限记档」口径（与 walkthrough §1.6 / 清单 §5.9 条件保留一致）。无设计变更 |
 | v1.11 | 2026-11-24 | 现状底座修订：内置扩展注册表由 5 个更新为 7 个（新增 bookmarks / windows） |
+| v1.12 | 2026-11-29 | 停用口径同步：当前启用 5 个内置；N3 书签与 System 产品入口停用、代码保留，§2/§5/§6 状态与版本元信息同步 |
