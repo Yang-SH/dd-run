@@ -99,15 +99,25 @@ test("P2-4 documentation records canonical goldens and the all-green fourth CI r
   assert.doesNotMatch(checklistSection, /尚未推送/);
 
   const index = readFileSync(join(root, "docs/INDEX.md"), "utf8");
-  assert.match(checklist, /\*\*版本\*\*：v1\.72/);
-  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.72/);
+  assert.match(checklist, /\*\*版本\*\*：v1\.73/);
+  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.73/);
 });
 
-test("P2-2 documentation records the interrupted observation and reused PID", () => {
+test("P2-2 documentation records interrupted history and persistent restart", () => {
   const checklist = readFileSync(join(root, "docs/未完善事项清单-2026-10-25.md"), "utf8");
   const implementation = readFileSync(join(root, "docs/implementation.md"), "utf8");
-  assert.match(checklist, /PID `8176` 已被 `WorkBuddy\.exe` 复用/);
-  assert.match(checklist, /连续七日时钟中断/);
+  const currentTasks = checklist.slice(
+    checklist.indexOf("### 1.1 当前剩余任务总表"),
+    checklist.indexOf("### 1.2 安全执行约束"),
+  );
+  assert.match(currentTasks, /PID `15932`/);
+  assert.match(currentTasks, /dd-run-P2-2-frecency-20261130/);
+  assert.match(currentTasks, /21:26 复核进程仍为 `running`/);
+  assert.match(currentTasks, /需继续积累连续 7 个自然日样本/);
+  assert.match(implementation, /\| P2-2 frecency 一周观测 \| 🟨 观测中（持久会话已重启） \|/);
+  assert.match(implementation, /PID `15932`/);
+  assert.match(implementation, /process-check-20261130-2126\.json/);
+  assert.match(implementation, /observation-summary-20261130\.json/);
   assert.match(implementation, /PID `8176` 已被 `WorkBuddy\.exe` 复用/);
   assert.match(implementation, /连续七日时钟中断/);
 });
@@ -131,10 +141,10 @@ test("disabled System/Bookmarks and N15 are removed from current acceptance debt
   assert.doesNotMatch(conclusion, /N3 Chrome[^\n]*条件保留/);
   assert.match(conclusion, /15 条执行任务登记：P0 0 条、P1 9 条、P2 6 条/);
   assert.match(conclusion, /P2-3[^\n]*N15[^\n]*闭环/);
-  assert.match(checklist, /\*\*版本\*\*：v1\.72/);
+  assert.match(checklist, /\*\*版本\*\*：v1\.73/);
 
   const index = readFileSync(join(root, "docs/INDEX.md"), "utf8");
-  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.72/);
+  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.73/);
 
   const changelog = readFileSync(join(root, "CHANGELOG.md"), "utf8");
   assert.match(changelog, /System 专用往返用例已移除/);
@@ -145,7 +155,9 @@ test("disabled System/Bookmarks and N15 are removed from current acceptance debt
     implementation.indexOf("### P2-4 三类快照测试"),
   );
   assert.match(disabledSection, /810 passed \/ 0 failed \/ 13 ignored/);
-  assert.match(disabledSection, /120 passed \/ 5 skipped/);
+  assert.match(disabledSection, /121 passed \/ 5 skipped/);
+  assert.match(disabledSection, /main `161dc0f`/);
+  assert.match(disabledSection, /46416582035/);
 
   const proposal = readFileSync(
     join(root, "docs/altrun-对照优化方案-2026-11-21.md"),
@@ -166,6 +178,69 @@ test("disabled System/Bookmarks and N15 are removed from current acceptance debt
   );
   assert.match(plan, /^- \[x\] 真机（P2-12，2026-11-27 已取证）.*恢复文件后日志/m);
   assert.match(plan, /^- \[x\] 真机（P2-4，2026-11-29 已通过）.*GitHub/m);
+});
+
+test("current test baseline and P2-2 status stay synchronized", () => {
+  const checklist = readFileSync(join(root, "docs/未完善事项清单-2026-10-25.md"), "utf8");
+  const implementation = readFileSync(join(root, "docs/implementation.md"), "utf8");
+  const roadmap = readFileSync(join(root, "docs/后续开发路线图-2026-10-27.md"), "utf8");
+  const index = readFileSync(join(root, "docs/INDEX.md"), "utf8");
+  const walkthrough = readFileSync(join(root, "docs/user-session-walkthrough-checklist.md"), "utf8");
+  const implementationPlan = readFileSync(join(root, "docs/实施计划-2026-10-28.md"), "utf8");
+  assert.match(checklist, /当前 main `161dc0f`/);
+  assert.match(checklist, /Node \*\*121 passed \/ 5 skipped\*\*/);
+  assert.match(checklist, /CI run `46416582035`/);
+  assert.match(implementation, /当前 main `161dc0f`/);
+  assert.match(implementation, /Node \*\*121 passed \/ 5 skipped\*\*/);
+  assert.match(implementation, /Node \*\*124 passed \/ 5 skipped\*\*/);
+  assert.match(implementation, /CI run `46416582035`/);
+  assert.match(roadmap, /Node \*\*124 passed \/ 5 skipped\*\*/);
+  assert.match(roadmap, /run `46416582035`/);
+  assert.doesNotMatch(
+    [checklist, implementation, roadmap].join("\n"),
+    /161dc0f[^\n]*46415748461|46415748461[^\n]*161dc0f/,
+  );
+
+  const v137 = roadmap.slice(roadmap.indexOf("| v1.37"), roadmap.indexOf("| v1.38"));
+  assert.match(v137, /P2-2 观测中断待重启/);
+  assert.doesNotMatch(v137, /2026-11-30 通过持久会话重新开始/);
+
+  assert.match(index, /P2-2 已于 2026-11-30 通过持久会话重新开始/);
+  assert.doesNotMatch(index, /P2-2 首日后观测进程退出且 PID 已复用/);
+  assert.match(index, /当前开放项以清单 v1\.73 §1\.1 为准/);
+  assert.match(walkthrough, /当前未闭环项以清单 v1\.73 §1\.1 为准/);
+  assert.match(implementationPlan, /当前未闭环口径以清单 v1\.73 §1\.1 为准/);
+  assert.match(roadmap, /P2-2 已通过持久会话重启并继续积累连续 7 个自然日样本/);
+  assert.doesNotMatch(roadmap, /观测进程已退出、连续七日时钟中断，待重启后/);
+});
+
+test("closed P1-8 and P2-6 are not retained as current debt", () => {
+  const proposal = readFileSync(
+    join(root, "docs/altrun-对照优化方案-2026-11-21.md"),
+    "utf8",
+  );
+  const n18 = proposal.slice(proposal.indexOf("### 4.13 N18"), proposal.indexOf("### 4.14 N19"));
+  assert.match(n18, /^- \[x\] 真机（P1-8\/A20，2026-11-27 已闭环）/m);
+
+  const plan = readFileSync(join(root, "docs/optimization-plan.md"), "utf8");
+  assert.doesNotMatch(plan, /O7 余 A-33-08 跨环境矩阵与 P2-6 特殊失败分支补证/);
+  assert.doesNotMatch(plan, /另保留“IPC 探活真但查询失败且 es 失败”特殊分支补证/);
+  assert.match(plan, /P2-6 特殊失败分支已于 2026-11-27 闭环/);
+
+  const search = readFileSync(join(root, "docs/search-file.md"), "utf8");
+  assert.match(search, /P2-6“IPC 探活真但查询失败且 es 失败”特殊分支已于 2026-11-27 闭环/);
+});
+
+test("P2-1 documentation records the latest bench sample and branch protection blocker", () => {
+  const checklist = readFileSync(join(root, "docs/未完善事项清单-2026-10-25.md"), "utf8");
+  const implementation = readFileSync(join(root, "docs/implementation.md"), "utf8");
+  assert.match(checklist, /7 个 PR \/ 35 组/);
+  assert.match(checklist, /p90 3\.3%/);
+  assert.match(checklist, /46366280026/);
+  assert.match(checklist, /admin: true/);
+  assert.match(checklist, /404 Branch not protected/);
+  assert.match(implementation, /7 个 PR \/ 35 组/);
+  assert.match(implementation, /p2-1-bench-summary-20261130\.json/);
 });
 
 test("quality suite gates the generated testing document", () => {

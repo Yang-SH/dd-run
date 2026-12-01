@@ -1,6 +1,6 @@
 # dd-run 实施方案
 
-> **状态**：生效中 ｜ **版本**：v0.1.87 ｜ **最后更新**：2026-11-30
+> **状态**：生效中 ｜ **版本**：v0.1.88 ｜ **最后更新**：2026-11-30
 > **关联**：[protocol.md](./protocol.md) · [manifest-schema.md](./manifest-schema.md) · [extensions.md](./extensions.md) · [../cmdpal-platform-agnostic-design.md](../cmdpal-platform-agnostic-design.md)
 
 ---
@@ -28,7 +28,7 @@
 | O3 依赖治理 | ✅ 已落地 | 2026-09-15（已提交 `c26035e`） | CI 新增 `audit` job（`cargo audit` 漏洞 + `cargo machete` 死依赖）+ Dependabot 管更新；本地实跑均零发现 | [§2 O3](#o3--依赖治理2026-09-15-落地) |
 | O8 文档卫生 | ✅ 已落地 | 2026-09-15（已提交 `c26035e`） | CHANGELOG `[0.1.0]` 补日期、行尾确认合规；I3（真机依赖）与 LRU 容量（功能项）经取证不在本项范围，已逐条记档 | [§2 O8](#o8--文档卫生2026-09-15-落地) |
 | O4 可观测性/日志 | ✅ 已落地 | 2026-09-15（已提交 `c26035e`） | `log` facade + 自写 stderr 后端；131 处 `eprintln!` 分级（debug 85/warn 39/info 7）；`DDRUN_LOG` 开关实测生效，**默认 debug = 与改造前逐行等价** | [§2 O4](#o4--可观测性日志2026-09-15-落地) |
-| O7 文件搜索 P2 真机验收 | ✅ 已落地（两轮完成） | 2026-09-15 / **2026-09-17**（已提交 `c26035e` + `9936ead`；第二轮工作副本） | A-33-05 / A-33-06 / A-33-07 / A-33-10 **通过**（基线降幅 91.27%、回落分支 3/3 返回真实结果）；A-33-08 ⚠️ 部分（跨环境矩阵）＝A-33 唯一红线来源；P2-6 特殊失败分支另计；**同批修 `es.exe` 失败静默为空结果的缺陷** | [验收报告](./search-file-p2-acceptance-2026-09-15.md) |
+| O7 文件搜索 P2 真机验收 | ✅ 已落地（两轮完成） | 2026-09-15 / **2026-09-17**（已提交 `c26035e` + `9936ead`；第二轮工作副本） | A-33-05 / A-33-06 / A-33-07 / A-33-10 **通过**（基线降幅 91.27%、回落分支 3/3 返回真实结果）；A-33-08 ⚠️ 部分（跨环境矩阵）＝A-33 唯一红线来源；P2-6 特殊失败分支已于 2026-11-27 闭环；**同批修 `es.exe` 失败静默为空结果的缺陷** | [验收报告](./search-file-p2-acceptance-2026-09-15.md) |
 | 协议两项定稿（`-32002` / `PageInfo`） | ✅ 已定稿 | 2026-09-17（工作副本） | `-32002` 判为**扩展侧可用错误码**（宿主不产出）、`PageInfo` **维持不传递**；`protocol.md` §9.2/§8.5 注记改终态口径，INDEX §5 两项关闭 | [§2 协议两项定稿](#协议两项定稿-32002--pageinfo2026-09-17-定稿) |
 | 文件搜索 `Ctrl+F` + Shell 真实图标（v3.6） | ✅ 已落地（两项未达标已处置：E1 / E2） | 2026-09-19（工作副本） | 宿主 `Ctrl+F` 任意页直达文件搜索（栈深恒 2、Root 查询带入）；文件结果图标改 **Shell 真实图标**（`Icon::Path` + `file-icons/` 落盘缓存，失败回落 glyph）；图标管线自 apps 上移共享；协议/清单零改动。未达标两项已处置（E1：首抽 703.8 ms → 同步 0.32 ms；E2：sidecar +104.5 KB → 增量 61,952 B ≤ 64 KB） | [§2](#文件搜索-ctrlf-直达--shell-真实图标v36-2026-09-19-落地) · [search-file §10](./search-file.md) |
 | 全局热键默认值 Alt+Space（2026-11-23） | ✅ 已落地 | 2026-11-23（工作副本） | 默认值 `Win+Alt+Space` → `Alt+Space`（对齐 ALTRun）；R-21 黑名单收为三组合、Alt+Space 改中性接管说明；已存在用户配置不迁移 | [hotkey-alt-space-default-2026-11-23.md](./hotkey-alt-space-default-2026-11-23.md) |
@@ -47,8 +47,8 @@
 | P1-8/A20 片段导入往返 | ✅ 已闭环 | 2026-11-27（Computer Use + 隔离 APPDATA） | `59c5b83` 候选包导出→清空→两步导入→面板命中→Enter；剪贴板 28 个 Unicode 码位一致，8 项机器态保留；原文本与原实例恢复（Chromium 自定义剪贴板格式未序列化） | §2 / §7 |
 | P2-7 速查页键表补齐 | ✅ 已闭环 | 2026-11-26 `5db0492` / run `45738965580` | `Ctrl+Backspace` / `Right` 中英双语行、一致性回归与 CI 正典 `?` 页金图完成；金图 22,584 B，SHA256 `C82A14F4…5ED3` | §2 / §3.1 |
 | P2-11 frecency 观测埋点 | ✅ 已落地 | 2026-11-27（工作副本） | 默认关闭的本地 JSONL 记录 Root 空查询 Top5、实际命中项与样本量；核对修复纯空白查询、测试隔离与分派后写入，Rust 799/0/8；P2-2 七日观测已启动 | §2 / §3.1 |
-| P2-2 frecency 一周观测 | 🟨 观测中断，待持久会话重启 | 2026-11-29 复核 | 首日 1 条有效样本；原观测进程已退出，PID `8176` 已被 `WorkBuddy.exe` 复用，连续七日时钟中断。需持久会话重启同代候选后重新积累 7 天 | §2 / §3.1 |
-| P2-1 bench 趋势复评 | 🟨 继续观察 | 2026-11-27 | 6 个 PR / 30 组中位数绝对偏差 p50 0.7%、p90 3.0%、p95 5.2%、最大 6.6%；main 分支保护 API 404，转阻塞前置未满足 | §2 / §3.1 |
+| P2-2 frecency 一周观测 | 🟨 观测中（持久会话已重启） | 2026-11-30 | 2026-11-29 原观测进程退出导致连续七日时钟中断；2026-11-30 已用当前 main `161dc0f` release 候选、隔离 APPDATA 与任务计划程序持久会话重启，PID `15932`，首日 1 条真实样本落盘（Top5 命中，排名 1/7）。21:26 复核进程仍为 `running`，汇总 1 个观测日、最长连续 1 天、命中率 100%，结论 `pending`；需继续积累连续 7 个自然日样本 | §2 / §3.1 |
+| P2-1 bench 趋势复评 | 🟨 继续观察 | 2026-11-30 | 7 个 PR / 35 组中位数绝对偏差 p50 0.7%、p90 3.3%、p95 5.2%、最大 6.6%，最大正向退化 +5.2%；最新 run `46366280026` perf job success。当前 token `admin: true`，但 main 分支保护 API 仍为 404，转阻塞前置未满足 | §2 / §3.1 |
 | P2-5 ALTRun N11/N18 主链 | ✅ 已闭环 | 2026-11-27（P1-2 候选 + 隔离 APPDATA） | Recent Enter 打开 canary；片段写入后剪贴板序列号变化，记事本 Ctrl+V 往返 28 个 Unicode 码位一致，原剪贴板文本恢复 | §2 |
 | P2-6 search 特殊失败分支 | ✅ 已闭环 | 2026-11-27（隔离 PATH 失败桩） | 三次 `ipc->es` 非空 error 后释放 client；下一次查询恢复 `channel=ipc` 并返回 30 条真实结果 | §2 / search 验收报告 |
 | P2-8 发布说明同步 | 🟨 源码完成 | 2026-11-29（工作副本） | 发布说明改为 5 个已启用内置，System/Bookmarks 标注保留停用，sidecar 提示 Ctrl+F；新 `.sig` 真钥验签待 CI | §2 |
@@ -548,7 +548,7 @@
 
 **红线复述**：A-33-06 / A-33-08 未**全**通过前，用户文档不得承诺「无需 `es.exe`」。
 
-**未闭环 3 项**（待环境 / 待真机 GUI）：A-33-08 剩余矩阵单元（Win10 / Everything 1.5 / 提升 / 命名实例，**A-33 唯一红线来源**）、GUI 端到端「输入到首屏 ≤200 ms」、A-33-03 的 `%`/`#` 打开验证 —— 见 [验收报告](./search-file-p2-acceptance-2026-09-15.md) §5。**2026-10-07 收口更新**：其中 GUI 端到端「输入到首屏」已采样通过（**p95 102 ms ≤ 200 PASS**，报告 v1.5 → §10.7）与 A-33-03（用户真机批量走查）两项闭环 → **余 1 项** A-33-08 跨环境矩阵（A-33 唯一红线）；P2-6 特殊失败分支另计。
+**未闭环 3 项**（待环境 / 待真机 GUI）：A-33-08 剩余矩阵单元（Win10 / Everything 1.5 / 提升 / 命名实例，**A-33 唯一红线来源**）、GUI 端到端「输入到首屏 ≤200 ms」、A-33-03 的 `%`/`#` 打开验证 —— 见 [验收报告](./search-file-p2-acceptance-2026-09-15.md) §5。**2026-10-07 收口更新**：其中 GUI 端到端「输入到首屏」已采样通过（**p95 102 ms ≤ 200 PASS**，报告 v1.5 → §10.7）与 A-33-03（用户真机批量走查）两项闭环 → **余 1 项** A-33-08 跨环境矩阵（A-33 唯一红线）；P2-6 特殊失败分支已于 2026-11-27 闭环。
 
 **2026-09-17 第二轮（补 `es.exe`，报告 v1.3）**：安装 ES 1.1.0.37（`%LOCALAPPDATA%\Microsoft\WindowsApps\es.exe`，在用户 PATH 上）后补齐两项此前「无法验证」的半项，并把测量口径修硬：
 
@@ -639,7 +639,7 @@
 | 权威口径与登记 | ✅ | `search-file.md`（v3.8：§1 承诺口径定稿 + §8 新增 v3.8 行）、`INDEX.md`（v1.15：§5 行改「已解除」+ `search.md`/`search-file.md` 行数与版本重算）、`README.md` / `README.zh-CN.md` 文档表 |
 | 历史文档注记（保留原结论） | ✅ | 验收报告 §1、`doc-audit-2026-09-13.md`（§5 第 4 项与其后续动作）、`doc-code-diff-2026-09-13.md` §7 红线段 —— 均**就地追加「2026-09-19 已解除」**，不重写历史判定 |
 
-**红线边界（未越界承诺）**：A-33-08 仍为 A-33 唯一红线（Win10 / Everything 1.5 / 提升权限 / 命名实例未覆盖）；P2-6 特殊失败分支另计；文档以「直连不可用时回落」承接这些环境，**未承诺「任何环境都无需 `es.exe`」**。
+**红线边界（未越界承诺）**：A-33-08 仍为 A-33 唯一红线（Win10 / Everything 1.5 / 提升权限 / 命名实例未覆盖）；P2-6 特殊失败分支已于 2026-11-27 闭环；文档以「直连不可用时回落」承接这些环境，**未承诺「任何环境都无需 `es.exe`」**。
 
 **验证**：零代码改动 → 三关无需复跑（`cargo test` 基线仍 **447 passed**）；`tools/docscan.py` 失效链接 (none)；10 份改动文档 bare LF = 0；`git diff --numstat` 增删对称（**无整文件重写**）。
 
@@ -957,11 +957,13 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **核对修复**：纯空白查询与空查询同样计入；测试态禁用观测落盘；JSONL 写入移到命令分派之后，避免慢盘延迟激活。
 - **后续**：P2-2 七日观测已启动，待连续 7 个自然日样本齐全后重算；排序仍只用 `count`，`last_ts` 的 recency 衰减不在本批启用。权威字段与公式见 [未完善事项清单](./未完善事项清单-2026-10-25.md) §4.3。
 
-### P2-2 frecency 观测启动与汇总工具（2026-11-27 启动，2026-11-29 中断）
+### P2-2 frecency 观测启动、中断与持久会话重启（2026-11-27 起）
 
 - **工具**：新增 `tools/frecency-observation.mjs`，读取本地 JSONL 并输出逐日样本量、Top5 构成、命中率、连续天数完成判定与 JSON 结果；完成字段统一为 `min_days_complete`，与 `--min-days` 语义一致。10 项 Node 回归覆盖坏行、JSONL 字段契约、真实日历日期、连续七天判定、阈值结论、CLI 严格参数校验、空路径拒绝与跨平台默认路径，已纳入 CI `Node tool tests`，Node 合计 **32/32**，Rust **799/0/8** 守恒。
 - **候选与隔离**：从 `05225b3` 构建 release 宿主与 sidecar，使用隔离 APPDATA 与 `DDRUN_FRECENCY_OBSERVE=1` 启动（PID 8176）。首次复制误取旧代际 `target/<triple>/release` 产物，二进制符号核对后改取宿主目标实际输出的 `target/release`；真实面板激活写入首日 1 条样本，Top5 命中且排名 1/1182。
 - **中断证据与后续**：`observation-summary-20261129.json` 仍只有首日 1 条有效样本；`process-check-20261129.json` 记录原观测进程已退出且 PID `8176` 已被 `WorkBuddy.exe` 复用。连续七日时钟中断，需在持久会话重启同代候选并重新积累 7 个自然日样本；任务未销项。
+- **2026-11-30 持久会话重启**：构建当前 main `161dc0f` release 工作区，复制宿主与 search sidecar 到新证据目录；任务 `dd-run-P2-2-frecency-20261130` 以隐藏、不限运行时长、登录时触发的当前用户任务启动隔离候选。目标 PID `15932` 的白名单环境由 psutil 从进程读取，确认 `APPDATA` 指向隔离目录且 `DDRUN_FRECENCY_OBSERVE=1`。真实 Root 空查询激活 Calculator 后写入首日 1 条样本（Top5 命中、排名 1/7）；真实用户数据哈希不变。证据 `target/acceptance/p2-2-frecency-20261130/`。
+- **2026-11-30 21:26 复核**：PID `15932` 仍为 `running`，进程环境仍指向隔离 APPDATA 且 `DDRUN_FRECENCY_OBSERVE=1`；计划任务为登录触发、`ExecutionTimeLimit=PT0S`。`observation-summary-20261130.json` 重算为有效样本 1、坏行 0、观测日 1、最长连续 1 天、Top5 命中 1/1、命中率 100%，`min_days_complete=false`、结论 `pending`。当前证据 `process-check-20261130-2126.json` 与 `observation-summary-20261130.json` 均落盘；任务未销项。
 
 ### 系统/书签停用与当前工作副本基线（2026-11-29）
 
@@ -969,7 +971,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **回归**：通用扫描器新增停用 ID 哨兵；GUI 真实来源装配覆盖用户目录、sidecar 与 frozen 清单，两条新增回归均通过。旧 frozen 桩文件不删除，但停用 ID 不进入 `load_one`；普通第三方 sidecar 保持原行为。
 - **CLI 边界**：通用 `manifest::scan_dir` 统一拒绝停用 ID，CLI 的 scan/roundtrip/conformance 均无法再选中或 spawn；跳过原因属于产品停用，不冒充清单错误。
 - **任务与文档**：P2-3 的 N7/N9 转为不适用，N15 性能亦已闭环、P2-3 销项；N3 Chrome 书签移入停用前历史；P2-8 发布说明改为 5 个已启用内置，真钥验签仍待 CI。System 专用往返用例已移除，CHANGELOG 不再声称往返测试保留。
-- **当前基线**：main `f89fd0b` 的 Rust **810 passed / 0 failed / 13 ignored**、Node **120 passed / 5 skipped**；CI run `46365983685` 全部适用 job success。停用收口与依赖安全修复已提交并推送。
+- **当前基线**：main `161dc0f` 的 Rust **810 passed / 0 failed / 13 ignored**、Node **121 passed / 5 skipped**；当前工作副本新增 3 条文档防漂移回归，Node **124 passed / 5 skipped**。CI run `46416582035` 全部适用 job success。停用收口、依赖安全修复与统一 runner 接线已提交并推送。
 
 ### P2-4 三类快照测试与 CI 生成入口（2026-11-29，金图正典闭环）
 
@@ -988,6 +990,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 ### P2 收口批：bench 复评、主链补证与发布说明（2026-11-27）
 
 - **P2-1**：复核 6 个 PR run 的 30 组 base/head 中位数，绝对偏差 p50 **0.7%**、p90 **3.0%**、p95 **5.2%**、最大 **6.6%**，最大正向退化 **+5.2%**；两组 GPU bench 因 Linux 无 wgpu 适配器持续跳过。`main` 分支保护 API 返回 404，故继续保留 `continue-on-error`，不声称已转阻塞。
+- **P2-1 复核更新（2026-11-30）**：纳入最新 PR run `46366280026`（perf job `141672622063` success），样本扩大为 **7 个 PR / 35 组**；绝对偏差 p50 **0.7%**、p90 **3.3%**、p95 **5.2%**、最大 **6.6%**，最大正向退化 **+5.2%**，0 组超过 +20%。当前 token 仓库权限 `admin: true`，但 `main` 分支保护 API 仍返回 **404 Branch not protected**，转阻塞前置仍未满足。证据 `target/acceptance/p2-1-bench-summary-20261130.json` 与 7 份 run 日志。
 - **P2-5**：P1-2 候选隔离 APPDATA 完成 Recent lnk Enter 与片段主链。片段写入后剪贴板序列号 **1656→1661**；记事本 Ctrl+V 后 Select-All/Copy 往返，按换行归一后 **28 个 Unicode 码位**与原文一致；原剪贴板文本哈希恢复。
 - **P2-6**：隔离 PATH 用 `where.exe` 副本作必失败 `es.exe` 桩。Everything 重启后连续三次 `kind=error` / `channel=ipc->es`，日志确认释放 client；下一次查询恢复 `channel=ipc`、30 条真实结果。真实 `es.exe` 未修改，桌面实例恢复。
 - **P2-8**：`package.sh` / `release.yml` 内置扩展数最终为 5（System/Bookmarks 保留实现但停用），sidecar 清单提示改 `Ctrl+F`，新增防漂移回归；Node **20/20**、`bash -n` 通过。同代 sidecar exe 变更后的新 `.sig` 仍待 CI 真钥签发验签。
@@ -1112,6 +1115,10 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-30 | **810**（无测试数变化） | 依赖安全公告修复：`ed25519-dalek` 3.0.0 / `curve25519-dalek` 5.1.0 闭合 RUSTSEC-2026-0620；CLI 迁移 `getrandom 0.4 SysRng`。`cargo audit --no-fetch` 无漏洞，deny/machete、Rust **810/0/13**、Node **120/5** 通过 | 🟨 工作副本 |
 | 2026-11-30 | **810**（无测试数变化） | 提交与 CI 收口：`798ecc7` 的首轮 CI 因 RUSTSEC-2026-0620 失败；`f89fd0b` 升级签名依赖后，run `46365983685` 的三平台测试、快照与 audit/deny/machete 全部通过 | ✅ 已推送 |
 | 2026-11-30 | **810**（无 Rust 测试数变化） | 统一测试集 CI 接线收口：dependencies 与 snapshot job 改走 `deps`/`visual` runner；`UPDATE_SNAPSHOTS` 改由 CI job 显式传入，保留 dispatch 更新模式。新增工作流回归，Node **121 passed / 5 skipped**，suite validate/docs、YAML 解析与 diff 检查通过 | ✅ 已推送（run `46415748461`） |
+| 2026-11-30 | **810**（无测试数变化） | P2-2 持久会话重启：当前 main release 候选由任务计划程序在隔离 APPDATA 中启动，首日 1 条真实 frecency 样本落盘，连续七日时钟重新开始 | 🟨 观测中 |
+| 2026-11-30 | **810**（无测试数变化） | 文档一致性收口：当前基线同步到 main `161dc0f` / Node 121 / CI `46416582035`，P2-2 当前状态改为持久会话观测中，P1-8 真机复选框与 P2-6 已闭环口径回写；新增 2 条防漂移回归，文档回归 **10/10**、Node **123 passed / 5 skipped**，suite validate/docs、docscan 与 diff 检查通过 | 🟨 当前工作副本（未提交） |
+| 2026-11-30 | **810**（无测试数变化） | P2-2 21:26 复核：PID `15932` 仍为 `running`，隔离 APPDATA 与观测开关正确；汇总 1 个观测日、最长连续 1 天、命中率 100%，结论 `pending`。证据 `process-check-20261130-2126.json` 与 `observation-summary-20261130.json` 已落盘 | 🟨 观测中 |
+| 2026-11-30 | **810**（无测试数变化） | P2-1 21:36 复核：纳入 PR run `46366280026`，样本扩大为 7 个 PR / 35 组，绝对偏差 p50 0.7%、p90 3.3%、p95 5.2%、最大 6.6%，最大正向退化 +5.2%；当前 token `admin: true`，但 main 分支保护 API 仍为 404，转阻塞前置未满足。新增 1 条防漂移回归，Node **124 passed / 5 skipped**；证据 `target/acceptance/p2-1-bench-summary-20261130.json` | 🟨 继续观察 |
 
 **两条使用注意**：① 直接运行 `crates/dd-host/tests/roundtrip*.rs` 在样本未构建时仍可能打印 SKIP 并 return；统一 runner 的 `rust-workspace`/`cli-integration` 会构建或校验前置，本轮实测 SKIP=0。② 测试门禁**均为 debug profile**，`#[cfg(debug_assertions)]` 类 release-only 编译错误检不到 —— 交付/发布前必须实跑 `cargo build --release`（见 §7 构建环境记档与 `CHANGELOG` 的 release 阻塞条目）。
 
@@ -1181,7 +1188,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **图标与字体优化 I1/I2/F1/F2**：✅ 已关闭（2026-09-12）。I3 未做。详情见 [`icons-typography-plan.md`](./icons-typography-plan.md)。
 - **遗留项**：见 §6.1 台账——L1/L2/L3/L4/L5/L6/L7/L8/L9/L10 全部 ✅ 销项，无开放项。
 - **版本与发版**：crates 版本 `dd-gui`/`dd-host`/`dd-ext`/`dd-ext-sample`/`dd-run-cli` = **0.3.0**，`dd-protocol` = **1.0.0**；已发布 tag `v0.1.0`、`v0.1.1`、`v0.2.0`、`v0.2.1`、**`v0.3.0`（2026-11-23，三平台产物 + SHA256SUMS + build provenance 端到端验证通过）**，分支 `main`。
-- **当前开放项（2026-11-27 回写）**：以 [未完善事项清单 v1.52](./未完善事项清单-2026-10-25.md) §1.1 为唯一执行入口，共 **16 条执行任务登记（P0 0 / P1 9 / P2 7）**。P0-1/P0-2/P1-1/P1-2/P1-3/P1-4/P1-5/P1-6/P1-8/P1-15/P2-5/P2-6/P2-7/P2-11/P2-12 已闭环；P1 = ALTRun 正式部分验收 1（P1-7/A19，与 P1-14 共用 UAC 提权余腿）+ 代码前置真机复核 3（P1-14/P1-16/P1-17）+ 平台外部腿 5（P1-9/P1-10/P1-11/P1-12/P1-13）；P2 = bench/frecency 观测 2 + ALTRun 方案级补证 2 + 发布说明同步 1 + O15/O16 尾部 2。正式真机计数仍为 **5 + 1 + 0**；条件保留 2 项与远期搁置 2 类不计入任务。最新已提交 main CI run `45771350915` 所有适用 job success，Package toolchain selection 与 search conformance 实际执行，bench 按规则 skipped；当前 P2-2 汇总工具与发布说明改动仍在工作副本，未包含在该 run。**已闭环**：S-01…S-12、R1–R26 代码与可做真机腿、F1–F11、严审 P1–P8 与 UI-1~UI-7、O1–O14 代码项、refactor 批次 A–E、fuzz 七夜、v0.3.0 发版链验证、P1-2 三平台候选、P1-3 A10 隔离导入往返、P1-4 A12 真实 IME 手动验收、P1-5 A13 备份环挤出、P1-6 A14 备份恢复、P1-8 A20 片段导入往返、P2-5/P2-6/P2-11/P2-12。
+- **当前开放项（2026-11-30 回写）**：以 [未完善事项清单 v1.73](./未完善事项清单-2026-10-25.md) §1.1 为唯一执行入口，共 **15 条执行任务登记（P0 0 / P1 9 / P2 6）**。P0-1/P0-2/P1-1/P1-2/P1-3/P1-4/P1-5/P1-6/P1-8/P1-15/P2-3/P2-5/P2-6/P2-7/P2-11/P2-12 已闭环；P1 = ALTRun 正式部分验收 1（P1-7/A19，与 P1-14 共用 UAC 提权余腿）+ 代码前置真机复核 3（P1-14/P1-16/P1-17）+ 平台外部腿 5（P1-9/P1-10/P1-11/P1-12/P1-13）；P2 = bench/frecency 观测 2 + ALTRun 方案级补证 1 + 发布说明同步 1 + O15/O16 尾部 2。正式真机计数仍为 **5 + 1 + 0**；条件保留 1 项与远期搁置 2 类不计入任务。当前 main `161dc0f` 的 Rust **810/0/13**、Node **121 passed / 5 skipped**，CI run `46416582035` 所有适用 job success，Package toolchain selection 与 search conformance 实际执行，bench 按规则 skipped；P2-2 已通过持久会话重新开始，首日 1 条真实样本落盘。**已闭环**：S-01…S-12、R1–R26 代码与可做真机腿、F1–F11、严审 P1–P8 与 UI-1~UI-7、O1–O14 代码项、refactor 批次 A–E、fuzz 七夜、v0.3.0 发版链验证、P1-2 三平台候选、P1-3 A10 隔离导入往返、P1-4 A12 真实 IME 手动验收、P1-5 A13 备份环挤出、P1-6 A14 备份恢复、P1-8 A20 片段导入往返、P2-3/P2-5/P2-6/P2-11/P2-12。
 
 ---
 
@@ -1366,5 +1373,6 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-30 | **提交与 CI 收口**：`f89fd0b` 的 CI run `46365983685` 全部适用 job success，依赖审计红灯关闭 | ✅ 已推送 |
 | 2026-11-30 | **A19 提权复测**：人工 UAC 下高完整性窗口被成功激活，未出现预期拒绝/toast；最小化提权分支未稳定复现。P1-7/P1-14 保持开放，真实数据哈希不变 | 🟨 未复现预期拒绝 |
 | 2026-11-30 | **统一测试集 CI 接线收口**：deps/visual 全部原子套件接入统一 runner，visual 快照模式由 CI 环境变量控制；Node 121/5、YAML 与 suite 校验通过，run `46415748461` 全部适用 job success | ✅ 已推送 |
+| 2026-11-30 | **P2-2 持久会话重启**：任务计划程序启动当前 main release 候选，隔离 APPDATA 与观测开关经目标 PID 复核；首日 1 条真实样本落盘 | 🟨 观测中 |
 
 > 构建环境记档：本机 windows-gnu 链接需补 `as.exe`（与 dlltool 同目录）与 `libshlwapi.a`（2026-09-03 修复）；跑测试前须 `export APPDATA`（否则 apps 图标抽取测试必失败，见 CHANGELOG）。

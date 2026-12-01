@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+### P2-2 frecency 持久会话重启（2026-11-30）
+
+- 使用当前 main `161dc0f` release 候选，任务 `dd-run-P2-2-frecency-20261130` 在隔离 APPDATA 中隐藏运行，登录时自动重启，运行时长不限。
+- 目标 PID `15932` 环境经 psutil 从进程读取，确认 `DDRUN_FRECENCY_OBSERVE=1`；真实 Root 空查询激活写入首日 1 条样本，Top5 命中、排名 1/7。
+- 连续七日时钟重新开始；真实 config/usage/history/trust 哈希不变，数据仅本地。证据 `target/acceptance/p2-2-frecency-20261130/`。
+- 2026-11-30 21:26 复核 PID `15932` 仍为 `running`，隔离环境与观测开关正确；汇总 1 个观测日、最长连续 1 天、命中率 100%，结论 `pending`。新增 `process-check-20261130-2126.json` 与 `observation-summary-20261130.json`。
+
+### P2-1 bench 转阻塞前置复核（2026-11-30）
+
+- 纳入最新 PR run `46366280026`，样本扩大为 7 个 PR / 35 组；绝对偏差 p50 0.7%、p90 3.3%、p95 5.2%、最大 6.6%，最大正向退化 +5.2%，0 组超过 +20%。
+- 当前 token 仓库权限为 `admin: true`，但 `main` 分支保护 API 仍返回 `404 Branch not protected`，转阻塞前置未满足，继续保留 `continue-on-error`。证据 `target/acceptance/p2-1-bench-summary-20261130.json`。
+
 ### 统一测试集 CI 接线收口（2026-11-30）
 
 - dependencies 与 snapshot job 分别改走 `test-suite.mjs run deps/visual`，全部原子套件统一由 runner 执行。
