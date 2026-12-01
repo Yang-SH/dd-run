@@ -155,9 +155,9 @@ test("disabled System/Bookmarks and N15 are removed from current acceptance debt
     implementation.indexOf("### P2-4 三类快照测试"),
   );
   assert.match(disabledSection, /810 passed \/ 0 failed \/ 13 ignored/);
-  assert.match(disabledSection, /121 passed \/ 5 skipped/);
-  assert.match(disabledSection, /main `161dc0f`/);
-  assert.match(disabledSection, /46416582035/);
+  assert.match(disabledSection, /124 passed \/ 5 skipped/);
+  assert.match(disabledSection, /main `0728654`/);
+  assert.match(disabledSection, /46582262869/);
 
   const proposal = readFileSync(
     join(root, "docs/altrun-对照优化方案-2026-11-21.md"),
@@ -180,26 +180,40 @@ test("disabled System/Bookmarks and N15 are removed from current acceptance debt
   assert.match(plan, /^- \[x\] 真机（P2-4，2026-11-29 已通过）.*GitHub/m);
 });
 
-test("current test baseline and P2-2 status stay synchronized", () => {
+test("current baseline, release version and P2-2 status stay synchronized", () => {
   const checklist = readFileSync(join(root, "docs/未完善事项清单-2026-10-25.md"), "utf8");
   const implementation = readFileSync(join(root, "docs/implementation.md"), "utf8");
   const roadmap = readFileSync(join(root, "docs/后续开发路线图-2026-10-27.md"), "utf8");
   const index = readFileSync(join(root, "docs/INDEX.md"), "utf8");
   const walkthrough = readFileSync(join(root, "docs/user-session-walkthrough-checklist.md"), "utf8");
   const implementationPlan = readFileSync(join(root, "docs/实施计划-2026-10-28.md"), "utf8");
-  assert.match(checklist, /当前 main `161dc0f`/);
-  assert.match(checklist, /Node \*\*121 passed \/ 5 skipped\*\*/);
-  assert.match(checklist, /CI run `46416582035`/);
-  assert.match(implementation, /当前 main `161dc0f`/);
-  assert.match(implementation, /Node \*\*121 passed \/ 5 skipped\*\*/);
+  assert.match(checklist, /当前 main `0728654`/);
+  assert.match(checklist, /Node \*\*124 passed \/ 5 skipped\*\*/);
+  assert.match(checklist, /CI run `46582262869`/);
+  assert.match(implementation, /当前 main `0728654`/);
   assert.match(implementation, /Node \*\*124 passed \/ 5 skipped\*\*/);
-  assert.match(implementation, /CI run `46416582035`/);
+  assert.match(implementation, /CI run `46582262869`/);
   assert.match(roadmap, /Node \*\*124 passed \/ 5 skipped\*\*/);
-  assert.match(roadmap, /run `46416582035`/);
+  assert.match(roadmap, /run `46582262869`/);
   assert.doesNotMatch(
     [checklist, implementation, roadmap].join("\n"),
     /161dc0f[^\n]*46415748461|46415748461[^\n]*161dc0f/,
   );
+
+  const changelog = readFileSync(join(root, "CHANGELOG.md"), "utf8");
+  const cargoToml = readFileSync(join(root, "Cargo.toml"), "utf8");
+  const cargoLock = readFileSync(join(root, "Cargo.lock"), "utf8");
+  const readme = readFileSync(join(root, "README.md"), "utf8");
+  const readmeZh = readFileSync(join(root, "README.zh-CN.md"), "utf8");
+  assert.match(cargoToml, /^version = "0\.4\.0"$/m);
+  assert.match(changelog, /## \[0\.4\.0\] - 待发版（段日期随 tag 回填）/);
+  assert.match(changelog, /## \[Unreleased\]\r?\n\r?\n## \[0\.4\.0\]/);
+  assert.match(readme, /版本\*\*：v0\.4\.0/);
+  assert.match(readmeZh, /版本\*\*：v0\.4\.0/);
+  for (const pkg of ["dd-ext", "dd-ext-sample", "dd-gui", "dd-host", "dd-run-cli"]) {
+    assert.match(cargoLock, new RegExp(`name = "${pkg}"\\r?\\nversion = "0\\.4\\.0"`));
+  }
+  assert.doesNotMatch(cargoLock, /name = "dd-protocol"\r?\nversion = "0\.4\.0"/);
 
   const v137 = roadmap.slice(roadmap.indexOf("| v1.37"), roadmap.indexOf("| v1.38"));
   assert.match(v137, /P2-2 观测中断待重启/);

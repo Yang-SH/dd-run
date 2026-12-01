@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 待发版（段日期随 tag 回填）
+
+### 发布摘要（自 0.3.0 起的变更）
+
+- **ALTRun 功能增量（N6–N21）**：标题匹配高亮（含拼音映射）、计算器函数/进制/日期增强、`Ctrl+1..9` 直开可见列表第 N 行与 `Ctrl+Enter` 定位/复制、自定义命令多关键词与失效路径标记/右键转存、空查询「置顶 + 最近文件」首屏、搜索历史（`Ctrl+↑/↓` + 开关/清空）、`?` 键位速查页、文件搜索目录导航（目录行 Enter 进入浏览、`Ctrl+Backspace`/`Right` 辅助键）、窗口切换器（新内置「Windows」）、命令热键（最多 3 槽）、文本片段库、URL/路径直达、应用索引 30 秒门控与 Shell 通知＋签名门（门控热路径中位数 11.784 ms）、更新下载 + `SHA256SUMS` 校验、opt-in 位置记忆。
+- **内置扩展收窄（行为变更）**：System 与 Bookmarks 于 2026-11-29 停用（实现、独立入口与单元测试保留），活动内置由 7 降为 **5**（Apps/Calc/WebSearch/Shell/Windows）；System 扩表（52 条设置页直达、回收站、音量/媒体键）与 Bookmarks 四厂商扩面随之不再对用户开放；通用扫描层在 CLI/GUI 之前统一拒绝旧清单、sidecar 与 frozen 桩重新启用。
+- **默认热键（行为变更）**：新装/缺省配置的唤起键改为 **Alt+Space**（既有用户配置不迁移）；R-21 黑名单收为 Ctrl+Esc / Ctrl+Shift+Esc / Alt+F4，Alt+Space 改中性接管说明；回落捕获期临时注册接管键，低级钩子被拦截时 Alt+Space 仍可录入。
+- **稳定性与数据安全**：显式保存 fsync + `config.json.bak.1..3` 滚动备份环、保存审计与骤降提醒、设置页「从上次备份恢复」；warm capacity 临界提示；Unix socket 单实例 fail-closed（0700 私有目录、`O_NOFOLLOW`、隔离后 inode 复查）；窗口激活失败回滚并恢复焦点/最小化态；带修饰 Esc 可录且钩子会话无竞态；多屏 DPI 换算、超小屏居中与物理位置存档。
+- **门禁与发布链**：统一测试集（11 套件 / 8 视图）接入三平台 CI，dependencies 与 snapshot 均改走 runner；UI 快照金图 **10/10**（N6/N16/N19 正典入库）；协议 fuzz 与 search conformance 转阻塞；release 改为逐产物 attestation 校验 + `SHA256SUMS` + draft 全量上传后统一公开，签名密钥最小作用域；Windows Release 工具链钉扎修复；`ed25519-dalek` 3.0.0 / `curve25519-dalek` 5.1.0 闭合 RUSTSEC-2026-0620。
+- **测试基线**：main `0728654` 上 Rust **810 passed / 0 failed / 13 ignored**、Node **124 passed / 5 skipped**（5 条 POSIX 专属回归）；CI run `46582262869` 全部适用 job success，bench 按 PR-only 规则 skipped。
+- **升级注意**：System/Bookmarks 停用；新装默认唤起键 Alt+Space；文件搜索页目录行 `Enter` 由「资源管理器打开」改为「进入目录浏览」；自定义命令多关键词按逗号分段解析（单关键词配置零迁移）。扩展协议 v1.0 契约零改动。
+
 ### P2-2 frecency 持久会话重启（2026-11-30）
 
 - 使用当前 main `161dc0f` release 候选，任务 `dd-run-P2-2-frecency-20261130` 在隔离 APPDATA 中隐藏运行，登录时自动重启，运行时长不限。

@@ -1,6 +1,6 @@
 # dd-run 实施方案
 
-> **状态**：生效中 ｜ **版本**：v0.1.88 ｜ **最后更新**：2026-11-30
+> **状态**：生效中 ｜ **版本**：v0.1.89 ｜ **最后更新**：2026-12-01
 > **关联**：[protocol.md](./protocol.md) · [manifest-schema.md](./manifest-schema.md) · [extensions.md](./extensions.md) · [../cmdpal-platform-agnostic-design.md](../cmdpal-platform-agnostic-design.md)
 
 ---
@@ -971,7 +971,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **回归**：通用扫描器新增停用 ID 哨兵；GUI 真实来源装配覆盖用户目录、sidecar 与 frozen 清单，两条新增回归均通过。旧 frozen 桩文件不删除，但停用 ID 不进入 `load_one`；普通第三方 sidecar 保持原行为。
 - **CLI 边界**：通用 `manifest::scan_dir` 统一拒绝停用 ID，CLI 的 scan/roundtrip/conformance 均无法再选中或 spawn；跳过原因属于产品停用，不冒充清单错误。
 - **任务与文档**：P2-3 的 N7/N9 转为不适用，N15 性能亦已闭环、P2-3 销项；N3 Chrome 书签移入停用前历史；P2-8 发布说明改为 5 个已启用内置，真钥验签仍待 CI。System 专用往返用例已移除，CHANGELOG 不再声称往返测试保留。
-- **当前基线**：main `161dc0f` 的 Rust **810 passed / 0 failed / 13 ignored**、Node **121 passed / 5 skipped**；当前工作副本新增 3 条文档防漂移回归，Node **124 passed / 5 skipped**。CI run `46416582035` 全部适用 job success。停用收口、依赖安全修复与统一 runner 接线已提交并推送。
+- **当前基线**：main `0728654` 的 Rust **810 passed / 0 failed / 13 ignored**、Node **124 passed / 5 skipped**。CI run `46582262869` 全部适用 job success。停用收口、依赖安全修复、统一 runner 接线与文档口径修正已提交并推送。
 
 ### P2-4 三类快照测试与 CI 生成入口（2026-11-29，金图正典闭环）
 
@@ -1187,8 +1187,8 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **v5.2 UI 优化 B1–B8**：✅ 已关闭（2026-09-13）。八批增量优化全落地，含进页回填/返回聚焦/搜索引擎配置失效三项真机修复。详情见 [`cmdpal-ui-optimization-v5.html`](./archive/cmdpal-ui-optimization-v5.html)。
 - **图标与字体优化 I1/I2/F1/F2**：✅ 已关闭（2026-09-12）。I3 未做。详情见 [`icons-typography-plan.md`](./icons-typography-plan.md)。
 - **遗留项**：见 §6.1 台账——L1/L2/L3/L4/L5/L6/L7/L8/L9/L10 全部 ✅ 销项，无开放项。
-- **版本与发版**：crates 版本 `dd-gui`/`dd-host`/`dd-ext`/`dd-ext-sample`/`dd-run-cli` = **0.3.0**，`dd-protocol` = **1.0.0**；已发布 tag `v0.1.0`、`v0.1.1`、`v0.2.0`、`v0.2.1`、**`v0.3.0`（2026-11-23，三平台产物 + SHA256SUMS + build provenance 端到端验证通过）**，分支 `main`。
-- **当前开放项（2026-11-30 回写）**：以 [未完善事项清单 v1.73](./未完善事项清单-2026-10-25.md) §1.1 为唯一执行入口，共 **15 条执行任务登记（P0 0 / P1 9 / P2 6）**。P0-1/P0-2/P1-1/P1-2/P1-3/P1-4/P1-5/P1-6/P1-8/P1-15/P2-3/P2-5/P2-6/P2-7/P2-11/P2-12 已闭环；P1 = ALTRun 正式部分验收 1（P1-7/A19，与 P1-14 共用 UAC 提权余腿）+ 代码前置真机复核 3（P1-14/P1-16/P1-17）+ 平台外部腿 5（P1-9/P1-10/P1-11/P1-12/P1-13）；P2 = bench/frecency 观测 2 + ALTRun 方案级补证 1 + 发布说明同步 1 + O15/O16 尾部 2。正式真机计数仍为 **5 + 1 + 0**；条件保留 1 项与远期搁置 2 类不计入任务。当前 main `161dc0f` 的 Rust **810/0/13**、Node **121 passed / 5 skipped**，CI run `46416582035` 所有适用 job success，Package toolchain selection 与 search conformance 实际执行，bench 按规则 skipped；P2-2 已通过持久会话重新开始，首日 1 条真实样本落盘。**已闭环**：S-01…S-12、R1–R26 代码与可做真机腿、F1–F11、严审 P1–P8 与 UI-1~UI-7、O1–O14 代码项、refactor 批次 A–E、fuzz 七夜、v0.3.0 发版链验证、P1-2 三平台候选、P1-3 A10 隔离导入往返、P1-4 A12 真实 IME 手动验收、P1-5 A13 备份环挤出、P1-6 A14 备份恢复、P1-8 A20 片段导入往返、P2-3/P2-5/P2-6/P2-11/P2-12。
+- **版本与发版**：crates 版本 `dd-gui`/`dd-host`/`dd-ext`/`dd-ext-sample`/`dd-run-cli` = **0.4.0（待发版）**，`dd-protocol` = **1.0.0**；已发布 tag `v0.1.0`、`v0.1.1`、`v0.2.0`、`v0.2.1`、**`v0.3.0`（2026-11-23，三平台产物 + SHA256SUMS + build provenance 端到端验证通过）**，分支 `main`。
+- **当前开放项（2026-12-01 回写）**：以 [未完善事项清单 v1.73](./未完善事项清单-2026-10-25.md) §1.1 为唯一执行入口，共 **15 条执行任务登记（P0 0 / P1 9 / P2 6）**。P0-1/P0-2/P1-1/P1-2/P1-3/P1-4/P1-5/P1-6/P1-8/P1-15/P2-3/P2-5/P2-6/P2-7/P2-11/P2-12 已闭环；P1 = ALTRun 正式部分验收 1（P1-7/A19，与 P1-14 共用 UAC 提权余腿）+ 代码前置真机复核 3（P1-14/P1-16/P1-17）+ 平台外部腿 5（P1-9/P1-10/P1-11/P1-12/P1-13）；P2 = bench/frecency 观测 2 + ALTRun 方案级补证 1 + 发布说明同步 1 + O15/O16 尾部 2。正式真机计数仍为 **5 + 1 + 0**；条件保留 1 项与远期搁置 2 类不计入任务。当前 main `0728654` 的 Rust **810/0/13**、Node **124 passed / 5 skipped**，CI run `46582262869` 所有适用 job success，Package toolchain selection 与 search conformance 实际执行，bench 按规则 skipped；P2-2 已通过持久会话重新开始，首日 1 条真实样本落盘。**已闭环**：S-01…S-12、R1–R26 代码与可做真机腿、F1–F11、严审 P1–P8 与 UI-1~UI-7、O1–O14 代码项、refactor 批次 A–E、fuzz 七夜、v0.3.0 发版链验证、P1-2 三平台候选、P1-3 A10 隔离导入往返、P1-4 A12 真实 IME 手动验收、P1-5 A13 备份环挤出、P1-6 A14 备份恢复、P1-8 A20 片段导入往返、P2-3/P2-5/P2-6/P2-11/P2-12。
 
 ---
 
@@ -1374,5 +1374,6 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-30 | **A19 提权复测**：人工 UAC 下高完整性窗口被成功激活，未出现预期拒绝/toast；最小化提权分支未稳定复现。P1-7/P1-14 保持开放，真实数据哈希不变 | 🟨 未复现预期拒绝 |
 | 2026-11-30 | **统一测试集 CI 接线收口**：deps/visual 全部原子套件接入统一 runner，visual 快照模式由 CI 环境变量控制；Node 121/5、YAML 与 suite 校验通过，run `46415748461` 全部适用 job success | ✅ 已推送 |
 | 2026-11-30 | **P2-2 持久会话重启**：任务计划程序启动当前 main release 候选，隔离 APPDATA 与观测开关经目标 PID 复核；首日 1 条真实样本落盘 | 🟨 观测中 |
+| 2026-12-01 | **0.4.0 发版准备**：workspace 版本 0.3.0→0.4.0，CHANGELOG 归段（40 节 + 发布摘要 7 组），README 中英同步、产物名按 0.4.0 占位；Rust 810/0/13、Node 124/5 | 🟨 待 tag |
 
 > 构建环境记档：本机 windows-gnu 链接需补 `as.exe`（与 dlltool 同目录）与 `libshlwapi.a`（2026-09-03 修复）；跑测试前须 `export APPDATA`（否则 apps 图标抽取测试必失败，见 CHANGELOG）。
