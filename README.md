@@ -6,7 +6,7 @@
 
 **A command palette / launcher written in Rust, built on a platform-agnostic core.** **Windows** is the primary supported platform; macOS / Linux portable builds ship as CI-gated previews (same codebase, all three platforms under blocking CI gates; real-device acceptance in progress). Design inspired by the [PowerToys Command Palette (CmdPal)](https://github.com/microsoft/PowerToys/tree/main/src/modules/cmdpal) module.
 
-> **Status**: MVP milestones **M0–M9 are all closed** and verified on real hardware (M0–M6 core panel & settings; M7 release engineering; M8 extension ecosystem validation; M9 in-process built-ins). **v0.3.0** published **2026-11-23** (previous: v0.2.1, 2026-10-11) — see the `[0.3.0]` section for the cumulative highlights since v0.2.1 (quality gates, repository restructure, feature increments). **v0.4.0** is in release preparation — see the `[0.4.0]` section for the changes since v0.3.0. See [`docs/implementation.md`](./docs/implementation.md) §5 for milestone progress and §6.1 for the follow-ups ledger.
+> **Status**: MVP milestones **M0–M9 are all closed** and verified on real hardware (M0–M6 core panel & settings; M7 release engineering; M8 extension ecosystem validation; M9 in-process built-ins). **v0.3.0** published **2026-11-23** (previous: v0.2.1, 2026-10-11) — see the `[0.3.0]` section for the cumulative highlights since v0.2.1 (quality gates, repository restructure, feature increments). **v0.4.0** published **2026-12-01** (previous: v0.3.0, 2026-11-23) — see the `[0.4.0]` section for the changes since v0.3.0. See [`docs/implementation.md`](./docs/implementation.md) §5 for milestone progress and §6.1 for the follow-ups ledger.
 
 ---
 
@@ -32,7 +32,7 @@ Its architecture and extension contracts are **distilled from Microsoft PowerToy
 - **Settings pages** (open with `Ctrl+,`): appearance (light/dark theme, Mica/Acrylic material), general (autostart, customizable global hotkey — default `Alt+Space`), search-engine management (preset + custom engines with `{q}` templates), extension management (enable/disable per extension).
 - **Localized UI**: the panel follows the system display language.
 - **Fast & isolated**: built-in extensions are always ready (in-process, no launch cost); third-party and the file-search sidecar launch lazily via frozen/stub/LRU; the file-search sidecar runs in its own process, so its crash can't take the host down.
-- **Portable distribution**: `dist/dd-run-0.4.0.exe` (~8.82 MiB; 9,244,672 B measured on v0.3.0; `strip = "symbols"`; 0.4.0 byte size re-measured at release) is a single file bundling the host and the five enabled built-in extensions in-process (no embedded exes since M9). The file-search extension ships as a sidecar in `dist/extensions.d/` and is discovered automatically next to the executable. No installer: unzip the release zip and run. macOS / Linux get portable `tar.gz` builds (single binary + runtime-dependency README; file search absent by design).
+- **Portable distribution**: `dist/dd-run-0.4.0.exe` (~8.82 MiB; **9,270,784 B**, CI-built; portable zip 4,626,436 B; `strip = "symbols"`) is a single file bundling the host and the five enabled built-in extensions in-process (no embedded exes since M9). The file-search extension ships as a sidecar in `dist/extensions.d/` and is discovered automatically next to the executable. No installer: unzip the release zip and run. macOS / Linux get portable `tar.gz` builds (single binary + runtime-dependency README; file search absent by design).
 - **User data in one place**: the data dir holds `config.json` (settings), `usage.json` (usage frequency, resettable in Settings), `extensions.d/`, `cache/`, and `logs/` (run log + panic log) — `%APPDATA%\dd-run` on Windows, `~/Library/Application Support/dd-run` on macOS, `$XDG_CONFIG_HOME/dd-run` (default `~/.config/dd-run`) on Linux. The settings page can open the log folder and export a diagnosis report (single JSON).
 
 ## Goals and non-goals
@@ -60,7 +60,7 @@ Its architecture and extension contracts are **distilled from Microsoft PowerToy
 
 | Item | Detail |
 |---|---|
-| Entry artifact | `dist/dd-run-0.4.0.exe` (Windows, **9,244,672 B** measured on v0.3.0, re-measured at 0.4.0 release — CI-built, inside the portable zip; version tracks `crates/dd-gui/Cargo.toml`) |
+| Entry artifact | `dist/dd-run-0.4.0.exe` (Windows, **9,270,784 B** — CI-built, inside the portable zip (4,626,436 B); version tracks `crates/dd-gui/Cargo.toml`) |
 | Non-Windows packages (O6) | `dist/dd-run-<ver>-linux-<arch>.tar.gz` / `dist/dd-run-<ver>-macos-<arch>.tar.gz`: single `dd-run` binary + `README-dist.txt` (runtime system-library list, data dir, notes). File-search sidecar is Windows-only and not bundled; no signing surface on these packages. System fonts are required (CJK font such as `fonts-noto-cjk` for Chinese text) |
 | Bundling (M9) | The five enabled built-in extensions are compiled in-process: the host drives `dd_ext::serve_line` directly, so no extension exes are embedded. `dd-gui/build.rs` embeds an empty table; `assets/embed/` is a leftover scratch dir and is gitignored |
 | Sidecar | The file-search extension (`dd-ext-search.exe` + `com.ddrun.filesearch.json`) ships in `dist/extensions.d/`; the host scans an `extensions.d/` next to the executable (batch 7.5), so the zip is unzip & run — precedence: user data dir > sidecar > built-ins |

@@ -99,8 +99,8 @@ test("P2-4 documentation records canonical goldens and the all-green fourth CI r
   assert.doesNotMatch(checklistSection, /尚未推送/);
 
   const index = readFileSync(join(root, "docs/INDEX.md"), "utf8");
-  assert.match(checklist, /\*\*版本\*\*：v1\.73/);
-  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.73/);
+  assert.match(checklist, /\*\*版本\*\*：v1\.74/);
+  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.74/);
 });
 
 test("P2-2 documentation records interrupted history and persistent restart", () => {
@@ -135,16 +135,17 @@ test("disabled System/Bookmarks and N15 are removed from current acceptance debt
     checklist.indexOf("## 4. 三、执行中方案余批"),
   );
   assert.match(disabledDebt, /N7\/N9[^\n]*不适用/);
-  assert.match(currentTasks, /P2-8[^\n]*5 个已启用内置/);
+  assert.doesNotMatch(currentTasks, /\| \*\*P2-8/);
+  assert.match(checklist, /P2-8[^\n]*已随 v0\.4\.0 release 闭环/);
   assert.doesNotMatch(currentTasks, /\*\*P2-3/);
   const conclusion = checklist.slice(0, checklist.indexOf("### 1.1 当前剩余任务总表"));
   assert.doesNotMatch(conclusion, /N3 Chrome[^\n]*条件保留/);
-  assert.match(conclusion, /15 条执行任务登记：P0 0 条、P1 9 条、P2 6 条/);
+  assert.match(conclusion, /14 条执行任务登记：P0 0 条、P1 9 条、P2 5 条/);
   assert.match(conclusion, /P2-3[^\n]*N15[^\n]*闭环/);
-  assert.match(checklist, /\*\*版本\*\*：v1\.73/);
+  assert.match(checklist, /\*\*版本\*\*：v1\.74/);
 
   const index = readFileSync(join(root, "docs/INDEX.md"), "utf8");
-  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.73/);
+  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.74/);
 
   const changelog = readFileSync(join(root, "CHANGELOG.md"), "utf8");
   assert.match(changelog, /System 专用往返用例已移除/);
@@ -156,8 +157,8 @@ test("disabled System/Bookmarks and N15 are removed from current acceptance debt
   );
   assert.match(disabledSection, /810 passed \/ 0 failed \/ 13 ignored/);
   assert.match(disabledSection, /124 passed \/ 5 skipped/);
-  assert.match(disabledSection, /main `0728654`/);
-  assert.match(disabledSection, /46582262869/);
+  assert.match(disabledSection, /main `ecdbe94`/);
+  assert.match(disabledSection, /46586291393/);
 
   const proposal = readFileSync(
     join(root, "docs/altrun-对照优化方案-2026-11-21.md"),
@@ -187,14 +188,14 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   const index = readFileSync(join(root, "docs/INDEX.md"), "utf8");
   const walkthrough = readFileSync(join(root, "docs/user-session-walkthrough-checklist.md"), "utf8");
   const implementationPlan = readFileSync(join(root, "docs/实施计划-2026-10-28.md"), "utf8");
-  assert.match(checklist, /当前 main `0728654`/);
+  assert.match(checklist, /当前 main `ecdbe94`/);
   assert.match(checklist, /Node \*\*124 passed \/ 5 skipped\*\*/);
-  assert.match(checklist, /CI run `46582262869`/);
-  assert.match(implementation, /当前 main `0728654`/);
+  assert.match(checklist, /CI run `46586291393`/);
+  assert.match(implementation, /当前 main `ecdbe94`/);
   assert.match(implementation, /Node \*\*124 passed \/ 5 skipped\*\*/);
-  assert.match(implementation, /CI run `46582262869`/);
+  assert.match(implementation, /CI run `46586291393`/);
   assert.match(roadmap, /Node \*\*124 passed \/ 5 skipped\*\*/);
-  assert.match(roadmap, /run `46582262869`/);
+  assert.match(roadmap, /run `46586291393`/);
   assert.doesNotMatch(
     [checklist, implementation, roadmap].join("\n"),
     /161dc0f[^\n]*46415748461|46415748461[^\n]*161dc0f/,
@@ -210,6 +211,11 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   assert.match(changelog, /## \[Unreleased\]\r?\n\r?\n## \[0\.4\.0\]/);
   assert.match(readme, /版本\*\*：v0\.4\.0/);
   assert.match(readmeZh, /版本\*\*：v0\.4\.0/);
+  assert.match(readme, /published \*\*2026-12-01\*\*/);
+  assert.match(readmeZh, /已于 \*\*2026-12-01\*\* 发布/);
+  assert.match(readme, /9,270,784 B/);
+  assert.match(checklist, /46587096238/);
+  assert.match(implementation, /46587096238/);
   for (const pkg of ["dd-ext", "dd-ext-sample", "dd-gui", "dd-host", "dd-run-cli"]) {
     assert.match(cargoLock, new RegExp(`name = "${pkg}"\\r?\\nversion = "0\\.4\\.0"`));
   }
@@ -221,9 +227,15 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
 
   assert.match(index, /P2-2 已于 2026-11-30 通过持久会话重新开始/);
   assert.doesNotMatch(index, /P2-2 首日后观测进程退出且 PID 已复用/);
-  assert.match(index, /当前开放项以清单 v1\.73 §1\.1 为准/);
-  assert.match(walkthrough, /当前未闭环项以清单 v1\.73 §1\.1 为准/);
-  assert.match(implementationPlan, /当前未闭环口径以清单 v1\.73 §1\.1 为准/);
+  assert.match(index, /当前开放项以清单 v1\.74 §1\.1 为准/);
+  assert.match(index, /P2-5\/P2-6\/P2-8\/P2-11\/P2-12 已闭环/);
+  assert.doesNotMatch(roadmap, /v1\.73 §1\.1/);
+  assert.match(roadmap, /v1\.74 §1\.1/);
+  assert.doesNotMatch(roadmap, /发布说明签名复验/);
+  assert.match(walkthrough, /当前未闭环项以清单 v1\.74 §1\.1 为准/);
+  assert.match(implementationPlan, /当前未闭环口径以清单 v1\.74 §1\.1 为准/);
+  assert.match(implementationPlan, /14 条执行任务登记（P0 0 \/ P1 9 \/ P2 5）/);
+  assert.doesNotMatch(implementationPlan, /P2-8 源码完成/);
   assert.match(roadmap, /P2-2 已通过持久会话重启并继续积累连续 7 个自然日样本/);
   assert.doesNotMatch(roadmap, /观测进程已退出、连续七日时钟中断，待重启后/);
 });

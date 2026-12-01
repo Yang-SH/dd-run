@@ -1,6 +1,6 @@
 # dd-run 实施方案
 
-> **状态**：生效中 ｜ **版本**：v0.1.89 ｜ **最后更新**：2026-12-01
+> **状态**：生效中 ｜ **版本**：v0.1.90 ｜ **最后更新**：2026-12-01
 > **关联**：[protocol.md](./protocol.md) · [manifest-schema.md](./manifest-schema.md) · [extensions.md](./extensions.md) · [../cmdpal-platform-agnostic-design.md](../cmdpal-platform-agnostic-design.md)
 
 ---
@@ -51,7 +51,7 @@
 | P2-1 bench 趋势复评 | 🟨 继续观察 | 2026-11-30 | 7 个 PR / 35 组中位数绝对偏差 p50 0.7%、p90 3.3%、p95 5.2%、最大 6.6%，最大正向退化 +5.2%；最新 run `46366280026` perf job success。当前 token `admin: true`，但 main 分支保护 API 仍为 404，转阻塞前置未满足 | §2 / §3.1 |
 | P2-5 ALTRun N11/N18 主链 | ✅ 已闭环 | 2026-11-27（P1-2 候选 + 隔离 APPDATA） | Recent Enter 打开 canary；片段写入后剪贴板序列号变化，记事本 Ctrl+V 往返 28 个 Unicode 码位一致，原剪贴板文本恢复 | §2 |
 | P2-6 search 特殊失败分支 | ✅ 已闭环 | 2026-11-27（隔离 PATH 失败桩） | 三次 `ipc->es` 非空 error 后释放 client；下一次查询恢复 `channel=ipc` 并返回 30 条真实结果 | §2 / search 验收报告 |
-| P2-8 发布说明同步 | 🟨 源码完成 | 2026-11-29（工作副本） | 发布说明改为 5 个已启用内置，System/Bookmarks 标注保留停用，sidecar 提示 Ctrl+F；新 `.sig` 真钥验签待 CI | §2 |
+| P2-8 发布说明同步 | ✅ 已闭环 | 2026-12-01（v0.4.0 release run `46587096238`） | 发布说明为 5 个已启用内置；新 sidecar `.sig` 与 v0.3.0 不同，`dd-run-cli --verify-ext-sig` 内置公钥校验 Valid；SHA256SUMS 与 attestation 通过 | §2 / §3.1 |
 | P2-12 A16 恢复子腿 | ✅ 已闭环 | 2026-11-27（隔离 APPDATA） | 恢复 canary 后日志出现「重新聚合首屏」，红字消失且右列恢复「直达」，无手动重启；原环境恢复 | §2 |
 | P2-4 三类快照测试 | 🟨 金图正典闭环，余真机补证 | 2026-11-29 `34a3107` / run `46226703221` | N6/N16/N19 三张 CI WARP 正典已提交，第四轮 snapshot 10/10 全绿；N14 Ctrl+3–8 实按通过，IME Ctrl+1 组词态阻塞；N17 GitHub 受控目标隐藏态触发已通过，N21 单屏离屏位置 clamp 通过，副屏拖拽/混合 DPI 仍阻塞 | §2 / §3.1 / §7 |
 | P2-3 N15 性能与 N13 补证 | ✅ 已闭环 | 2026-11-29（Windows 实机） | N13 屏蔽/恢复与英文状态过滤通过；N7/N9 随停用不适用；N15 采用 Shell 通知＋开始菜单签名门，热路径中位数 12.005 ms（≤50 ms） | §2 / §3.1 / §7 |
@@ -970,8 +970,8 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **产品边界**：`builtin_specs()` 与宿主 `BUILTINS` 仅保留 Apps/Calc/WebSearch/Shell/Windows；`is_disabled_builtin` 拒绝 `com.ddrun.bookmarks` / `com.ddrun.system`，通用 `manifest::scan_dir` 在 CLI/GUI 之前统一过滤。System/Bookmarks 模块、System 独立 bin 与单元测试保留。
 - **回归**：通用扫描器新增停用 ID 哨兵；GUI 真实来源装配覆盖用户目录、sidecar 与 frozen 清单，两条新增回归均通过。旧 frozen 桩文件不删除，但停用 ID 不进入 `load_one`；普通第三方 sidecar 保持原行为。
 - **CLI 边界**：通用 `manifest::scan_dir` 统一拒绝停用 ID，CLI 的 scan/roundtrip/conformance 均无法再选中或 spawn；跳过原因属于产品停用，不冒充清单错误。
-- **任务与文档**：P2-3 的 N7/N9 转为不适用，N15 性能亦已闭环、P2-3 销项；N3 Chrome 书签移入停用前历史；P2-8 发布说明改为 5 个已启用内置，真钥验签仍待 CI。System 专用往返用例已移除，CHANGELOG 不再声称往返测试保留。
-- **当前基线**：main `0728654` 的 Rust **810 passed / 0 failed / 13 ignored**、Node **124 passed / 5 skipped**。CI run `46582262869` 全部适用 job success。停用收口、依赖安全修复、统一 runner 接线与文档口径修正已提交并推送。
+- **任务与文档**：P2-3 的 N7/N9 转为不适用，N15 性能亦已闭环、P2-3 销项；N3 Chrome 书签移入停用前历史；P2-8 发布说明匹配 5 个已启用内置，并随 v0.4.0 release 真钥验签通过。System 专用往返用例已移除，CHANGELOG 不再声称往返测试保留。
+- **当前基线**：main `ecdbe94` 的 Rust **810 passed / 0 failed / 13 ignored**、Node **124 passed / 5 skipped**。CI run `46586291393` 全部适用 job success。停用收口、依赖安全修复、统一 runner 接线与文档口径修正已提交并推送。
 
 ### P2-4 三类快照测试与 CI 生成入口（2026-11-29，金图正典闭环）
 
@@ -993,7 +993,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **P2-1 复核更新（2026-11-30）**：纳入最新 PR run `46366280026`（perf job `141672622063` success），样本扩大为 **7 个 PR / 35 组**；绝对偏差 p50 **0.7%**、p90 **3.3%**、p95 **5.2%**、最大 **6.6%**，最大正向退化 **+5.2%**，0 组超过 +20%。当前 token 仓库权限 `admin: true`，但 `main` 分支保护 API 仍返回 **404 Branch not protected**，转阻塞前置仍未满足。证据 `target/acceptance/p2-1-bench-summary-20261130.json` 与 7 份 run 日志。
 - **P2-5**：P1-2 候选隔离 APPDATA 完成 Recent lnk Enter 与片段主链。片段写入后剪贴板序列号 **1656→1661**；记事本 Ctrl+V 后 Select-All/Copy 往返，按换行归一后 **28 个 Unicode 码位**与原文一致；原剪贴板文本哈希恢复。
 - **P2-6**：隔离 PATH 用 `where.exe` 副本作必失败 `es.exe` 桩。Everything 重启后连续三次 `kind=error` / `channel=ipc->es`，日志确认释放 client；下一次查询恢复 `channel=ipc`、30 条真实结果。真实 `es.exe` 未修改，桌面实例恢复。
-- **P2-8**：`package.sh` / `release.yml` 内置扩展数最终为 5（System/Bookmarks 保留实现但停用），sidecar 清单提示改 `Ctrl+F`，新增防漂移回归；Node **20/20**、`bash -n` 通过。同代 sidecar exe 变更后的新 `.sig` 仍待 CI 真钥签发验签。
+- **P2-8**：`package.sh` / `release.yml` 内置扩展数最终为 5（System/Bookmarks 保留实现但停用），sidecar 清单提示改 `Ctrl+F`，新增防漂移回归；Node **20/20**、`bash -n` 通过。同代 sidecar exe 变更后的新 `.sig` 已由 v0.4.0 release 真钥签发并验签通过（2026-12-01 销项）。
 - **P2-12**：隔离 APPDATA 恢复失效 path 的 canary 文件，日志出现「重新聚合首屏」，右列红字消失并恢复「直达」；无手动重启，真实数据哈希不变。
 - **证据**：`target/acceptance/p2-5-mainchain-20261127/`、`target/acceptance/p2-6-search-failure-20261127/`、`target/acceptance/p2-12-a16-20261127/`。
 
@@ -1187,8 +1187,8 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **v5.2 UI 优化 B1–B8**：✅ 已关闭（2026-09-13）。八批增量优化全落地，含进页回填/返回聚焦/搜索引擎配置失效三项真机修复。详情见 [`cmdpal-ui-optimization-v5.html`](./archive/cmdpal-ui-optimization-v5.html)。
 - **图标与字体优化 I1/I2/F1/F2**：✅ 已关闭（2026-09-12）。I3 未做。详情见 [`icons-typography-plan.md`](./icons-typography-plan.md)。
 - **遗留项**：见 §6.1 台账——L1/L2/L3/L4/L5/L6/L7/L8/L9/L10 全部 ✅ 销项，无开放项。
-- **版本与发版**：crates 版本 `dd-gui`/`dd-host`/`dd-ext`/`dd-ext-sample`/`dd-run-cli` = **0.4.0（待发版）**，`dd-protocol` = **1.0.0**；已发布 tag `v0.1.0`、`v0.1.1`、`v0.2.0`、`v0.2.1`、**`v0.3.0`（2026-11-23，三平台产物 + SHA256SUMS + build provenance 端到端验证通过）**，分支 `main`。
-- **当前开放项（2026-12-01 回写）**：以 [未完善事项清单 v1.73](./未完善事项清单-2026-10-25.md) §1.1 为唯一执行入口，共 **15 条执行任务登记（P0 0 / P1 9 / P2 6）**。P0-1/P0-2/P1-1/P1-2/P1-3/P1-4/P1-5/P1-6/P1-8/P1-15/P2-3/P2-5/P2-6/P2-7/P2-11/P2-12 已闭环；P1 = ALTRun 正式部分验收 1（P1-7/A19，与 P1-14 共用 UAC 提权余腿）+ 代码前置真机复核 3（P1-14/P1-16/P1-17）+ 平台外部腿 5（P1-9/P1-10/P1-11/P1-12/P1-13）；P2 = bench/frecency 观测 2 + ALTRun 方案级补证 1 + 发布说明同步 1 + O15/O16 尾部 2。正式真机计数仍为 **5 + 1 + 0**；条件保留 1 项与远期搁置 2 类不计入任务。当前 main `0728654` 的 Rust **810/0/13**、Node **124 passed / 5 skipped**，CI run `46582262869` 所有适用 job success，Package toolchain selection 与 search conformance 实际执行，bench 按规则 skipped；P2-2 已通过持久会话重新开始，首日 1 条真实样本落盘。**已闭环**：S-01…S-12、R1–R26 代码与可做真机腿、F1–F11、严审 P1–P8 与 UI-1~UI-7、O1–O14 代码项、refactor 批次 A–E、fuzz 七夜、v0.3.0 发版链验证、P1-2 三平台候选、P1-3 A10 隔离导入往返、P1-4 A12 真实 IME 手动验收、P1-5 A13 备份环挤出、P1-6 A14 备份恢复、P1-8 A20 片段导入往返、P2-3/P2-5/P2-6/P2-11/P2-12。
+- **版本与发版**：crates 版本 `dd-gui`/`dd-host`/`dd-ext`/`dd-ext-sample`/`dd-run-cli` = **0.4.0**，`dd-protocol` = **1.0.0**；已发布 tag `v0.1.0`、`v0.1.1`、`v0.2.0`、`v0.2.1`、**`v0.3.0`（2026-11-23，三平台产物 + SHA256SUMS + build provenance 端到端验证通过）**、**`v0.4.0`（2026-12-01，三平台产物 + SHA256SUMS + attestation 验证通过；release run `46587096238`）**，分支 `main`。
+- **当前开放项（2026-12-01 回写）**：以 [未完善事项清单 v1.74](./未完善事项清单-2026-10-25.md) §1.1 为唯一执行入口，共 **14 条执行任务登记（P0 0 / P1 9 / P2 5）**。P0-1/P0-2/P1-1/P1-2/P1-3/P1-4/P1-5/P1-6/P1-8/P1-15/P2-3/P2-5/P2-6/P2-7/P2-8/P2-11/P2-12 已闭环；P1 = ALTRun 正式部分验收 1（P1-7/A19，与 P1-14 共用 UAC 提权余腿）+ 代码前置真机复核 3（P1-14/P1-16/P1-17）+ 平台外部腿 5（P1-9/P1-10/P1-11/P1-12/P1-13）；P2 = bench/frecency 观测 2 + ALTRun 方案级补证 1 + O15/O16 尾部 2。正式真机计数仍为 **5 + 1 + 0**；条件保留 1 项与远期搁置 2 类不计入任务。当前 main `ecdbe94` 的 Rust **810/0/13**、Node **124 passed / 5 skipped**，CI run `46586291393` 所有适用 job success，Package toolchain selection 与 search conformance 实际执行，bench 按规则 skipped；P2-2 已通过持久会话重新开始，首日 1 条真实样本落盘。**已闭环**：S-01…S-12、R1–R26 代码与可做真机腿、F1–F11、严审 P1–P8 与 UI-1~UI-7、O1–O14 代码项、refactor 批次 A–E、fuzz 七夜、v0.3.0 发版链验证、P1-2 三平台候选、P1-3 A10 隔离导入往返、P1-4 A12 真实 IME 手动验收、P1-5 A13 备份环挤出、P1-6 A14 备份恢复、P1-8 A20 片段导入往返、P2-3/P2-5/P2-6/P2-8/P2-11/P2-12。
 
 ---
 
@@ -1375,5 +1375,6 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-30 | **统一测试集 CI 接线收口**：deps/visual 全部原子套件接入统一 runner，visual 快照模式由 CI 环境变量控制；Node 121/5、YAML 与 suite 校验通过，run `46415748461` 全部适用 job success | ✅ 已推送 |
 | 2026-11-30 | **P2-2 持久会话重启**：任务计划程序启动当前 main release 候选，隔离 APPDATA 与观测开关经目标 PID 复核；首日 1 条真实样本落盘 | 🟨 观测中 |
 | 2026-12-01 | **0.4.0 发版准备**：workspace 版本 0.3.0→0.4.0，CHANGELOG 归段（40 节 + 发布摘要 7 组，段日期 2026-12-01），README 中英同步、产物名按 0.4.0 占位；Rust 810/0/13、Node 124/5 | 🟨 待 tag |
+| 2026-12-01 | **0.4.0 发布闭环**：tag `v0.4.0` @ `ecdbe94`，release run `46587096238` 三平台构建与 publish 全 success；zip 4,626,436 B（host 9,270,784 B），SHA256SUMS 三件校验与 attestation verify 通过；新 sidecar `.sig` 与 v0.3.0 不同且内置公钥验签 Valid；P2-8 销项，剩余 **14（P0 0 / P1 9 / P2 5）** | ✅ 已发布 |
 
 > 构建环境记档：本机 windows-gnu 链接需补 `as.exe`（与 dlltool 同目录）与 `libshlwapi.a`（2026-09-03 修复）；跑测试前须 `export APPDATA`（否则 apps 图标抽取测试必失败，见 CHANGELOG）。
