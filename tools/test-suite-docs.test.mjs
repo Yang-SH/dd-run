@@ -206,7 +206,7 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   const readme = readFileSync(join(root, "README.md"), "utf8");
   const readmeZh = readFileSync(join(root, "README.zh-CN.md"), "utf8");
   assert.match(cargoToml, /^version = "0\.4\.0"$/m);
-  assert.match(changelog, /## \[0\.4\.0\] - 待发版（段日期随 tag 回填）/);
+  assert.match(changelog, /## \[0\.4\.0\] - 2026-12-01/);
   assert.match(changelog, /## \[Unreleased\]\r?\n\r?\n## \[0\.4\.0\]/);
   assert.match(readme, /版本\*\*：v0\.4\.0/);
   assert.match(readmeZh, /版本\*\*：v0\.4\.0/);

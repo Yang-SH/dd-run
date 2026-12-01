@@ -1374,6 +1374,6 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-30 | **A19 提权复测**：人工 UAC 下高完整性窗口被成功激活，未出现预期拒绝/toast；最小化提权分支未稳定复现。P1-7/P1-14 保持开放，真实数据哈希不变 | 🟨 未复现预期拒绝 |
 | 2026-11-30 | **统一测试集 CI 接线收口**：deps/visual 全部原子套件接入统一 runner，visual 快照模式由 CI 环境变量控制；Node 121/5、YAML 与 suite 校验通过，run `46415748461` 全部适用 job success | ✅ 已推送 |
 | 2026-11-30 | **P2-2 持久会话重启**：任务计划程序启动当前 main release 候选，隔离 APPDATA 与观测开关经目标 PID 复核；首日 1 条真实样本落盘 | 🟨 观测中 |
-| 2026-12-01 | **0.4.0 发版准备**：workspace 版本 0.3.0→0.4.0，CHANGELOG 归段（40 节 + 发布摘要 7 组），README 中英同步、产物名按 0.4.0 占位；Rust 810/0/13、Node 124/5 | 🟨 待 tag |
+| 2026-12-01 | **0.4.0 发版准备**：workspace 版本 0.3.0→0.4.0，CHANGELOG 归段（40 节 + 发布摘要 7 组，段日期 2026-12-01），README 中英同步、产物名按 0.4.0 占位；Rust 810/0/13、Node 124/5 | 🟨 待 tag |
 
 > 构建环境记档：本机 windows-gnu 链接需补 `as.exe`（与 dlltool 同目录）与 `libshlwapi.a`（2026-09-03 修复）；跑测试前须 `export APPDATA`（否则 apps 图标抽取测试必失败，见 CHANGELOG）。
