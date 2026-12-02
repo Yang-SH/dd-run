@@ -162,15 +162,6 @@ const I18N: &[(&str, &str, &str)] = &[
     ("ctx.locate_fail", "打开所在位置失败：{e}", "Failed to open file location: {e}"),
     // ── N10 URL/路径直达条目 ──
     ("direct.open", "打开 {}", "Open {}"),
-    // ── N21 面板位置记忆 ──
-    ("set.panel_pos.name", "唤起位置", "Panel position"),
-    (
-        "set.panel_pos.desc",
-        "唤起时面板出现的位置；「记住上次位置」在隐藏时保存，恢复失败自动回落居中",
-        "Where the panel appears on summon; \"remember\" saves it on hide and falls back to centering if restore fails",
-    ),
-    ("set.panel_pos.opt_cursor", "鼠标所在屏居中", "Center on cursor screen"),
-    ("set.panel_pos.opt_remember", "记住上次位置", "Remember last position"),
     // ── N19 自定义命令增强 ──
     ("ctx.save_as_command", "存为自定义命令", "Save as custom command"),
     ("ctx.pin", "置顶", "Pin to top"),

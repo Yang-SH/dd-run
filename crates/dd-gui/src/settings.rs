@@ -98,16 +98,6 @@ pub struct Settings {
     /// `None` = 从未手动拉伸，唤起用自适应基准 `APP_W/APP_H`）。
     /// 唤起时仍按光标所在屏工作区 clamp（小屏收缩），见 `app::root_panel_size`。
     pub panel_size: Option<(u32, u32)>,
-    /// N21：面板唤起定位模式（opt-in；默认 `Cursor` = 鼠标所在屏居中——
-    /// V-1 基线形态逐位不变）。
-    pub panel_pos_mode: PanelPosMode,
-    /// N21：记忆的面板位置（**逻辑点**整数对；仅 `Remember` 档在隐藏时落盘，
-    /// 唤起按目标屏工作区 clamp 恢复）。**机器态**——N5 导出剥离（同
-    /// `panel_size` 分辨率相关口径）。
-    pub panel_last_pos: Option<(i32, i32)>,
-    /// P1-17：同一面板位置的物理像素存档；隐藏时用窗口实际 ppp 换算，
-    /// 唤起时直接用于选屏，避免重启后跨 DPI 误选。机器态，导出剥离。
-    pub panel_last_pos_physical: Option<(i32, i32)>,
     /// 界面语言偏好（v4.13 D38：默认 FollowSystem；只存用户偏好——
     /// 运行时解析后的生效语言存 `PaletteApp.lang_effective`）。
     pub lang: Lang,
@@ -177,34 +167,6 @@ pub const HOTKEY_MODS_DEFAULT: u32 = 0b0001;
 pub const HOTKEY_VK_DEFAULT: u32 = 0x20;
 /// 修饰键合法位掩码（Ctrl/Alt/Shift/Win），解析时剔除其余位。
 pub const HOTKEY_MODS_MASK: u32 = 0b1111;
-
-/// N21（2026-11-21）：面板唤起定位模式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PanelPosMode {
-    /// 鼠标所在屏居中（默认——V-1 基线形态逐位不变）。
-    #[default]
-    Cursor,
-    /// 记忆上次位置（隐藏时落盘 `panel_last_pos`；唤起按目标屏工作区
-    /// clamp 恢复；恢复失败回落居中）。
-    Remember,
-}
-
-impl PanelPosMode {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            PanelPosMode::Cursor => "cursor",
-            PanelPosMode::Remember => "remember",
-        }
-    }
-    /// 未知字符串 → `None`（调用方回落默认，与 CustomCommandKind::parse 同口径）。
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "cursor" => Some(PanelPosMode::Cursor),
-            "remember" => Some(PanelPosMode::Remember),
-            _ => None,
-        }
-    }
-}
 
 /// N1（2026-10-04）：自定义直达命令的目标类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -334,9 +296,6 @@ impl Default for Settings {
             check_updates: false,
             disabled_extensions: Vec::new(),
             panel_size: None,
-            panel_pos_mode: PanelPosMode::default(),
-            panel_last_pos: None,
-            panel_last_pos_physical: None,
             lang: Lang::default(),
             density: ListDensity::default(),
             search_apps: true,
@@ -431,8 +390,8 @@ impl Settings {
             "check_updates",
             "disabled_extensions",
             "panel_size",
-            // N21：唤起定位模式 + 记忆位置（后者为机器态，导出剥离——但
-            // config.json 本身要消费，归已知键）
+            // N21 遗留键：位置记忆已移除；仍列为已知键，避免旧配置键进入
+            // `unknown` 后被原样回写（下一次保存即自然丢弃）。
             "panel_pos_mode",
             "panel_last_pos",
             "panel_last_pos_physical",
@@ -667,31 +626,6 @@ impl Settings {
             .and_then(|x| x.as_u64())
             .map(|x| x.clamp(WARM_CAPACITY_MIN as u64, WARM_CAPACITY_MAX as u64) as u8)
             .unwrap_or(WARM_CAPACITY_DEFAULT);
-        // N21：唤起定位模式（旧版本缺失 / 未知值 → Cursor 默认）。
-        s.panel_pos_mode = v
-            .get("panel_pos_mode")
-            .and_then(|x| x.as_str())
-            .and_then(PanelPosMode::parse)
-            .unwrap_or_default();
-        // N21：记忆位置（旧版本缺失 / 损坏 / 非两元素整数数组 → None）。
-        s.panel_last_pos = v.get("panel_last_pos").and_then(|x| {
-            let a = x.as_array()?;
-            if a.len() != 2 {
-                return None;
-            }
-            let x = a[0].as_i64()?;
-            let y = a[1].as_i64()?;
-            Some((x as i32, y as i32))
-        });
-        s.panel_last_pos_physical = v.get("panel_last_pos_physical").and_then(|x| {
-            let a = x.as_array()?;
-            if a.len() != 2 {
-                return None;
-            }
-            let x = i32::try_from(a[0].as_i64()?).ok()?;
-            let y = i32::try_from(a[1].as_i64()?).ok()?;
-            Some((x, y))
-        });
         // 自定义直达命令（N1，2026-10-04）：字段缺失（旧版本配置）→ 默认空；
         // 逐条经 `CustomCommand::new` 校验规范化，非法条目跳过（与搜索引擎
         // 同口径）。
@@ -830,15 +764,6 @@ impl Settings {
                 Some((w, h)) => serde_json::json!([w, h]),
                 None => serde_json::Value::Null,
             },
-            "panel_pos_mode": self.panel_pos_mode.as_str(),
-            "panel_last_pos": match self.panel_last_pos {
-                Some((x, y)) => serde_json::json!([x, y]),
-                None => serde_json::Value::Null,
-            },
-            "panel_last_pos_physical": match self.panel_last_pos_physical {
-                Some((x, y)) => serde_json::json!([x, y]),
-                None => serde_json::Value::Null,
-            },
             "lang": self.lang.as_str(),
             "density": self.density.as_str(),
             "search_apps": self.search_apps,
@@ -961,7 +886,7 @@ impl Settings {
 
     /// [`save`] 的可注入核心（单测不触真实 config.json）。
     /// 加固①（2026-11-22）：**durable 写**（tmp sync_all 后 rename——显式保存
-    /// 低频，崩溃窗口压到零；高频路径 `persist_panel_size`/`persist_panel_position`
+    /// 低频，崩溃窗口压到零；高频路径 `persist_panel_size`
     /// 保持 [`atomic_write`] 快速分层）+ **滚动备份环**：custom_commands 与盘上
     /// 版本不同才轮转旧 config 进 `config.json.bak.1..3`（无变更保存不触发，
     /// 控制写放大；读旧文件失败 = 首存不轮转）。
@@ -1025,9 +950,6 @@ impl Settings {
         let obj = v.as_object_mut().expect("同上，恒为对象");
         obj.remove("autostart");
         obj.remove("panel_size");
-        // N21：panel_last_pos 亦属机器/分辨率相关态——剥离同 panel_size 口径
-        obj.remove("panel_last_pos");
-        obj.remove("panel_last_pos_physical");
         obj.insert(
             BACKUP_VERSION_KEY.to_string(),
             serde_json::json!(crate::aggregator::HOST_VERSION),
@@ -1071,9 +993,6 @@ impl Settings {
         let mut s = Settings::parse_json(text);
         s.autostart = current.autostart;
         s.panel_size = current.panel_size;
-        // N21：panel_last_pos 属机器态——同 panel_size 保留本机现值
-        s.panel_last_pos = current.panel_last_pos;
-        s.panel_last_pos_physical = current.panel_last_pos_physical;
         s.hotkey_mods = current.hotkey_mods;
         s.hotkey_vk = current.hotkey_vk;
         // N17：命令热键绑定属机器态（组合键占用属机器环境，与 hotkey_mods/vk

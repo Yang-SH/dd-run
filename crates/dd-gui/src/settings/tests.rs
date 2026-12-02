@@ -829,38 +829,26 @@ fn n19_custom_command_multi_keyword_normalize() {
     assert_eq!(back, s);
 }
 
-/// N21（2026-11-21）：唤起定位模式与记忆位置——默认 Cursor/None；旧版本配置
-/// 缺失回落默认；损坏 / 非两元素数组 / 未知模式值回落；合法值（含副屏负坐标）
-/// 往返保真。
+/// N21 移除后：旧配置键仍可被解析，但不得进入 unknown / 不得回写。
 #[test]
-fn n21_panel_pos_defaults_parse_and_roundtrip() {
-    // 默认
-    assert_eq!(
-        Settings::default().panel_pos_mode,
-        crate::settings::PanelPosMode::Cursor
+fn legacy_panel_pos_keys_are_ignored_and_dropped() {
+    let raw = r#"{"theme":"dark","panel_pos_mode":"remember","panel_last_pos":[-1500,200],"panel_last_pos_physical":[2000,100]}"#;
+    let s = Settings::parse_json(raw);
+    assert_eq!(s.theme, ThemePref::Dark, "业务字段照常解析");
+    assert!(
+        s.unknown.is_empty(),
+        "旧 N21 键不得进入 unknown：{:?}",
+        s.unknown
     );
-    assert_eq!(Settings::default().panel_last_pos, None);
-    assert_eq!(Settings::default().panel_last_pos_physical, None);
-    // 旧版本配置缺失 → 默认
-    let old = Settings::parse_json(r#"{"theme":"dark"}"#);
-    assert_eq!(old.panel_pos_mode, crate::settings::PanelPosMode::Cursor);
-    assert_eq!(old.panel_last_pos, None);
-    assert_eq!(old.panel_last_pos_physical, None);
-    // 损坏形态 / 未知模式值回落
-    let bad = Settings::parse_json(r#"{"panel_last_pos":[1],"panel_pos_mode":"weird"}"#);
-    assert_eq!(bad.panel_last_pos, None);
-    assert_eq!(bad.panel_pos_mode, crate::settings::PanelPosMode::Cursor);
-    // 合法值读入 + 往返（副屏负坐标保真）
-    let s = Settings::parse_json(
-        r#"{"panel_pos_mode":"remember","panel_last_pos":[-1500,200],"panel_last_pos_physical":[2000,100]}"#,
-    );
-    assert_eq!(s.panel_pos_mode, crate::settings::PanelPosMode::Remember);
-    assert_eq!(s.panel_last_pos, Some((-1500, 200)));
-    assert_eq!(s.panel_last_pos_physical, Some((2000, 100)));
-    let back = Settings::parse_json(&s.to_json_string());
-    assert_eq!(back, s);
-    let bad_physical = Settings::parse_json(r#"{"panel_last_pos_physical":[1]}"#);
-    assert_eq!(bad_physical.panel_last_pos_physical, None);
+    let out = s.to_json_string();
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    for key in [
+        "panel_pos_mode",
+        "panel_last_pos",
+        "panel_last_pos_physical",
+    ] {
+        assert!(v.get(key).is_none(), "旧键 {key} 不得回写");
+    }
 }
 
 /// N2：`ext_settings` 通道——字段缺失（旧版本配置）默认空；逐条校验
@@ -905,23 +893,19 @@ fn n5_backup_export_strips_and_import_tolerates() {
         custom_commands: vec![
             CustomCommand::new("GitHub", "gh", Url, "https://github.com").unwrap(),
         ],
-        // N21：位置存档属机器/分辨率相关态——随导出剥离
-        panel_last_pos: Some((-1500, 200)),
-        panel_last_pos_physical: Some((2000, 100)),
         ..Settings::default()
     };
     let backup = s.export_backup();
     let v: serde_json::Value = serde_json::from_str(&backup).unwrap();
     assert!(v.get("autostart").is_none(), "机器态剔除：autostart");
     assert!(v.get("panel_size").is_none(), "机器态剔除：panel_size");
-    assert!(
-        v.get("panel_last_pos").is_none(),
-        "机器态剔除：panel_last_pos（N21）"
-    );
-    assert!(
-        v.get("panel_last_pos_physical").is_none(),
-        "机器态剥离：panel_last_pos_physical（P1-17）"
-    );
+    for key in [
+        "panel_pos_mode",
+        "panel_last_pos",
+        "panel_last_pos_physical",
+    ] {
+        assert!(v.get(key).is_none(), "N21 已移除：{key}");
+    }
     assert_eq!(
         v.get(BACKUP_VERSION_KEY).and_then(|x| x.as_str()),
         Some(crate::aggregator::HOST_VERSION),
@@ -939,9 +923,6 @@ fn n5_backup_export_strips_and_import_tolerates() {
     let current = Settings {
         autostart: true,
         panel_size: Some((800, 600)),
-        panel_pos_mode: crate::settings::PanelPosMode::Remember,
-        panel_last_pos: Some((640, 480)),
-        panel_last_pos_physical: Some((1280, 960)),
         hotkey_mods: 0b0110,
         hotkey_vk: 0x50,
         ..Settings::default()
@@ -960,21 +941,31 @@ fn n5_backup_export_strips_and_import_tolerates() {
         Some((800, 600)),
         "panel_size 保留本机现值"
     );
-    // N21：`panel_last_pos` 属机器态——保留本机现值；`panel_pos_mode` 属
-    // **用户偏好**——随导入（备份 "cursor" 覆盖本机 Remember）
-    assert_eq!(
-        imported.panel_pos_mode,
-        crate::settings::PanelPosMode::Cursor,
-        "定位模式属用户偏好，随备份导入"
-    );
-    assert_eq!(imported.panel_last_pos, Some((640, 480)));
-    assert_eq!(imported.panel_last_pos_physical, Some((1280, 960)));
+    for key in [
+        "panel_pos_mode",
+        "panel_last_pos",
+        "panel_last_pos_physical",
+    ] {
+        assert!(
+            !imported.unknown.contains_key(key),
+            "旧 N21 键不得进入 unknown：{key}"
+        );
+        assert!(
+            !imported.to_json_string().contains(&format!("\"{key}\"")),
+            "旧 N21 键不得回写：{key}"
+        );
+    }
     assert_eq!(
         imported.hotkey_mods, 0b0110,
         "热键不随导入（改绑须走捕获流程）"
     );
     assert_eq!(imported.hotkey_vk, 0x50);
     // ④ 未知字段容忍（parse_json 惯例 ②）+ 旧版本 exported_from 不设门槛
+    assert_eq!(
+        imported.unknown.get("future_field").map(String::as_str),
+        Some("true"),
+        "未知字段照常保真"
+    );
     // ⑤ 导出 → 导入往返还原业务字段（机器态按 current 保留）
     let other = Settings {
         warm_capacity: 3,
@@ -989,9 +980,6 @@ fn n5_backup_export_strips_and_import_tolerates() {
         let mut expect = other.clone();
         expect.autostart = current.autostart;
         expect.panel_size = current.panel_size;
-        // N21：panel_last_pos 机器态保留 current；panel_pos_mode 用户偏好随 other
-        expect.panel_last_pos = current.panel_last_pos;
-        expect.panel_last_pos_physical = current.panel_last_pos_physical;
         expect.hotkey_mods = current.hotkey_mods;
         expect.hotkey_vk = current.hotkey_vk;
         expect

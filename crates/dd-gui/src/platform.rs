@@ -133,6 +133,131 @@ mod tests {
         );
     }
 
+    /// 启动首帧：托盘点击/残留滚轮不算活动，光标保持隐藏。
+    #[test]
+    fn launch_first_frame_press_and_wheel_do_not_engage() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let mut scope = MouseHideScope::new();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(800.0, 600.0),
+            )),
+            events: vec![
+                egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
+                egui::Event::PointerButton {
+                    pos: egui::pos2(10.0, 10.0),
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, 1.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: Default::default(),
+                },
+            ],
+            ..Default::default()
+        };
+
+        let mut out = ctx.run_ui(input, |ui| scope.apply(ui.ctx()));
+        out.textures_delta.clear();
+
+        assert!(!scope.pointer_engaged(), "首帧按下/滚轮不得算活动");
+        assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::None);
+    }
+
+    /// 首帧之后真实位移 → 恢复 Default。
+    #[test]
+    fn movement_after_first_frame_restores_default() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let mut scope = MouseHideScope::new();
+        let first = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(800.0, 600.0),
+            )),
+            events: vec![egui::Event::PointerMoved(egui::pos2(10.0, 10.0))],
+            ..Default::default()
+        };
+        let mut first_out = ctx.run_ui(first, |ui| scope.apply(ui.ctx()));
+        first_out.textures_delta.clear();
+
+        let second = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(800.0, 600.0),
+            )),
+            events: vec![egui::Event::PointerMoved(egui::pos2(100.0, 100.0))],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(second, |ui| scope.apply(ui.ctx()));
+        out.textures_delta.clear();
+
+        assert!(scope.pointer_engaged(), "真实位移应算活动");
+        assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::Default);
+    }
+
+    /// 窗口在指针下方移动不得被判成用户活动（首帧唤起从屏幕外移到目标位置）。
+    #[test]
+    fn window_move_under_stationary_pointer_is_not_activity() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let mut scope = MouseHideScope::new();
+        let first = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(800.0, 600.0),
+            )),
+            events: vec![egui::Event::PointerMoved(egui::pos2(400.0, 300.0))],
+            ..Default::default()
+        };
+        let mut first_out = ctx.run_ui(first, |ui| scope.apply(ui.ctx()));
+        first_out.textures_delta.clear();
+
+        let second = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(100.0, 100.0),
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let mut second_out = ctx.run_ui(second, |ui| scope.apply(ui.ctx()));
+        second_out.textures_delta.clear();
+
+        assert!(!scope.pointer_engaged(), "窗口移动不是用户活动");
+    }
+
+    /// 帧尾 enforce 覆盖控件 hover 光标（模拟 TextEdit 设置 Text）。
+    #[test]
+    fn launch_enforce_overrides_widget_cursor() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let mut scope = MouseHideScope::new();
+        let first = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(800.0, 600.0),
+            )),
+            events: vec![egui::Event::PointerMoved(egui::pos2(10.0, 10.0))],
+            ..Default::default()
+        };
+        let mut first_out = ctx.run_ui(first, |ui| scope.apply(ui.ctx()));
+        first_out.textures_delta.clear();
+
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            scope.apply(ui.ctx());
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Text); // 模拟控件覆盖
+            scope.enforce_launch_hide(ui.ctx());
+        });
+        out.textures_delta.clear();
+
+        assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::None);
+    }
+
     /// 守卫语义：新建时未 engaged（供列表抑制残留指针位置的 hover）。
     #[test]
     fn new_scope_is_not_engaged() {

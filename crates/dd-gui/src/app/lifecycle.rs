@@ -8,21 +8,9 @@ use eframe::egui;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-fn should_refresh_apps_on_show(
-    is_windows: bool,
-    at_root: bool,
-    apps_enabled: bool,
-    aggregating: bool,
-    aggregation_completed_at: Option<Instant>,
-    now: Instant,
-) -> bool {
-    is_windows
-        && at_root
-        && apps_enabled
-        && !aggregating
-        && aggregation_completed_at.is_none_or(|completed| {
-            now.duration_since(completed) >= dd_ext::builtins::apps::REENUM_MIN_INTERVAL
-        })
+/// 用户主动唤起（非扩展 `Hide` 保留态）且当前没有聚合在途时，后台刷新数据。
+fn should_refresh_on_show(reset_on_show: bool, aggregating: bool) -> bool {
+    reset_on_show && !aggregating
 }
 
 impl PaletteApp {
@@ -50,20 +38,11 @@ impl PaletteApp {
             // 状态，`reset_on_show=false`）不进此分支，滚动保留语义不变。
             self.window.scroll_follow = true;
         }
-        let apps_enabled = !self
-            .draft
-            .settings
-            .disabled_extensions
-            .iter()
-            .any(|id| id == "com.ddrun.apps");
-        if should_refresh_apps_on_show(
-            cfg!(windows),
-            self.view.stack.at_root(),
-            apps_enabled,
-            self.pool.aggregating,
-            self.pool.aggregation_completed_at,
-            Instant::now(),
-        ) {
+        // 每次用户主动唤起都在后台刷新根页数据：不阻塞首帧，旧列表保留到新
+        // 结果到达；扩展 `Hide` 保留态（reset_on_show=false）不刷新。
+        if should_refresh_on_show(self.window.reset_on_show, self.pool.aggregating) {
+            dd_ext::builtins::apps::request_reenumeration();
+            self.pool.recent_cache = None;
             self.restart_aggregation();
         }
         // 每次唤起都在**光标所在屏居中**（grill 决策 A1；PowerToys Run 行为）。
@@ -98,30 +77,9 @@ impl PaletteApp {
         self.window.shown_size = Some((w, h));
         // 按**目标尺寸**居中（不再读 stale `inner_rect`）：重开设置页后回到根页
         // 时，用根页尺寸定位而非残留的设置页大尺寸，消除位置跳动（issue：
-        // 「切换设置项后关闭重开面板位置变化」）。
-        // N21：位置记忆（opt-in `panel_pos_mode = Remember` 且有存档）→ 恢复
-        // 记忆位置（按其所在屏工作区 clamp）；恢复失败或 Cursor 档（默认）→
-        // 既有居中路径逐位不变。
-        let restored = match self.draft.settings.panel_pos_mode {
-            crate::settings::PanelPosMode::Remember => {
-                if let Some((x, y)) = self.draft.settings.panel_last_pos_physical {
-                    self.restore_remembered_physical_position(ctx, (x, y), (w, h))
-                } else {
-                    match self.draft.settings.panel_last_pos {
-                        Some((x, y)) => self.restore_remembered_position(
-                            ctx,
-                            egui::pos2(x as f32, y as f32),
-                            (w, h),
-                        ),
-                        None => false,
-                    }
-                }
-            }
-            crate::settings::PanelPosMode::Cursor => false,
-        };
-        if !restored {
-            self.center_on_cursor(ctx, (w, h));
-        }
+        // 「切换设置项后关闭重开面板位置变化」）。位置记忆已移除：每次用户
+        // 唤起一律按目标尺寸在光标所在屏重新居中。
+        self.center_on_cursor(ctx, (w, h));
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -166,8 +124,6 @@ impl PaletteApp {
         // v4.12 D37：隐藏前落盘本显示周期的拉伸尺寸（best-effort，见
         // `persist_panel_size`）——此时窗口尺寸即本周期最终尺寸。
         self.persist_panel_size(ctx);
-        // N21：隐藏前落盘面板位置（仅 Remember 档；best-effort 同口径）。
-        self.persist_panel_position(ctx);
         // N20：隐藏前记录查询历史（非空 query 才记——方案「激活或隐藏」双时机
         // 之一）+ 回填游标复位（下次唤起干净状态）。
         let query = self.view.stack.current().list.query().to_owned();
@@ -233,35 +189,6 @@ impl PaletteApp {
             );
             self.draft.settings.panel_size = next;
             self.save_settings_with_feedback();
-        }
-    }
-
-    /// N21（2026-11-21）：隐藏前落盘面板位置（仅 `PanelPosMode::Remember` 档；
-    /// best-effort 同 `persist_panel_size`——inner_rect 不可得即跳过）。
-    /// `Cursor` 档不写（旧存档保留无害：切回 Cursor 后不再读取）。
-    pub(crate) fn persist_panel_position(&mut self, ctx: &egui::Context) {
-        if self.draft.settings.panel_pos_mode != crate::settings::PanelPosMode::Remember {
-            return;
-        }
-        let Some(pos) = ctx.input(|i| i.viewport().inner_rect.map(|r| r.min)) else {
-            return; // inner_rect 不可得（无头/早期帧）：跳过
-        };
-        let p = (pos.x.round() as i32, pos.y.round() as i32);
-        let ppp = ctx.pixels_per_point().max(0.5);
-        let physical = ((pos.x * ppp).round() as i32, (pos.y * ppp).round() as i32);
-        if Some(p) != self.draft.settings.panel_last_pos
-            || Some(physical) != self.draft.settings.panel_last_pos_physical
-        {
-            self.draft.settings.panel_last_pos = Some(p);
-            self.draft.settings.panel_last_pos_physical = Some(physical);
-            self.save_settings_with_feedback();
-            log::debug!(
-                "[dd-gui] 面板位置落盘：logical=({}, {}) physical=({}, {})",
-                p.0,
-                p.1,
-                physical.0,
-                physical.1
-            );
         }
     }
 
@@ -565,112 +492,61 @@ mod tests {
     use std::time::Instant;
 
     #[test]
-    fn n15_refresh_decision_matrix() {
-        let now = Instant::now();
-        let interval = dd_ext::builtins::apps::REENUM_MIN_INTERVAL;
-        let fresh = now - interval + std::time::Duration::from_secs(1);
-        let stale = now - interval;
-
-        assert!(should_refresh_apps_on_show(
-            true, true, true, false, None, now
-        ));
-        assert!(!should_refresh_apps_on_show(
-            true,
-            true,
-            true,
-            false,
-            Some(fresh),
-            now
-        ));
-        assert!(should_refresh_apps_on_show(
-            true,
-            true,
-            true,
-            false,
-            Some(stale),
-            now
-        ));
-        assert!(!should_refresh_apps_on_show(
-            false,
-            true,
-            true,
-            false,
-            Some(stale),
-            now
-        ));
-        assert!(!should_refresh_apps_on_show(
-            true,
-            false,
-            true,
-            false,
-            Some(stale),
-            now
-        ));
-        assert!(!should_refresh_apps_on_show(
-            true,
-            true,
-            false,
-            false,
-            Some(stale),
-            now
-        ));
-        assert!(!should_refresh_apps_on_show(
-            true,
-            true,
-            true,
-            true,
-            Some(stale),
-            now
-        ));
+    fn refresh_on_show_decision() {
+        assert!(should_refresh_on_show(true, false), "用户唤起且空闲 → 刷新");
+        assert!(!should_refresh_on_show(true, true), "聚合在途 → 不叠加");
+        assert!(
+            !should_refresh_on_show(false, false),
+            "扩展 Hide 保留态 → 不刷新"
+        );
+        assert!(!should_refresh_on_show(false, true));
     }
 
     #[cfg(windows)]
     #[test]
-    fn show_restarts_aggregation_after_initial_collection() {
-        let mut app = make_app();
-        app.pool.aggregating = false;
-        app.pool.aggregate_rx = None;
-        app.window.visible = false;
-
-        app.show(&ctx());
-
-        assert!(
-            app.pool.aggregating,
-            "首次聚合完成后唤起应触发应用缓存刷新检查"
-        );
-        assert!(
-            app.pool.aggregate_rx.is_some(),
-            "刷新检查应建立新的聚合结果接收端"
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn show_keeps_fresh_app_cache_without_restarting_aggregation() {
+    fn show_refreshes_even_when_cache_is_fresh() {
         let mut app = make_app();
         app.pool.aggregating = false;
         app.pool.aggregate_rx = None;
         app.pool.aggregation_completed_at = Some(Instant::now());
+        app.window.visible = false;
+        app.window.reset_on_show = true;
 
         app.show(&ctx());
 
-        assert!(!app.pool.aggregating, "30 s 窗口内不得重复全量聚合");
+        assert!(app.pool.aggregating, "每次用户唤起都应后台刷新");
+        assert!(app.pool.aggregate_rx.is_some());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn show_after_extension_hide_keeps_state_without_refresh() {
+        let mut app = make_app();
+        app.pool.aggregating = false;
+        app.pool.aggregate_rx = None;
+        app.pool.aggregation_completed_at = None;
+        app.window.visible = false;
+        app.window.reset_on_show = false;
+
+        app.show(&ctx());
+
+        assert!(!app.pool.aggregating, "扩展 Hide 保留态不触发刷新");
         assert!(app.pool.aggregate_rx.is_none());
     }
 
     #[cfg(windows)]
     #[test]
-    fn show_restarts_aggregation_when_app_cache_window_elapsed() {
+    fn show_skips_refresh_while_aggregating() {
         let mut app = make_app();
-        app.pool.aggregating = false;
+        app.pool.aggregating = true;
         app.pool.aggregate_rx = None;
-        app.pool.aggregation_completed_at =
-            Some(Instant::now() - dd_ext::builtins::apps::REENUM_MIN_INTERVAL);
+        app.window.visible = false;
+        app.window.reset_on_show = true;
 
         app.show(&ctx());
 
-        assert!(app.pool.aggregating, "窗口期满后唤起应重新聚合应用列表");
-        assert!(app.pool.aggregate_rx.is_some());
+        assert!(app.pool.aggregating, "在途聚合保持");
+        assert!(app.pool.aggregate_rx.is_none(), "不得叠加第二次聚合");
     }
 
     /// R-15 验收单测（plan §5 R-15；2026-09-30 seq 协议后重写）：

@@ -4,13 +4,6 @@ use crate::app::PaletteApp;
 use eframe::egui;
 
 #[cfg(any(windows, test))]
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum WindowPlacement {
-    Clamped(f32, f32),
-    OversizedCentered(f32, f32),
-}
-
-#[cfg(any(windows, test))]
 #[derive(Debug, Clone, Copy)]
 struct TargetWorkArea {
     work: (f32, f32, f32, f32),
@@ -43,40 +36,6 @@ fn centered_position(work: (f32, f32, f32, f32), win_w: f32, win_h: f32) -> (f32
 fn viewport_position(physical: (f32, f32), window_ppp: f32) -> (f32, f32) {
     let window_ppp = window_ppp.max(0.5);
     (physical.0 / window_ppp, physical.1 / window_ppp)
-}
-
-#[cfg(any(windows, test))]
-fn place_window(
-    x: f32,
-    y: f32,
-    work: (f32, f32, f32, f32),
-    win_w: f32,
-    win_h: f32,
-) -> WindowPlacement {
-    let work_w = (work.2 - work.0).max(0.0);
-    let work_h = (work.3 - work.1).max(0.0);
-    if win_w > work_w || win_h > work_h {
-        let (x, y) = centered_position(work, win_w, win_h);
-        WindowPlacement::OversizedCentered(x, y)
-    } else {
-        let (x, y) = clamp_to_work(x, y, work, win_w, win_h);
-        WindowPlacement::Clamped(x, y)
-    }
-}
-
-#[cfg(any(windows, test))]
-fn restore_physical_position(
-    saved: (f32, f32),
-    area: TargetWorkArea,
-    target: (f32, f32),
-    window_ppp: f32,
-) -> (f32, f32) {
-    let (win_w, win_h) = physical_window_size(target, area.ppp);
-    let placement = place_window(saved.0, saved.1, area.work, win_w, win_h);
-    let (physical_x, physical_y) = match placement {
-        WindowPlacement::Clamped(x, y) | WindowPlacement::OversizedCentered(x, y) => (x, y),
-    };
-    viewport_position((physical_x, physical_y), window_ppp)
 }
 
 #[cfg(windows)]
@@ -183,102 +142,6 @@ impl PaletteApp {
             ctx.send_viewport_cmd(cmd);
         }
     }
-
-    /// 恢复记忆位置；目标屏 DPI 用于换算，超小屏明确回落居中。
-    #[cfg(windows)]
-    pub(crate) fn restore_remembered_position(
-        &self,
-        ctx: &egui::Context,
-        saved: egui::Pos2,
-        target: (f32, f32),
-    ) -> bool {
-        let window_ppp = ctx.pixels_per_point().max(0.5);
-        let bootstrap = ((saved.x * window_ppp) as i32, (saved.y * window_ppp) as i32);
-        let Some(area) = target_work_area_at(bootstrap, window_ppp) else {
-            return false;
-        };
-        let saved_physical = (saved.x * area.ppp, saved.y * area.ppp);
-        let (win_w, win_h) = physical_window_size(target, area.ppp);
-        let placement = place_window(saved_physical.0, saved_physical.1, area.work, win_w, win_h);
-        if matches!(placement, WindowPlacement::OversizedCentered(_, _)) {
-            log::debug!("[dd-gui] N21 窗口大于目标屏工作区，回落居中");
-        }
-        let (physical_x, physical_y) = match placement {
-            WindowPlacement::Clamped(x, y) | WindowPlacement::OversizedCentered(x, y) => (x, y),
-        };
-        let (x, y) = viewport_position((physical_x, physical_y), window_ppp);
-        log::debug!(
-            "[dd-gui] N21 位置恢复：目标屏 ppp={:.2} saved=({:.0},{:.0}) → ({:.0},{:.0})",
-            area.ppp,
-            saved.x,
-            saved.y,
-            x,
-            y
-        );
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
-        true
-    }
-
-    /// 恢复物理像素位置；选屏不再依赖当前窗口 ppp。
-    #[cfg(windows)]
-    pub(crate) fn restore_remembered_physical_position(
-        &self,
-        ctx: &egui::Context,
-        saved: (i32, i32),
-        target: (f32, f32),
-    ) -> bool {
-        let window_ppp = ctx.pixels_per_point().max(0.5);
-        let Some(area) = target_work_area_at(saved, window_ppp) else {
-            return false;
-        };
-        let (x, y) =
-            restore_physical_position((saved.0 as f32, saved.1 as f32), area, target, window_ppp);
-        log::debug!(
-            "[dd-gui] N21 物理位置恢复：目标屏 ppp={:.2} saved=({}, {}) → ({:.0},{:.0})",
-            area.ppp,
-            saved.0,
-            saved.1,
-            x,
-            y
-        );
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
-        true
-    }
-
-    /// 非 Windows 占位：不恢复（回落居中）。
-    #[cfg(not(windows))]
-    pub(crate) fn restore_remembered_physical_position(
-        &self,
-        _ctx: &egui::Context,
-        _saved: (i32, i32),
-        _target: (f32, f32),
-    ) -> bool {
-        false
-    }
-
-    /// 非 Windows 占位：不恢复（回落居中）。
-    #[cfg(not(windows))]
-    pub(crate) fn restore_remembered_position(
-        &self,
-        _ctx: &egui::Context,
-        _saved: egui::Pos2,
-        _target: (f32, f32),
-    ) -> bool {
-        false
-    }
-}
-
-/// N21 纯 clamp：把点 `(x, y)` 约束进工作区矩形内、窗口 `(win_w, win_h)`
-/// 完整可见。工作区比窗口还窄时钉在左/上缘（单测锚定）。
-/// 纯函数：把窗口左上角 clamp 进工作区（Windows 专用于记忆位置恢复；非 Windows
-/// 无调用方——`cfg(any(windows, test))` 避免 check-linux/macos 的 dead_code 阻断）。
-/// 单测锚定见 [`n21_clamp_to_work`]。
-#[cfg(any(windows, test))]
-fn clamp_to_work(x: f32, y: f32, work: (f32, f32, f32, f32), win_w: f32, win_h: f32) -> (f32, f32) {
-    let (l, t, r, b) = work;
-    let max_x = (r - win_w).max(l);
-    let max_y = (b - win_h).max(t);
-    (x.clamp(l, max_x), y.clamp(t, max_y))
 }
 
 #[cfg(test)]
@@ -297,30 +160,6 @@ mod tests {
     }
 
     #[test]
-    fn p1_17_oversized_window_falls_back_to_centered() {
-        assert_eq!(
-            place_window(300.0, 300.0, (100.0, 100.0, 900.0, 700.0), 900.0, 700.0),
-            WindowPlacement::OversizedCentered(50.0, 50.0)
-        );
-        assert_eq!(
-            place_window(-1500.0, 0.0, (-1920.0, 0.0, 0.0, 1080.0), 650.0, 532.0),
-            WindowPlacement::Clamped(-1500.0, 0.0)
-        );
-    }
-
-    #[test]
-    fn p1_17_restart_uses_saved_physical_position_not_current_window_dpi() {
-        let area = TargetWorkArea {
-            work: (1920.0, 0.0, 3840.0, 1080.0),
-            ppp: 2.0,
-        };
-        assert_eq!(
-            restore_physical_position((2000.0, 100.0), area, (650.0, 440.0), 1.0),
-            (2000.0, 100.0)
-        );
-    }
-
-    #[test]
     fn p1_17_default_center_baseline_is_unchanged() {
         let work = (0.0, 0.0, 2880.0, 1800.0);
         let (win_w, win_h) = physical_window_size((650.0, 440.0), 1.5);
@@ -336,36 +175,5 @@ mod tests {
         assert!(target.ppp >= 1.0);
         assert!(logical_work_size(target.work, target.ppp).0 > 0.0);
         assert!(logical_work_size(target.work, target.ppp).1 > 0.0);
-    }
-
-    /// N21：clamp——界内不动；越界拉回；窗口大于工作区钉左/上缘。
-    #[test]
-    fn n21_clamp_to_work() {
-        // 工作区 (0,0)-(1920,1040)，窗口 650×532
-        assert_eq!(
-            clamp_to_work(100.0, 200.0, (0.0, 0.0, 1920.0, 1040.0), 650.0, 532.0),
-            (100.0, 200.0)
-        );
-        assert_eq!(
-            clamp_to_work(5000.0, 200.0, (0.0, 0.0, 1920.0, 1040.0), 650.0, 532.0),
-            (1270.0, 200.0),
-            "右越界拉回"
-        );
-        assert_eq!(
-            clamp_to_work(-50.0, 2000.0, (0.0, 0.0, 1920.0, 1040.0), 650.0, 532.0),
-            (0.0, 508.0),
-            "左/下越界拉回"
-        );
-        // 工作区比窗口窄（800 宽 < 窗口 900）：钉左缘
-        assert_eq!(
-            clamp_to_work(50.0, 0.0, (0.0, 0.0, 800.0, 1040.0), 900.0, 532.0).0,
-            0.0
-        );
-        // 副屏负象限工作区
-        assert_eq!(
-            clamp_to_work(-1500.0, 0.0, (-1920.0, 0.0, 0.0, 1040.0), 650.0, 532.0),
-            (-1500.0, 0.0),
-            "副屏界内不动"
-        );
     }
 }

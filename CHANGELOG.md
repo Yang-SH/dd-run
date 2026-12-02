@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 面板唤起行为调整（2026-12-02）
+
+- **移除 N21 位置记忆**：删除设置页「唤起位置」卡与 `panel_pos_mode` / `panel_last_pos` / `panel_last_pos_physical` 配置；每次用户唤起一律在光标所在屏重新居中。旧配置中的三个键被忽略，并在下一次保存时自然丢弃（不进入 `unknown` 回写）。
+- **每次用户唤起重置并刷新**：热键、托盘、失焦后再次唤起都会回到根页、清空查询与选中、滚动回顶，并在后台触发一次根页聚合刷新；不阻塞首帧，旧列表保留到新结果到达。apps 枚举增加强制变更检查，30 秒窗口内未变化仍复用快照。
+- **扩展 `Hide` 例外**：协议 §8.3 的「隐藏但保留状态」不变；扩展 `Hide` 后再次唤起仍保留页面与查询，不触发重置/刷新。
+- **启动首帧隐藏光标**：`MouseHideScope` 增加首帧基准，托盘点击/残留滚轮不再解除隐藏；窗口在指针下方移动时重设基准，避免把窗口位移误判为用户活动；搜索框、结果行、图标按钮的 Text/Default/PointingHand 光标由帧尾 `enforce_launch_hide` 覆盖。用户真实移动后恢复常规 hover 光标；面板边缘缩放仍保留 Resize 反馈。
+- **验证**：`cargo fmt --all -- --check`、Clippy `--workspace --all-targets -- -D warnings`、Rust **812 passed / 0 failed / 13 ignored**、`git diff --check` 通过；Node 未改动未复跑。
+
 ## [0.4.0] - 2026-12-01
 
 ### 发布摘要（自 0.3.0 起的变更）

@@ -1096,6 +1096,12 @@ impl eframe::App for PaletteApp {
         self.draw_toast(&ctx);
         self.draw_confirm(&ctx);
         self.draw_context_menu(&ctx, ui);
+        // 启动首帧强制隐藏：搜索框 TextEdit、结果行 hover、图标按钮会在绘制
+        // 阶段把早段 `None` 覆盖成 Text/Default/PointingHand。用户真实移动前
+        // 在此再压一次 `None`；移动后不再强制，控件 hover 光标恢复。
+        if let Some(scope) = self.window.mouse_hide.as_mut() {
+            scope.enforce_launch_hide(&ctx);
+        }
         // v4.10 D36：帧尾缩放热区光标覆盖 + 按下发起 BeginResize（帧尾调用
         // 让光标图标覆盖任何控件 hover 光标，如输入框 Text）。
         crate::ui::chrome::chrome_end(self, &ctx);

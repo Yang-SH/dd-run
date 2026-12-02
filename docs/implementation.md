@@ -1,6 +1,6 @@
 # dd-run 实施方案
 
-> **状态**：生效中 ｜ **版本**：v0.1.90 ｜ **最后更新**：2026-12-01
+> **状态**：生效中 ｜ **版本**：v0.1.92 ｜ **最后更新**：2026-12-02
 > **关联**：[protocol.md](./protocol.md) · [manifest-schema.md](./manifest-schema.md) · [extensions.md](./extensions.md) · [../cmdpal-platform-agnostic-design.md](../cmdpal-platform-agnostic-design.md)
 
 ---
@@ -53,7 +53,7 @@
 | P2-6 search 特殊失败分支 | ✅ 已闭环 | 2026-11-27（隔离 PATH 失败桩） | 三次 `ipc->es` 非空 error 后释放 client；下一次查询恢复 `channel=ipc` 并返回 30 条真实结果 | §2 / search 验收报告 |
 | P2-8 发布说明同步 | ✅ 已闭环 | 2026-12-01（v0.4.0 release run `46587096238`） | 发布说明为 5 个已启用内置；新 sidecar `.sig` 与 v0.3.0 不同，`dd-run-cli --verify-ext-sig` 内置公钥校验 Valid；SHA256SUMS 与 attestation 通过 | §2 / §3.1 |
 | P2-12 A16 恢复子腿 | ✅ 已闭环 | 2026-11-27（隔离 APPDATA） | 恢复 canary 后日志出现「重新聚合首屏」，红字消失且右列恢复「直达」，无手动重启；原环境恢复 | §2 |
-| P2-4 三类快照测试 | 🟨 金图正典闭环，余真机补证 | 2026-11-29 `34a3107` / run `46226703221` | N6/N16/N19 三张 CI WARP 正典已提交，第四轮 snapshot 10/10 全绿；N14 Ctrl+3–8 实按通过，IME Ctrl+1 组词态阻塞；N17 GitHub 受控目标隐藏态触发已通过，N21 单屏离屏位置 clamp 通过，副屏拖拽/混合 DPI 仍阻塞 | §2 / §3.1 / §7 |
+| P2-4 三类快照测试 | 🟨 金图正典闭环，余真机补证 | 2026-11-29 `34a3107` / run `46226703221` | N6/N16/N19 三张 CI WARP 正典已提交，第四轮 snapshot 10/10 全绿；N14 Ctrl+3–8 实按通过，IME Ctrl+1 组词态阻塞；N17 GitHub 受控目标隐藏态触发已通过，N21 已随位置记忆移除而不适用（2026-12-02） | §2 / §3.1 / §7 |
 | P2-3 N15 性能与 N13 补证 | ✅ 已闭环 | 2026-11-29（Windows 实机） | N13 屏蔽/恢复与英文状态过滤通过；N7/N9 随停用不适用；N15 采用 Shell 通知＋开始菜单签名门，热路径中位数 12.005 ms（≤50 ms） | §2 / §3.1 / §7 |
 
 ## 产物与分发（2026-11-23 实测，v0.3.0 发版件）
@@ -977,7 +977,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 
 - **测试与夹具**：新增 N6 标题命中、N16 窗口类别、N19 失效直达标记三条 ignored 快照；N6 断言查询与高亮下标，N16 经生产 `to_panel_item` 构造并断言扩展 id/右列类别，N19 经生产 `custom_command_items` 构造并断言 invalid tag 与本地化前缀。阈值未调整。
 - **CI 生成入口**：`workflow_dispatch.update_snapshots` 开启后由 snapshot runner 执行全部 10 条快照测试、更新失配图，并输出 P2-4 三张带标记的 base64 日志；默认比对缺图时继续执行测试生成 `.new.png`，由 `always()` 步骤回传候选后保持失败（单图缺失时其余正典图直接回传），不自动 bless，并避免首次 PR 因 dispatch 尚不可用而无法自举。
-- **验证与边界**：本机三图逐一临时生成→正常比对，截图确认 `Cal` 高亮、`Windows` 右列与红色 `Path` 标记；临时图已删除。既有 `empty_query_dark` 本机失配 791 像素，故不把本机图作为正典。fmt/Clippy `-D warnings`、Rust **799/0/11**、Node **32/32**、YAML 解析通过；缺图检查/回传脚本实跑且 base64 解码逐字节一致（`target/acceptance/p2-4-audit-20261128/`）。代码与 CI 入口源于 `c0aaa0d`，已随 `216f131` 推送；run `46220832531` 首轮既有 7/10 通过、N6/N16/N19 缺正典并回传候选。run `46224223044` 候选经 CRC、650×440 尺寸与画面验收后由 `34a3107` 提交；第四轮 run `46226703221` 全部适用 job success，snapshot **10/10（10 passed / 0 failed）**。P2-4 金图部分闭环。N14 Ctrl+3–8 已逐项实按通过，当前第 3–8 行均正确激活；IME 组词期 Ctrl+1 因无法进入真实 IME 组词态记为阻塞，非通过。N17 GitHub 受控目标隐藏态触发已通过：`Ctrl+Alt+G` 触发槽 1，日志与 Edge 地址栏均为 `https://github.com/Yang-SH/dd-run`，面板未显示；N14 证据见 `target/acceptance/p2-4-n14-20261129/`，N17 证据见 `target/acceptance/p2-4-n17-20261129/`。N21 单屏离屏位置 clamp 已通过：记忆位置 `(-500,-500)` 恢复到 `(0,0)`，`(5000,5000)` 恢复到 `(1270,500)`，窗口均完整落在 1920×1032 工作区内；证据见 `target/acceptance/p2-4-n21-20261129/`。P2-4 仍保留 N14 IME、N21 副屏拖拽/混合 DPI 真机补证。
+- **验证与边界**：本机三图逐一临时生成→正常比对，截图确认 `Cal` 高亮、`Windows` 右列与红色 `Path` 标记；临时图已删除。既有 `empty_query_dark` 本机失配 791 像素，故不把本机图作为正典。fmt/Clippy `-D warnings`、Rust **799/0/11**、Node **32/32**、YAML 解析通过；缺图检查/回传脚本实跑且 base64 解码逐字节一致（`target/acceptance/p2-4-audit-20261128/`）。代码与 CI 入口源于 `c0aaa0d`，已随 `216f131` 推送；run `46220832531` 首轮既有 7/10 通过、N6/N16/N19 缺正典并回传候选。run `46224223044` 候选经 CRC、650×440 尺寸与画面验收后由 `34a3107` 提交；第四轮 run `46226703221` 全部适用 job success，snapshot **10/10（10 passed / 0 failed）**。P2-4 金图部分闭环。N14 Ctrl+3–8 已逐项实按通过，当前第 3–8 行均正确激活；IME 组词期 Ctrl+1 因无法进入真实 IME 组词态记为阻塞，非通过。N17 GitHub 受控目标隐藏态触发已通过：`Ctrl+Alt+G` 触发槽 1，日志与 Edge 地址栏均为 `https://github.com/Yang-SH/dd-run`，面板未显示；N14 证据见 `target/acceptance/p2-4-n14-20261129/`，N17 证据见 `target/acceptance/p2-4-n17-20261129/`。N21 已随位置记忆移除而不适用（2026-12-02），既有单屏 clamp 证据保留为历史记录；P2-4 仍保留 N14 IME 组词态真机补证。
 
 ### P2-3 N13/N15 补证与 N15 性能闭环（2026-11-29，已闭环）
 
@@ -1119,6 +1119,8 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-30 | **810**（无测试数变化） | 文档一致性收口：当前基线同步到 main `161dc0f` / Node 121 / CI `46416582035`，P2-2 当前状态改为持久会话观测中，P1-8 真机复选框与 P2-6 已闭环口径回写；新增 2 条防漂移回归，文档回归 **10/10**、Node **123 passed / 5 skipped**，suite validate/docs、docscan 与 diff 检查通过 | 🟨 当前工作副本（未提交） |
 | 2026-11-30 | **810**（无测试数变化） | P2-2 21:26 复核：PID `15932` 仍为 `running`，隔离 APPDATA 与观测开关正确；汇总 1 个观测日、最长连续 1 天、命中率 100%，结论 `pending`。证据 `process-check-20261130-2126.json` 与 `observation-summary-20261130.json` 已落盘 | 🟨 观测中 |
 | 2026-11-30 | **810**（无测试数变化） | P2-1 21:36 复核：纳入 PR run `46366280026`，样本扩大为 7 个 PR / 35 组，绝对偏差 p50 0.7%、p90 3.3%、p95 5.2%、最大 6.6%，最大正向退化 +5.2%；当前 token `admin: true`，但 main 分支保护 API 仍为 404，转阻塞前置未满足。新增 1 条防漂移回归，Node **124 passed / 5 skipped**；证据 `target/acceptance/p2-1-bench-summary-20261130.json` | 🟨 继续观察 |
+| 2026-12-02 | **808** | -2：删除 N21 位置记忆（窗口恢复链 3 条测试删除、apps 强制检查代际 +1；settings/lifecycle 测试数净零）；每次用户唤起重置根页并在后台 `restart_aggregation`，apps 增加 `request_reenumeration` 强制变更检查。fmt/Clippy `-D warnings`、Rust **808/0/13** 通过 | 🟨 当前工作副本（未提交） |
+| 2026-12-02 | **812** | +4：启动首帧隐藏光标——`MouseHideScope` 增加 `primed` 首帧基准、原始 `MouseWheel` 事件活动判定、窗口移动重设基准；帧尾 `enforce_launch_hide` 覆盖搜索框/结果行/按钮的 hover 光标。新增 4 条 headless 测试（首帧按下/滚轮不解除、首帧后位移恢复、帧尾覆盖控件 Text、窗口移动不算活动）。fmt/Clippy `-D warnings`、Rust **812/0/13** 通过 | 🟨 当前工作副本（未提交） |
 
 **两条使用注意**：① 直接运行 `crates/dd-host/tests/roundtrip*.rs` 在样本未构建时仍可能打印 SKIP 并 return；统一 runner 的 `rust-workspace`/`cli-integration` 会构建或校验前置，本轮实测 SKIP=0。② 测试门禁**均为 debug profile**，`#[cfg(debug_assertions)]` 类 release-only 编译错误检不到 —— 交付/发布前必须实跑 `cargo build --release`（见 §7 构建环境记档与 `CHANGELOG` 的 release 阻塞条目）。
 
@@ -1188,7 +1190,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **图标与字体优化 I1/I2/F1/F2**：✅ 已关闭（2026-09-12）。I3 未做。详情见 [`icons-typography-plan.md`](./icons-typography-plan.md)。
 - **遗留项**：见 §6.1 台账——L1/L2/L3/L4/L5/L6/L7/L8/L9/L10 全部 ✅ 销项，无开放项。
 - **版本与发版**：crates 版本 `dd-gui`/`dd-host`/`dd-ext`/`dd-ext-sample`/`dd-run-cli` = **0.4.0**，`dd-protocol` = **1.0.0**；已发布 tag `v0.1.0`、`v0.1.1`、`v0.2.0`、`v0.2.1`、**`v0.3.0`（2026-11-23，三平台产物 + SHA256SUMS + build provenance 端到端验证通过）**、**`v0.4.0`（2026-12-01，三平台产物 + SHA256SUMS + attestation 验证通过；release run `46587096238`）**，分支 `main`。
-- **当前开放项（2026-12-01 回写）**：以 [未完善事项清单 v1.74](./未完善事项清单-2026-10-25.md) §1.1 为唯一执行入口，共 **14 条执行任务登记（P0 0 / P1 9 / P2 5）**。P0-1/P0-2/P1-1/P1-2/P1-3/P1-4/P1-5/P1-6/P1-8/P1-15/P2-3/P2-5/P2-6/P2-7/P2-8/P2-11/P2-12 已闭环；P1 = ALTRun 正式部分验收 1（P1-7/A19，与 P1-14 共用 UAC 提权余腿）+ 代码前置真机复核 3（P1-14/P1-16/P1-17）+ 平台外部腿 5（P1-9/P1-10/P1-11/P1-12/P1-13）；P2 = bench/frecency 观测 2 + ALTRun 方案级补证 1 + O15/O16 尾部 2。正式真机计数仍为 **5 + 1 + 0**；条件保留 1 项与远期搁置 2 类不计入任务。当前 main `ecdbe94` 的 Rust **810/0/13**、Node **124 passed / 5 skipped**，CI run `46586291393` 所有适用 job success，Package toolchain selection 与 search conformance 实际执行，bench 按规则 skipped；P2-2 已通过持久会话重新开始，首日 1 条真实样本落盘。**已闭环**：S-01…S-12、R1–R26 代码与可做真机腿、F1–F11、严审 P1–P8 与 UI-1~UI-7、O1–O14 代码项、refactor 批次 A–E、fuzz 七夜、v0.3.0 发版链验证、P1-2 三平台候选、P1-3 A10 隔离导入往返、P1-4 A12 真实 IME 手动验收、P1-5 A13 备份环挤出、P1-6 A14 备份恢复、P1-8 A20 片段导入往返、P2-3/P2-5/P2-6/P2-8/P2-11/P2-12。
+- **当前开放项（2026-12-01 回写）**：以 [未完善事项清单 v1.74](./未完善事项清单-2026-10-25.md) §1.1 为唯一执行入口，共 **14 条执行任务登记（P0 0 / P1 9 / P2 5）**。P0-1/P0-2/P1-1/P1-2/P1-3/P1-4/P1-5/P1-6/P1-8/P1-15/P2-3/P2-5/P2-6/P2-7/P2-8/P2-11/P2-12 已闭环；P1 = ALTRun 正式部分验收 1（P1-7/A19，与 P1-14 共用 UAC 提权余腿）+ 代码前置真机复核 3（P1-14/P1-16/P1-17）+ 平台外部腿 5（P1-9/P1-10/P1-11/P1-12/P1-13）；P2 = bench/frecency 观测 2 + ALTRun 方案级补证 1 + O15/O16 尾部 2。正式真机计数仍为 **5 + 1 + 0**；条件保留 1 项与远期搁置 2 类不计入任务。当前 main `ecdbe94` 的发布基线 Rust **810/0/13**、Node **124 passed / 5 skipped**；2026-12-02 面板唤起调整后的工作副本为 **812/0/13**，CI run `46586291393` 所有适用 job success，Package toolchain selection 与 search conformance 实际执行，bench 按规则 skipped；P2-2 已通过持久会话重新开始，首日 1 条真实样本落盘。**已闭环**：S-01…S-12、R1–R26 代码与可做真机腿、F1–F11、严审 P1–P8 与 UI-1~UI-7、O1–O14 代码项、refactor 批次 A–E、fuzz 七夜、v0.3.0 发版链验证、P1-2 三平台候选、P1-3 A10 隔离导入往返、P1-4 A12 真实 IME 手动验收、P1-5 A13 备份环挤出、P1-6 A14 备份恢复、P1-8 A20 片段导入往返、P2-3/P2-5/P2-6/P2-8/P2-11/P2-12。
 
 ---
 
@@ -1376,5 +1378,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-11-30 | **P2-2 持久会话重启**：任务计划程序启动当前 main release 候选，隔离 APPDATA 与观测开关经目标 PID 复核；首日 1 条真实样本落盘 | 🟨 观测中 |
 | 2026-12-01 | **0.4.0 发版准备**：workspace 版本 0.3.0→0.4.0，CHANGELOG 归段（40 节 + 发布摘要 7 组，段日期 2026-12-01），README 中英同步、产物名按 0.4.0 占位；Rust 810/0/13、Node 124/5 | 🟨 待 tag |
 | 2026-12-01 | **0.4.0 发布闭环**：tag `v0.4.0` @ `ecdbe94`，release run `46587096238` 三平台构建与 publish 全 success；zip 4,626,436 B（host 9,270,784 B），SHA256SUMS 三件校验与 attestation verify 通过；新 sidecar `.sig` 与 v0.3.0 不同且内置公钥验签 Valid；P2-8 销项，剩余 **14（P0 0 / P1 9 / P2 5）** | ✅ 已发布 |
+| 2026-12-02 | **面板唤起行为调整**：删除 N21 位置记忆，改为每次用户唤起光标屏居中 + 重置根页 + 后台刷新；apps 增加强制变更检查代际。Rust **808/0/13**、fmt/Clippy 全绿；扩展 `Hide` 保留态不刷新 | 🟨 工作副本 |
+| 2026-12-02 | **光标启动隐藏**：首帧基准 + 原始滚轮事件 + 窗口移动重设基准 + 帧尾强制隐藏，修复控件 hover 光标覆盖与首帧窗口位移误判；新增 4 条 headless 回归。Rust **812/0/13**、fmt/Clippy 全绿 | 🟨 工作副本 |
 
 > 构建环境记档：本机 windows-gnu 链接需补 `as.exe`（与 dlltool 同目录）与 `libshlwapi.a`（2026-09-03 修复）；跑测试前须 `export APPDATA`（否则 apps 图标抽取测试必失败，见 CHANGELOG）。

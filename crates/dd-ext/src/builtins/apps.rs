@@ -97,6 +97,17 @@ pub fn spec() -> ExtensionSpec {
 /// N15 应用缓存重枚举窗口；宿主唤起门控与扩展侧共用。
 pub const REENUM_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// 宿主每次用户唤起时要求「绕过 30 s 窗口做一次变更检查」的代际计数。
+/// 检查仍走 Shell 脏标记 + 开始菜单签名，未变化时复用快照。
+#[cfg(windows)]
+static APP_REFRESH_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 宿主调用：请求下一次应用枚举绕过 30 s 窗口检查（非 Windows 为 no-op）。
+pub fn request_reenumeration() {
+    #[cfg(windows)]
+    APP_REFRESH_GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
 /// 平台枚举与启动（按 OS 分实现）。
 #[cfg(windows)]
 mod sys {
@@ -341,6 +352,8 @@ mod sys {
         enumerated_at: std::time::Instant,
         start_menu_signature: u64,
         enumeration_failed: bool,
+        /// 已消费的宿主强制检查代际；变化时绕过 30 s 快路径。
+        refresh_generation: u64,
     }
 
     static APP_CACHE: OnceLock<std::sync::RwLock<Option<AppCacheInner>>> = OnceLock::new();
@@ -492,6 +505,16 @@ mod sys {
         }
     }
 
+    /// 缓存可复用 = 窗口未过期且宿主未请求强制检查。
+    fn cache_reusable(
+        cached: &AppCacheInner,
+        current_generation: u64,
+        now: std::time::Instant,
+    ) -> bool {
+        cached.refresh_generation == current_generation
+            && !should_reenumerate(Some(cached.enumerated_at), now)
+    }
+
     /// 应用列表快照（N15：30 s 窗口门控重枚举）。
     ///
     /// AppsFolder 由 Shell 变更通知标记脏态，开始菜单由文件签名标记变化；两者
@@ -500,11 +523,13 @@ mod sys {
     /// 返回 `Arc` 快照：读路径零拷贝（调用方 `top_level_commands` / invoke
     /// 索引寻址语义不变，`Arc<Vec<App>>` 自动解引用）。
     fn app_list() -> std::sync::Arc<Vec<App>> {
+        let generation = APP_REFRESH_GENERATION.load(Ordering::Acquire);
         let cell = APP_CACHE.get_or_init(|| std::sync::RwLock::new(None));
-        // 快路径：读锁下窗口未过期直接取（PoisonError → 跳过快路径走慢路径恢复）
+        // 快路径：读锁下窗口未过期且无强制检查请求直接取
+        //（PoisonError → 跳过快路径走慢路径恢复）。
         if let Ok(guard) = cell.read() {
             if let Some(inner) = guard.as_ref() {
-                if !should_reenumerate(Some(inner.enumerated_at), std::time::Instant::now()) {
+                if cache_reusable(inner, generation, std::time::Instant::now()) {
                     return inner.apps.clone();
                 }
             }
@@ -512,7 +537,7 @@ mod sys {
         // 慢路径：写锁 + 双检（并发聚合可能已完成本次窗口的重枚举）
         let mut guard = cell.write().unwrap_or_else(|e| e.into_inner());
         if let Some(inner) = guard.as_ref() {
-            if !should_reenumerate(Some(inner.enumerated_at), std::time::Instant::now()) {
+            if cache_reusable(inner, generation, std::time::Instant::now()) {
                 return inner.apps.clone();
             }
         }
@@ -528,6 +553,7 @@ mod sys {
                 && inner.start_menu_signature == signature
             {
                 inner.enumerated_at = std::time::Instant::now();
+                inner.refresh_generation = generation;
                 return inner.apps.clone();
             }
         }
@@ -538,6 +564,7 @@ mod sys {
             start_menu_signature: signature,
             enumeration_failed,
             apps: apps.clone(),
+            refresh_generation: generation,
         });
         apps
     }
@@ -1501,6 +1528,21 @@ mod sys {
                 .checked_sub(std::time::Duration::from_secs(31))
                 .expect("回退 31 s 可行");
             assert!(should_reenumerate(Some(stale), now), "窗口期满重枚举");
+        }
+
+        /// 宿主强制检查：同代际窗口内复用；代际变化即绕过窗口（仍走签名检查）。
+        #[test]
+        fn force_generation_bypasses_window() {
+            let now = std::time::Instant::now();
+            let cached = AppCacheInner {
+                apps: std::sync::Arc::new(Vec::new()),
+                enumerated_at: now,
+                start_menu_signature: 0,
+                enumeration_failed: false,
+                refresh_generation: 7,
+            };
+            assert!(cache_reusable(&cached, 7, now), "同代际窗口内复用");
+            assert!(!cache_reusable(&cached, 8, now), "代际变化必须重新检查");
         }
 
         #[test]
