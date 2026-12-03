@@ -1,7 +1,8 @@
 //! dd-ext-shell —— 内置「Shell 命令」扩展（`com.ddrun.shell`，⚙️ 平台相关）。
 //!
 //! 功能（M4 A10 核对点：Shell 执行）：
-//! - **顶层**：`shell.open_terminal` —— 打开新终端窗口（Windows `cmd`）；
+//! - **顶层**：`shell.open_terminal` —— 打开新终端窗口（Windows `PowerShell`，
+//!   即 Windows 默认终端；无头执行仍走 `cmd /C`）；
 //! - **兜底**（§6.2）：模板命令 `shell.run.query`，`title = "运行 {query}"`——
 //!   宿主渲染替换 `{query}`；invoke 时对 `context.query` 做**无头执行**
 //!   （Windows `cmd /C`，捕获 stdout+stderr），3 秒超时终止，结果摘要以
@@ -38,8 +39,8 @@ pub fn spec() -> ExtensionSpec {
         id: "com.ddrun.shell",
         display_name: tr("Shell", "Shell"),
         description: tr(
-            "打开终端 / 在面板中执行 shell 命令（Windows cmd）",
-            "Open a terminal / run shell commands in the panel (Windows cmd)",
+            "打开 PowerShell 终端 / 在面板中执行 shell 命令（cmd）",
+            "Open a PowerShell terminal / run shell commands in the panel (cmd)",
         ),
         frozen: true,
         has_fallback: true,
@@ -97,7 +98,13 @@ mod sys {
         vec![CommandItem {
             id: "shell.open_terminal".to_string(),
             title: tr("打开终端", "Open Terminal").to_string(),
-            subtitle: Some(tr("打开新的 cmd 窗口", "Open a new cmd window").to_string()),
+            subtitle: Some(
+                tr(
+                    "打开新的 PowerShell 窗口（Windows 默认终端）",
+                    "Open a new PowerShell window (Windows default terminal)",
+                )
+                .to_string(),
+            ),
             icon: Some(Icon {
                 kind: IconKind::Glyph,
                 value: "\u{E756}".to_string(),
@@ -197,7 +204,9 @@ mod sys {
     pub fn handle_invoke(params: &InvokeParams) -> (CommandResult, Vec<Effect>) {
         match params.id.as_str() {
             "shell.open_terminal" => {
-                // start 新窗口中的 cmd（CREATE_NO_WINDOW 隐藏 start 自身控制台）。
+                // start 新窗口中的 PowerShell（CREATE_NO_WINDOW 隐藏 start 自身
+                // 控制台）。Win11 若把默认终端设为 Windows Terminal，console
+                // 重定向会把它托管到 Windows Terminal 里，仍符合「默认终端」语义。
                 //
                 // ⚠️ 必须**显式指定起始目录**：否则 `start` 继承宿主进程的 CWD——
                 // 从任意目录启动 dd-run 时终端会落在该目录（真机反馈：宿主在
@@ -205,7 +214,7 @@ mod sys {
                 // （默认 `%USERPROFILE%`）不一致。统一为**用户主目录**。
                 use std::os::windows::process::CommandExt;
                 let mut command = Command::new("cmd.exe");
-                command.args(["/C", "start", "", "cmd"]);
+                command.args(["/C", "start", "", "powershell.exe"]);
                 if let Some(dir) = home_dir() {
                     command.current_dir(dir);
                 }
@@ -459,6 +468,22 @@ mod sys {
         #[cfg(windows)]
         fn home_dir_resolves_user_profile() {
             assert!(home_dir().is_some(), "Windows 应能解析 USERPROFILE");
+        }
+
+        /// 「打开终端」使用 Windows 默认终端 PowerShell（中英文副标题都应
+        /// 明示，避免用户在 cmd / PowerShell 间产生歧义）。
+        #[test]
+        fn open_terminal_targets_powershell() {
+            let items = top_level_commands();
+            let item = items
+                .iter()
+                .find(|i| i.id == "shell.open_terminal")
+                .expect("应有打开终端命令");
+            let subtitle = item.subtitle.as_deref().unwrap_or("");
+            assert!(
+                subtitle.contains("PowerShell"),
+                "打开终端应指向 PowerShell，实得副标题：{subtitle}"
+            );
         }
 
         #[test]

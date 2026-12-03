@@ -77,9 +77,26 @@ pub fn classify(current: &str, tag: &str) -> UpdateStatus {
     }
 }
 
+/// 构造系统 `curl` 子进程命令。
+///
+/// **Windows 必须 `CREATE_NO_WINDOW`**：release 为 GUI 子系统，spawn 控制台
+/// 程序（curl.exe）默认会新建一个控制台窗口——真机反馈 2026-12-03：点击
+/// 「检查更新」后弹出黑色命令行，且该窗口抢走焦点触发面板失焦自动隐藏。
+/// 检查（[`fetch_latest_tag`]）与下载（`app::update_check::curl_to_file`）
+/// 共用本构造器，避免任何 curl 调用再弹出控制台。
+pub(crate) fn curl_command() -> std::process::Command {
+    let mut command = std::process::Command::new("curl");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    command
+}
+
 /// 经系统 `curl` 拉取 latest release 的 `tag_name`（网络/超时/解析失败 → Err）。
 pub fn fetch_latest_tag(timeout_secs: u64) -> Result<String, String> {
-    let output = std::process::Command::new("curl")
+    let output = curl_command()
         .args([
             "-fsSL", // fail 静默 + 重定向跟随；-S 把错误送到 stderr
             "--max-time",
@@ -252,6 +269,17 @@ pub fn verify_zip_bytes(sums_text: &str, asset: &str, zip_bytes: &[u8]) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2026-12-03 真机回归锚：检查/下载的 curl 子进程统一经本构造器创建
+    /// （Windows 已带 CREATE_NO_WINDOW，不弹控制台、不抢面板焦点）。
+    #[test]
+    fn curl_command_targets_system_curl() {
+        assert_eq!(
+            curl_command().get_program().to_string_lossy(),
+            "curl",
+            "必须使用系统 curl"
+        );
+    }
 
     #[test]
     fn parse_tag_name_extracts_field() {

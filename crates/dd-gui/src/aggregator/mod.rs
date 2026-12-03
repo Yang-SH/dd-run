@@ -701,6 +701,7 @@ mod tests {
             ("com.ddrun.calc", "命令"),
             ("com.ddrun.websearch", "网页"),
             ("com.ddrun.shell", "命令"),
+            ("com.ddrun.filesearch", "文件"),
             ("com.example.unknown", "命令"),
         ];
         for (ext_id, expected) in zh_cases {
@@ -716,6 +717,7 @@ mod tests {
             ("com.ddrun.calc", "Command"),
             ("com.ddrun.websearch", "Web"),
             ("com.ddrun.shell", "Command"),
+            ("com.ddrun.filesearch", "Files"),
             ("com.example.unknown", "Command"),
         ];
         for (ext_id, expected) in en_cases {
@@ -1056,6 +1058,11 @@ mod n11_tests {
         assert!(it.id.starts_with("recent:"), "id = recent:<路径>");
         assert_eq!(it.ext_id, HOST_CUSTOM_EXT_ID, "宿主虚拟条目");
         assert_eq!(it.section, "最近文件");
+        assert_eq!(
+            it.result_category.as_deref(),
+            Some("文件"),
+            "最近文件类型标注 = 文件（不落宿主兜底的「命令」）"
+        );
         assert!(!it.pinyin.is_empty(), "标题进拼音索引（宿主管线口径）");
         assert!(matches!(it.command, dd_protocol::model::CommandRef::Invoke));
     }
@@ -1136,6 +1143,11 @@ mod n18_tests {
         assert_eq!(it.title, "邮箱签名");
         assert_eq!(it.subtitle, "Best regards.…", "首行预览 + 省略号（含换行）");
         assert_eq!(it.section, "片段");
+        assert_eq!(
+            it.result_category.as_deref(),
+            Some("片段"),
+            "片段类型标注 = 片段（不落宿主兜底的「命令」）"
+        );
         // 拼音索引 = 标题汉字（pinyin_haystack 跳过非汉字——ASCII 关键词的
         // 「关键词即搜」走 tags 通道，与 N1 自定义命令同机制）。
         assert!(!it.pinyin.is_empty(), "标题拼音索引（宿主管线）");

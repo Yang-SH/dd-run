@@ -198,8 +198,11 @@ fn download_and_verify(version: &str, zip_path: &Path, sums_path: &Path) -> Upda
 }
 
 /// 经系统 curl 下载 URL 到目标文件（失败时尽力删除半截文件）。
+///
+/// 子进程经 [`update_check::curl_command`] 构造——Windows 以
+/// `CREATE_NO_WINDOW` 启动，不弹控制台、不抢面板焦点。
 fn curl_to_file(url: &str, dest: &Path, max_time_secs: u64) -> Result<(), String> {
-    let output = std::process::Command::new("curl")
+    let output = update_check::curl_command()
         .args([
             "-fsSL",
             "--max-time",

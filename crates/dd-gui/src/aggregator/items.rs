@@ -207,6 +207,9 @@ fn category_label_for(ext_id: &str, lang: Lang) -> &'static str {
         "bookmarks" => "cat.bookmarks",
         // N16：窗口切换器（com.ddrun.windows）
         "windows" => "cat.windows",
+        // 文件搜索（com.ddrun.filesearch）：结果均为文件/目录（行内右列对具体
+        // 文件结果改显所在文件夹路径），入口/提示行也应标「文件」而非「命令」。
+        "filesearch" => "cat.file",
         // calc / shell / 第三方统一归为「命令」
         _ => "cat.command",
     };
@@ -319,7 +322,9 @@ pub fn recent_file_item(entry: &RecentEntry, section: &str, lang: Lang) -> Panel
         section: section.to_string(),
         icon: None,
         tags: Vec::new(),
-        result_category: Some(category_label_for(HOST_CUSTOM_EXT_ID, lang).to_string()),
+        // 最近文件是「文件」类结果；宿主虚拟条目不能走 `category_label_for`
+        // 的第三方兜底（那是「命令」，与真实类型不符）。
+        result_category: Some(text::t(lang, "cat.file").to_string()),
         command: dd_protocol::model::CommandRef::Invoke,
         more_commands: Vec::new(),
     }
@@ -353,7 +358,8 @@ pub fn snippet_items(
                 section: section.to_string(),
                 icon: None,
                 tags: vec![sn.keyword.clone()],
-                result_category: Some(category_label_for(HOST_CUSTOM_EXT_ID, lang).to_string()),
+                // 片段是独立结果类型（分组同为「片段」），不沿用宿主兜底的「命令」。
+                result_category: Some(text::t(lang, "cat.snippets").to_string()),
                 command: dd_protocol::model::CommandRef::Invoke,
                 more_commands: Vec::new(),
             }
