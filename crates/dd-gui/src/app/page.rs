@@ -2,8 +2,9 @@
 
 use crate::aggregator;
 use crate::app::e2e::E2eSample;
+use crate::app::inline_files::DeferredPage;
 use crate::app::pool::get_items_on;
-use crate::app::PaletteApp;
+use crate::app::{PaletteApp, FILE_SEARCH_EXT_ID};
 use crate::ext_client::ExtClient;
 use crate::navigation::PageState;
 use crate::state::PanelItem;
@@ -237,6 +238,8 @@ impl PaletteApp {
         let popped = self.view.stack.go_back();
         if popped.is_some() {
             self.window.want_focus = true;
+            // 被弹出的页面若正等待内联查询归还后补发，请求已无意义。
+            self.pool.deferred_page = None;
         }
         popped
     }
@@ -263,6 +266,8 @@ impl PaletteApp {
         title: Option<String>,
     ) {
         let title = title.unwrap_or_default();
+        // 新导航使旧的延迟补发请求失效（随后本页若再次延迟会重新登记）。
+        self.pool.deferred_page = None;
         self.view
             .stack
             .push(PageState::nested(page_id, title, ext_id, Vec::new()));
@@ -292,6 +297,20 @@ impl PaletteApp {
         search: Option<String>,
         command_id: Option<String>,
     ) {
+        // 内联文件查询在途时，文件页请求不报「扩展忙」而是延迟补发：
+        // 内联结果返回、客户端归还后由 `try_dispatch_deferred_page` 重新发起。
+        if ext_id == FILE_SEARCH_EXT_ID
+            && self.pool.inline_files.rx.is_some()
+            && self.pool.page_rx.is_none()
+        {
+            log::debug!("[dd-gui] 文件页请求延迟：内联查询在途 page={page_id}（客户端归还后补发）");
+            self.pool.deferred_page = Some(DeferredPage {
+                ext_id: ext_id.to_string(),
+                page_id: page_id.to_string(),
+                command_id,
+            });
+            return;
+        }
         let lang = self.view.lang_effective; // 预捕获：current_mut() 借用期内不能调 self.tr
                                              // 补拉状态预备（真机 2026-09-14 两轮反馈）：凡发起 get_items 先做预备
                                              // ——有旧结果 → 保留展示（stale-while-revalidate）；列表为空 → **延迟**切

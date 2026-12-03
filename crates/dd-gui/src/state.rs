@@ -198,6 +198,9 @@ pub struct PanelState {
     /// bench 面不受影响：set_query_2000 零命中、panel 组空查询）。空查询 /
     /// 嵌套页恒 `None`（金图字节安全）。
     title_highlights: Option<Vec<Vec<usize>>>,
+    /// 根页内联文件结果条数（恒位于 `items` 尾部）：不参与模糊评分与排序，
+    /// 空查询不显示；由 [`Self::set_inline_items`] 维护。嵌套页恒 0。
+    inline_len: usize,
 }
 
 impl PanelState {
@@ -237,6 +240,7 @@ impl PanelState {
             usage: None,
             // N6：高亮表随查询重算产出；构造点空查询 → None（recompute 收口）。
             title_highlights: None,
+            inline_len: 0,
         };
         s.recompute_visible();
         s.reset_selection();
@@ -340,6 +344,9 @@ impl PanelState {
             return false;
         }
         self.query = q;
+        // 查询变化：旧内联文件结果不再具有权威性，立即丢弃（同帧生效，
+        // 避免旧查询的文件行残留到新查询下）。
+        self.truncate_inline_items();
         self.recompute_visible();
         self.clamp_selection();
         truncated
@@ -379,15 +386,81 @@ impl PanelState {
                     // 同条目重复注入（非打字帧逐帧调用）→ 零变化
                 } else {
                     self.items.retain(|i| !i.id.starts_with(prefix));
-                    self.items.push(new);
+                    let at = self.command_end();
+                    self.items.insert(at, new);
                     recompute(self);
                 }
             }
             (None, Some(new)) => {
-                self.items.push(new);
+                let at = self.command_end();
+                self.items.insert(at, new);
                 recompute(self);
             }
         }
+    }
+
+    /// 命令区末尾下标（= `items` 中内联文件尾区的起点）。
+    fn command_end(&self) -> usize {
+        self.items.len().saturating_sub(self.inline_len)
+    }
+
+    /// 移除内联文件尾区（不重算可见表；调用方负责后续 recompute / selection）。
+    fn truncate_inline_items(&mut self) {
+        if self.inline_len == 0 {
+            return;
+        }
+        let at = self.command_end();
+        self.items.truncate(at);
+        self.inline_len = 0;
+    }
+
+    /// 替换内联文件结果（根页尾部，不参与模糊评分/排序）。
+    ///
+    /// 空查询下即使注入也不会显示（见 `recompute_visible`）；正常调用方只在
+    /// 根页非空查询且结果落地时调用。选中项按 `(ext_id, id)` 恢复，id 因
+    /// 扩展重新注册而漂移时按 `(ext_id, subtitle)` 兜底恢复（文件行 subtitle
+    /// 为稳定路径）。
+    pub fn set_inline_items(&mut self, new_items: Vec<PanelItem>) {
+        let at = self.command_end();
+        if self.items[at..] == new_items[..] {
+            return;
+        }
+        let selected = self
+            .selected_item()
+            .map(|it| (it.ext_id.clone(), it.id.clone(), it.subtitle.clone()));
+        self.items.truncate(at);
+        self.items.extend(new_items);
+        self.inline_len = self.items.len() - at;
+        self.recompute_visible();
+        let restored = selected
+            .as_ref()
+            .is_some_and(|(ext_id, id, _)| self.select_by_identity(ext_id, id));
+        if !restored {
+            let by_path = selected.as_ref().and_then(|(ext_id, _, subtitle)| {
+                self.filtered()
+                    .position(|(_, it)| &it.ext_id == ext_id && &it.subtitle == subtitle)
+            });
+            match by_path {
+                Some(i) => self.selected = Selected::Some(i),
+                None => self.clamp_selection(),
+            }
+        }
+    }
+
+    /// 清空内联文件结果（空查询 / 离开根页 / 功能关闭时调用）。
+    pub fn clear_inline_items(&mut self) {
+        if self.inline_len == 0 {
+            return;
+        }
+        self.truncate_inline_items();
+        self.recompute_visible();
+        self.clamp_selection();
+    }
+
+    /// 当前内联文件结果条数（测试与状态机用）。
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn inline_len(&self) -> usize {
+        self.inline_len
     }
 
     /// 当前查询下可见项个数（fallback 模式时 = fallback 长度）。
@@ -560,6 +633,7 @@ impl PanelState {
     pub fn reset(&mut self) {
         self.query.clear();
         self.fallback.clear();
+        self.truncate_inline_items();
         self.recompute_visible();
         self.reset_selection();
     }
@@ -575,6 +649,8 @@ impl PanelState {
         #[cfg(debug_assertions)]
         let start = std::time::Instant::now(); // A3 埋点（仅 debug 构建）：一次重算 = 一次按键的过滤成本
         let n = self.items.len();
+        let inline_len = self.inline_len.min(n);
+        let command_end = n - inline_len;
         if self.passthrough {
             // 嵌套页：扩展 get_items 已按查询过滤/排序完毕，宿主不再做二次模糊过滤，
             // 全量展示扩展返回顺序（文件搜索场景 Everything 结果自带相关性序）。
@@ -586,7 +662,7 @@ impl PanelState {
             // 空查询：按首屏视图过滤（WithoutApps = 隐藏「应用」类项，
             // 默认功能视图——应用仍可通过输入查询命中）；「搜索应用」关时
             // 应用类项在空查询下同样排除（2026-09-12）。
-            let mut vis: Vec<usize> = (0..n)
+            let mut vis: Vec<usize> = (0..command_end)
                 .filter(|&i| self.apps_shown(i))
                 .filter(|&i| self.steam_shown(i))
                 .filter(|&i| {
@@ -617,6 +693,7 @@ impl PanelState {
         let mut scored: Vec<(usize, u64)> = self
             .items
             .iter()
+            .take(command_end)
             .enumerate()
             // 「搜索应用」关：应用类项不参与关键词匹配（2026-09-12）
             // 「搜索 Steam 游戏」关：Steam 游戏项不参与关键词匹配（2026-10-07）
@@ -642,14 +719,24 @@ impl PanelState {
             })
         });
         self.visible = scored.into_iter().map(|(i, _)| i).collect();
+        // 内联文件尾区：不参与评分，按扩展返回顺序追加在全部命令结果之后。
+        if inline_len > 0 {
+            self.visible.extend(command_end..n);
+        }
         // N6：标题高亮二遍算（仅可见行；评分路径未动）。title 直接命中 →
         // title 字符下标；拼音命中 → 经 `pinyin_spans` 映射回源汉字；附属层
         // 命中（title 与拼音均未中）→ 空表（不高亮标题）。空命中（visible 空）
-        // 时 collect 空迭代器，成本 ≈ 一次空 Vec 分配。
+        // 时 collect 空迭代器，成本 ≈ 一次空 Vec 分配。文件尾部行不做宿主高亮。
         self.title_highlights = Some(
             self.visible
                 .iter()
-                .map(|&i| fm.title_highlight(&self.items[i]))
+                .map(|&i| {
+                    if i >= command_end {
+                        Vec::new()
+                    } else {
+                        fm.title_highlight(&self.items[i])
+                    }
+                })
                 .collect(),
         );
         #[cfg(debug_assertions)]
@@ -792,6 +879,124 @@ mod tests {
                 .all(|(_, it)| !it.id.starts_with(crate::aggregator::DIRECT_ITEM_PREFIX)),
             "同查询早退路径下不得残留过期索引或直达条目"
         );
+    }
+
+    fn inline_file_item(id: &str, title: &str, path: &str) -> PanelItem {
+        PanelItem {
+            id: id.into(),
+            ext_id: "com.ddrun.filesearch".into(),
+            title: title.into(),
+            subtitle: path.into(),
+            section: "文件".into(),
+            icon: None,
+            tags: vec!["files".into()],
+            result_category: Some("文件".into()),
+            pinyin: String::new(),
+            command: CommandRef::Invoke,
+            more_commands: Vec::new(),
+        }
+    }
+
+    /// 内联文件尾区：非空查询下不参与评分、保持扩展顺序追加在命令结果之后；
+    /// 空查询不显示。
+    #[test]
+    fn inline_items_append_after_scored_and_hide_on_empty_query() {
+        let mut s = PanelState::new(sample_items());
+        s.set_query("open");
+        let commands = s.visible_count();
+        s.set_inline_items(vec![
+            inline_file_item("files.open.1", "report.txt", r"C:\report.txt"),
+            inline_file_item("files.open.2", "notes.md", r"C:\notes.md"),
+        ]);
+        assert_eq!(s.visible_count(), commands + 2, "尾部追加 2 条文件结果");
+        let titles: Vec<&str> = s.filtered().map(|(_, it)| it.title.as_str()).collect();
+        assert_eq!(
+            titles[titles.len() - 2..],
+            ["report.txt", "notes.md"],
+            "文件结果保持扩展顺序、位于全部命令结果之后"
+        );
+        assert_eq!(s.inline_len(), 2);
+
+        s.set_query("");
+        assert_eq!(
+            s.visible_count(),
+            sample_items().len(),
+            "空查询不显示内联文件尾区"
+        );
+    }
+
+    /// 查询变化立即丢弃旧文件尾区，避免旧结果残留在新查询下。
+    #[test]
+    fn inline_items_dropped_on_query_change() {
+        let mut s = PanelState::new(sample_items());
+        s.set_query("open");
+        s.set_inline_items(vec![inline_file_item(
+            "files.open.1",
+            "report.txt",
+            r"C:\report.txt",
+        )]);
+        assert_eq!(s.inline_len(), 1);
+        s.set_query("copy");
+        assert_eq!(s.inline_len(), 0, "查询变化即丢弃文件尾区");
+        assert!(
+            s.filtered().all(|(_, it)| it.title != "report.txt"),
+            "旧文件结果不得出现在新查询下"
+        );
+    }
+
+    /// 扩展重新注册 pid 导致 id 漂移时，按路径副标题恢复选中。
+    #[test]
+    fn inline_selection_restored_by_path_when_id_changes() {
+        let mut s = PanelState::new(sample_items());
+        s.set_query("open");
+        s.set_inline_items(vec![inline_file_item(
+            "files.open.1",
+            "report.txt",
+            r"C:\report.txt",
+        )]);
+        s.move_end();
+        assert_eq!(
+            s.selected_item().map(|it| it.title.as_str()),
+            Some("report.txt")
+        );
+        s.set_inline_items(vec![inline_file_item(
+            "files.open.2",
+            "report.txt",
+            r"C:\report.txt",
+        )]);
+        assert_eq!(
+            s.selected_item().map(|it| it.title.as_str()),
+            Some("report.txt"),
+            "id 变化后按路径恢复选中，不跳回首项"
+        );
+    }
+
+    /// 查询态直达条目仍位于命令区，不得排到文件尾区之后。
+    #[test]
+    fn direct_item_stays_before_inline_tail() {
+        let mut s = PanelState::new(sample_items());
+        s.set_query("open");
+        s.set_inline_items(vec![inline_file_item(
+            "files.open.1",
+            "report.txt",
+            r"C:\report.txt",
+        )]);
+        let mut direct = PanelItem::new("open https://example.com");
+        direct.id = format!(
+            "{}https://example.com",
+            crate::aggregator::DIRECT_ITEM_PREFIX
+        );
+        s.set_direct_item(Some(direct));
+        let idx: Vec<(&str, usize)> = s
+            .filtered()
+            .enumerate()
+            .filter(|(_, (_, it))| {
+                it.id.starts_with(crate::aggregator::DIRECT_ITEM_PREFIX) || it.title == "report.txt"
+            })
+            .map(|(i, (_, it))| (it.id.as_str(), i))
+            .collect();
+        assert_eq!(idx.len(), 2);
+        assert!(idx[0].1 < idx[1].1, "直达条目应在文件尾区之前：{idx:?}");
     }
 
     fn sample_items() -> Vec<PanelItem> {

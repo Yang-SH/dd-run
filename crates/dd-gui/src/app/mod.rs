@@ -15,6 +15,8 @@ pub(crate) mod health;
 /// N14 子项（2026-11-22）：`?` 键位速查页（宿主静态页，PageStack 推页）。
 pub(crate) mod help_page;
 pub(crate) mod host_actions;
+/// 根页内联文件搜索结果调度（复用池内文件搜索客户端）。
+pub(crate) mod inline_files;
 pub(crate) mod invoke;
 pub(crate) mod keys;
 pub(crate) mod lifecycle;
@@ -32,6 +34,7 @@ use crate::aggregator;
 use crate::app::ctx_menu::CtxMenuState;
 use crate::app::e2e::E2eSample;
 use crate::app::fallback_flow::FallbackFetchOutcome;
+use crate::app::inline_files::{DeferredPage, InlineFileState};
 use crate::app::invoke::InvokeOutcome;
 use crate::app::page::PageOutcome;
 use crate::app::pool::WARM_IDLE_HIDDEN_TICK;
@@ -462,6 +465,10 @@ pub(crate) struct ExtPool {
     /// §5.1：使用频次表（`usage.json` 权威副本）。进程内权威 = 本字段；
     /// `PanelState` 只持有 [`crate::usage::Usage::scores`] 快照参与排序。
     pub(crate) usage: crate::usage::Usage,
+    /// 根页内联文件搜索结果调度状态（复用池内文件搜索客户端）。
+    pub(crate) inline_files: InlineFileState,
+    /// Ctrl+F 文件页请求在内联查询在途时的延迟补发槽（单槽）。
+    pub(crate) deferred_page: Option<DeferredPage>,
 }
 
 /// C1 拆片⑥（dd-run-改进分析.md §3.1）：窗口状态——可见性/焦点、托盘通道、
@@ -501,6 +508,13 @@ pub(crate) struct WindowState {
     /// 鼠标 hover/点击驱动选中置 false——鼠标滑到边缘半可见行时若仍滚动，
     /// 内容会在静止的指针下移动、高亮与光标错位一格（"不跟手"）。
     pub(crate) scroll_follow: bool,
+    /// 用户主动唤起复位后，列表下一次实际绘制时**立即**把滚动偏移清零。
+    ///
+    /// egui `ScrollArea` 状态按 widget Id 跨隐藏周期持久化；若仅靠选中项
+    /// `scroll_to_me`，会从上次底部偏移**带动画**滚回顶部（真机反馈
+    /// 2026-12-03：「滚到底部关闭再打开会从下面滚到上面」）。show 复位时置位，
+    /// `draw_list` 首次绘制取走并 `vertical_scroll_offset(0.0)`，首帧即顶部。
+    pub(crate) scroll_reset_instant: bool,
     /// 下次 `show()` 是否复位查询与选中：用户主动隐藏（Esc/热键/失焦）为 true
     /// （M1 清单第 10 项）；扩展 `Hide`（保留状态，协议 §8.3）置 false；
     /// 扩展 `Dismiss`（关闭）已清空状态，保持 true 无碍。
@@ -695,6 +709,8 @@ impl PaletteApp {
                 cache,
                 // §5.1：默认空表；bin 入口 `load_usage` 从 usage.json 装载。
                 usage: crate::usage::Usage::default(),
+                inline_files: InlineFileState::default(),
+                deferred_page: None,
             },
             window: WindowState {
                 tray_events,
@@ -707,6 +723,7 @@ impl PaletteApp {
                 last_hovered_index: None,
                 last_pointer_pos: None,
                 scroll_follow: true, // 键盘是主输入：初始允许滚动跟随
+                scroll_reset_instant: false,
                 reset_on_show: true,
                 hwnd: None,
                 backdrop_active: false,
@@ -854,7 +871,7 @@ impl PaletteApp {
     }
 
     /// 文件搜索扩展是否已加载且未被禁用。
-    fn file_search_present(&self) -> bool {
+    pub(crate) fn file_search_present(&self) -> bool {
         self.pool
             .exts
             .iter()
@@ -977,12 +994,18 @@ impl eframe::App for PaletteApp {
         if self.pool.invoke_rx.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
+        if self.pool.inline_files.rx.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        }
         self.poll_page();
+        self.poll_inline_files(&ctx);
         self.poll_notifications();
         self.poll_host_requests(); // M4 P2：host/* 副作用（Toast/剪贴板/开 URL）
         self.poll_clipboard_results(); // R-07：剪贴板写入结果 → toast 反馈
         self.poll_fallback(&ctx); // M4 宿主 fallback：兜底模板拉取结果
         self.tick_refresh();
+        self.cleanup_inline_files();
+        self.try_dispatch_deferred_page(&ctx);
 
         // Toast 到期清除；未到期则预约重绘
         if let Some(toast) = &self.overlay.toast {

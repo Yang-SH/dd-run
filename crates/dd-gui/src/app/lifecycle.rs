@@ -37,7 +37,22 @@ impl PaletteApp {
             // 面板停留在旧滚动位置（真机反馈 2026-10-16）。扩展 `Hide`（保留
             // 状态，`reset_on_show=false`）不进此分支，滚动保留语义不变。
             self.window.scroll_follow = true;
+            // 2026-12-03 真机反馈：仅靠 `scroll_to_me` 会从上次底部偏移**带动画**
+            // 滚回顶部（「滚到底部关闭再打开，从下面滚到上面」）。预约下一次
+            // 实际绘制时把 ScrollArea 偏移直接置 0，首帧即从第一项呈现。
+            self.window.scroll_reset_instant = true;
+        } else {
+            // 保留态（扩展 `Hide`）：清掉可能残留的预约（例如上次 show 后
+            // 列表尚未绘制就被隐藏），避免保留态被误强制回顶。
+            self.window.scroll_reset_instant = false;
         }
+        // 根页内联文件分组：重新显示一律清空并重置调度（保留查询的扩展 Hide
+        // 场景也一样）——文件行引用扩展进程内 pid，重开后面板必须先重新查询，
+        // 避免在重新查询在途时对旧文件行执行 Enter/右键。
+        self.pool.inline_files.on_show();
+        self.view.stack.root_mut().list.clear_inline_items();
+        // 延迟页请求不在此清除：复位路径会因当前页不再是目标页而由
+        // `try_dispatch_deferred_page` 丢弃；扩展 `Hide` 保留页面时仍需补发。
         // 每次用户主动唤起都在后台刷新根页数据：不阻塞首帧，旧列表保留到新
         // 结果到达；扩展 `Hide` 保留态（reset_on_show=false）不刷新。
         if should_refresh_on_show(self.window.reset_on_show, self.pool.aggregating) {
@@ -532,6 +547,41 @@ mod tests {
 
         assert!(!app.pool.aggregating, "扩展 Hide 保留态不触发刷新");
         assert!(app.pool.aggregate_rx.is_none());
+    }
+
+    /// 2026-12-03 真机反馈：滚到底部隐藏再开，列表应从顶部**直接**呈现，
+    /// 而不是带动画从旧偏移滚回顶部 → show 复位时预约首帧偏移清零。
+    #[cfg(windows)]
+    #[test]
+    fn show_reset_schedules_instant_scroll_top() {
+        let mut app = make_app();
+        app.window.visible = false;
+        app.window.reset_on_show = true;
+        app.window.scroll_reset_instant = false;
+
+        app.show(&ctx());
+
+        assert!(
+            app.window.scroll_reset_instant,
+            "用户主动唤起复位后，下一次列表绘制应立即把滚动偏移清零"
+        );
+    }
+
+    /// 扩展 `Hide` 保留态不复位：滚动位置语义保持，不应预约强制回顶。
+    #[cfg(windows)]
+    #[test]
+    fn show_keep_state_does_not_schedule_instant_scroll_top() {
+        let mut app = make_app();
+        app.window.visible = false;
+        app.window.reset_on_show = false;
+        app.window.scroll_reset_instant = false;
+
+        app.show(&ctx());
+
+        assert!(
+            !app.window.scroll_reset_instant,
+            "保留态唤起不得强制滚动回顶"
+        );
     }
 
     #[cfg(windows)]

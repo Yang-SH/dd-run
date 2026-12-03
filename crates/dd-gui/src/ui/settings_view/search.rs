@@ -22,9 +22,11 @@ impl PaletteApp {
         // 开关状态在闭包外读取、闭包内只收集点击结果（避免闭包内 &mut self 冲突）。
         let apps_on = self.draft.settings.search_apps;
         let steam_on = self.draft.settings.search_steam_games;
+        let inline_on = self.draft.settings.inline_file_search;
         let lang = self.view.lang_effective;
         let mut apps_toggled = false;
         let mut steam_toggled = false;
+        let mut inline_toggled = false;
         draw_settings_card_frame(ui, p, self.window.backdrop_active, |card| {
             card.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -91,12 +93,51 @@ impl PaletteApp {
                     steam_toggled = draw_switch_fn(ui, steam_on, p);
                 });
             });
+            // ── 行 3：根页内联文件搜索（2026-12-03）──
+            card.add_space(12.0);
+            card.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                ui.add_space(12.0);
+                let left_w = (ui.available_width() - 40.0 - 16.0).max(160.0);
+                ui.allocate_ui(egui::vec2(left_w, 40.0), |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_min_height(40.0);
+                        ui.label(
+                            egui::RichText::new(crate::text::t(
+                                lang,
+                                "set.search.inline_files.name",
+                            ))
+                            .size(14.0)
+                            .color(p.text),
+                        );
+                        ui.add_space(2.0);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(crate::text::t(
+                                    lang,
+                                    "set.search.inline_files.desc",
+                                ))
+                                .size(12.0)
+                                .color(p.text3),
+                            )
+                            .wrap(),
+                        );
+                    });
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    inline_toggled = draw_switch_fn(ui, inline_on, p);
+                });
+            });
         });
         if apps_toggled {
             self.apply_search_apps(ui.ctx(), !apps_on);
         }
         if steam_toggled {
             self.apply_search_steam_games(ui.ctx(), !steam_on);
+        }
+        if inline_toggled {
+            self.apply_inline_file_search(ui.ctx(), !inline_on);
         }
     }
 

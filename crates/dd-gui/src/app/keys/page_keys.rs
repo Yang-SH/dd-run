@@ -214,7 +214,7 @@ impl PaletteApp {
             if self.try_enter_directory() {
                 ctx.request_repaint();
             } else {
-                self.confirm_selected();
+                self.confirm_selected(ctx);
             }
         }
         // N14：Ctrl+Enter = 选中项定位/复制（右键同款动作的键盘可达路径）。
@@ -228,7 +228,7 @@ impl PaletteApp {
             if in_bounds {
                 self.view.stack.current_mut().list.set_selected(idx);
                 self.window.scroll_follow = true;
-                self.confirm_selected();
+                self.confirm_selected(ctx);
             }
         }
         if ctrl_comma {

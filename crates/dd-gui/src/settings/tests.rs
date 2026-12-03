@@ -542,6 +542,26 @@ fn search_apps_roundtrip() {
     assert!(Settings::parse_json(r#"{"search_apps":1}"#).search_apps);
 }
 
+/// 2026-12-03：根页内联文件搜索默认开；旧配置缺失字段保持默认开；
+/// 显式关闭/开启可往返。
+#[test]
+fn inline_file_search_roundtrip() {
+    assert!(Settings::default().inline_file_search);
+    assert!(Settings::parse_json("{}").inline_file_search);
+    assert!(Settings::parse_json(r#"{"theme":"dark"}"#).inline_file_search);
+    assert!(Settings::parse_json(r#"{"inline_file_search":1}"#).inline_file_search);
+    let off = Settings {
+        inline_file_search: false,
+        ..Settings::default()
+    };
+    assert!(!Settings::parse_json(&off.to_json_string()).inline_file_search);
+    assert!(
+        !Settings::import_backup(&off.export_backup(), &Settings::default())
+            .unwrap()
+            .inline_file_search
+    );
+}
+
 #[test]
 fn search_steam_games_roundtrip() {
     // 2026-10-07：默认关（Steam 游戏默认不参与搜索）；字段缺失（旧版本

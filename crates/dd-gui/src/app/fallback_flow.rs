@@ -50,6 +50,16 @@ impl PaletteApp {
         if self.pool.fallback_rx.is_some() {
             return; // 已有在途
         }
+        // 当前根页查询已出现常规匹配（含内联文件结果）时，不再继续预取兜底模板：
+        // 模板只在「无匹配」时使用，继续拉取只会无谓占用文件搜索客户端。
+        let page = self.view.stack.current();
+        if page.page_id.is_none()
+            && !page.is_settings
+            && !page.list.query().is_empty()
+            && page.list.has_regular_match()
+        {
+            return;
+        }
         let target = self
             .pool
             .processes

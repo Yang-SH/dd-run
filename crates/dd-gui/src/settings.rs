@@ -113,6 +113,10 @@ pub struct Settings {
     /// 默认关——Steam 游戏默认不参与常规搜索（用户需求：游戏不混入应用
     /// 搜索结果），开关打开后恢复参与。
     pub search_steam_games: bool,
+    /// 启动面板内联搜索文件（2026-12-03 新增）：根页输入非空查询时，停止输入
+    /// 约 250ms 后在命令结果之后追加「文件」分组（最多 5 条 + 查看更多）。
+    /// 默认开；Everything 不可用 / 扩展禁用或未信任时静默省略。
+    pub inline_file_search: bool,
     /// warm 进程池 LRU 保活容量（N4，2026-10-03；1–16，默认 8 = 原
     /// `LRU_WARM_CAPACITY` 编译期常量值）。超出容量时最久未用的扩展被
     /// close + 回落 stub；运行时调小经 `LruWarmSet::set_capacity` 立即驱逐。
@@ -300,6 +304,7 @@ impl Default for Settings {
             density: ListDensity::default(),
             search_apps: true,
             search_steam_games: false,
+            inline_file_search: true,
             warm_capacity: WARM_CAPACITY_DEFAULT,
             custom_commands: Vec::new(),
             pinned_keys: Vec::new(),
@@ -399,6 +404,7 @@ impl Settings {
             "density",
             "search_apps",
             "search_steam_games",
+            "inline_file_search",
             "warm_capacity",
             "custom_commands",
             "pinned_keys",
@@ -619,6 +625,10 @@ impl Settings {
         if let Some(b) = v.get("search_steam_games").and_then(|b| b.as_bool()) {
             s.search_steam_games = b;
         }
+        // 根页内联文件搜索（2026-12-03）：字段缺失（旧版本配置）/ 类型损坏 → 默认开。
+        if let Some(b) = v.get("inline_file_search").and_then(|b| b.as_bool()) {
+            s.inline_file_search = b;
+        }
         // warm 保活容量（N4，2026-10-03）：字段缺失（旧版本配置）/ 类型损坏 →
         // 默认 8；数值越界 clamp 到 1–16（与 material_opacity 同口径）。
         s.warm_capacity = v
@@ -768,6 +778,7 @@ impl Settings {
             "density": self.density.as_str(),
             "search_apps": self.search_apps,
             "search_steam_games": self.search_steam_games,
+            "inline_file_search": self.inline_file_search,
             "warm_capacity": self.warm_capacity,
             "custom_commands": self
                 .custom_commands

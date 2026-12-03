@@ -129,6 +129,7 @@ const I18N: &[(&str, &str, &str)] = &[
     ("cat.command", "命令", "Command"),
     ("cat.custom", "直达", "Quick links"),
     ("cat.windows", "窗口", "Windows"),
+    ("cat.file", "文件", "Files"),
     ("cat.pinned", "置顶", "Pinned"),
     ("cat.recent", "最近文件", "Recent"),
     ("footer.key_execute", "执行", "Run"),
@@ -702,6 +703,27 @@ const I18N: &[(&str, &str, &str)] = &[
         "set.search.steam.desc",
         "开启后，Steam 游戏出现在首屏与搜索结果中",
         "When on, Steam games appear on the main screen and in search results",
+    ),
+    // ── 设置页 · 根页内联文件搜索（2026-12-03）──
+    (
+        "set.search.inline_files.name",
+        "内联搜索文件",
+        "Inline file results",
+    ),
+    (
+        "set.search.inline_files.desc",
+        "输入查询时在命令结果之后显示本地文件（需要 Everything，最多 5 条）",
+        "Show local files after command results while typing (requires Everything, up to 5)",
+    ),
+    (
+        "inline.more_files",
+        "查看更多文件结果",
+        "See all file results",
+    ),
+    (
+        "inline.more_files_desc",
+        "在文件搜索页查看完整结果（Ctrl+F）",
+        "Open the file search page for all results (Ctrl+F)",
     ),
     // ── 设置页 · 扩展管理 ──
     ("set.ext.name", "扩展管理", "Extensions"),

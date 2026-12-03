@@ -772,6 +772,21 @@ impl PaletteApp {
         ctx.request_repaint();
     }
 
+    /// 设置页改「启动面板内联搜索文件」（2026-12-03）：即时清空根页文件分组
+    /// （关闭时）并持久化；重新开启后由搜索框同步点自动重新去抖查询。
+    pub(crate) fn apply_inline_file_search(&mut self, ctx: &egui::Context, on: bool) {
+        if self.draft.settings.inline_file_search == on {
+            return;
+        }
+        log::debug!("[dd-gui] 启动面板内联搜索文件：{on}");
+        self.draft.settings.inline_file_search = on;
+        self.view.stack.root_mut().list.clear_inline_items();
+        self.pool.inline_files.reset_scheduling();
+        self.pool.inline_files.cooldown_until = None;
+        self.save_settings_with_feedback();
+        ctx.request_repaint();
+    }
+
     /// 设置页搜索引擎变更（勾选预设/添加/删除自定义，2026-09-05）：
     /// 立即持久化 + 置脏标记；**离开设置页时**由 `ui()` 的 size-diff 收口点
     /// 消费并全量重聚合（websearch 进程须以新环境变量重启才能生效）。
@@ -796,6 +811,9 @@ impl PaletteApp {
         self.pool.fallback_store.clear();
         self.pool.inflight.clear();
         self.pool.fallback_rx = None; // 丢弃旧在途拉取（其进程属旧环境）
+                                      // 内联文件查询同属旧环境：丢弃在途接收端并清空根页文件分组。
+        self.pool.inline_files.reset_for_aggregation();
+        self.view.stack.root_mut().list.clear_inline_items();
         let (tx, rx) = mpsc::channel();
         crate::app::spawn_aggregation(
             tx,

@@ -56,6 +56,17 @@ impl PaletteApp {
                         }
                         let action = result::resolve(&command_result);
                         log::debug!("[dd-gui] invoke 成功：{command_result:?} → 动作 {action:?}");
+                        // 应用激活的乐观隐藏路径：若结果需要 UI 反馈（失败 toast /
+                        // 确认弹窗），面板必须先重新唤起，否则反馈落在不可见窗口里。
+                        if !self.window.visible
+                            && matches!(
+                                action,
+                                crate::result::HostAction::ShowToast { .. }
+                                    | crate::result::HostAction::Confirm { .. }
+                            )
+                        {
+                            self.show(ctx);
+                        }
                         self.apply_action(ctx, action, &ext_id);
                     }
                     Err(e) => {
@@ -82,6 +93,11 @@ impl PaletteApp {
                             }
                         }
                         log::warn!("[dd-gui] invoke 失败：{e}");
+                        // 应用激活走「先收起面板」的乐观路径：失败时必须重新
+                        // 唤起面板，否则错误 toast 落在不可见窗口里（用户无感知）。
+                        if !self.window.visible {
+                            self.show(ctx);
+                        }
                         // C3：分类文案——超时给「可重试」、崩溃给「回落 stub」、
                         // 其余沿用透传详情（`{e}` 占位统一进各键）。
                         let key = match error_kind {
@@ -104,7 +120,7 @@ impl PaletteApp {
 
     /// Enter/单击：按 `CommandRef` 分派（执行 / 进入页）。
     /// M3：扩展进程 warm → 直接执行；未 warm（frozen 桩）→ 复热后执行（A6）。
-    pub(crate) fn confirm_selected(&mut self) {
+    pub(crate) fn confirm_selected(&mut self, ctx: &egui::Context) {
         let Some(item) = self.view.stack.current().list.confirm().cloned() else {
             return;
         };
@@ -128,6 +144,14 @@ impl PaletteApp {
         self.record_query_history(&query);
         match &item.command {
             CommandRef::Invoke => {
+                // 2026-12-03 真机反馈：启动应用要等扩展返回 `Dismiss` 才隐藏，
+                // 而应用启动（ShellExecute/AppsFolder，UWP 尤甚）可能阻塞数十到
+                // 数百毫秒 → 面板「顿一下」。应用激活改为**先收起面板**，invoke
+                // 继续在后台线程执行；失败时由 `poll_invoke` 重新唤起面板呈错误
+                // toast（否则错误信息会落在不可见的面板里）。
+                if item.ext_id == "com.ddrun.apps" {
+                    self.hide(ctx);
+                }
                 let params = result::invoke_params(&item.id, &query);
                 self.dispatch_invoke(&item.ext_id, params);
             }
@@ -186,6 +210,12 @@ impl PaletteApp {
         // N1（2026-10-04）：自定义直达命令走**宿主内部分发**（§3 惯例 ⑤）——
         // 不对应任何扩展进程，无 busy / 熔断面；`params.id` = `custom:{keyword}`。
         if ext_id == crate::aggregator::HOST_CUSTOM_EXT_ID {
+            // 根页内联文件分组的「查看更多文件结果」→ 复用 Ctrl+F 直达链路
+            // （带当前根页查询进文件搜索页）。
+            if params.id == crate::app::inline_files::INLINE_MORE_ITEM_ID {
+                self.open_file_search_from_panel();
+                return;
+            }
             // N18（2026-11-22）：文本片段条目（id = `snippet:<关键词>`）→ 剪贴板
             // 队列（R-07 工作线程同径；S-07 上限/溯源语义沿用）。
             if let Some(kw) = params.id.strip_prefix("snippet:") {
@@ -345,6 +375,68 @@ mod tests {
     use dd_ext::ExtensionSpec;
     use dd_host::process::ProtocolError;
     use dd_protocol::model::Sender;
+
+    /// 2026-12-03 真机反馈：应用激活应立即收起面板（不等扩展 invoke 返回），
+    /// 避免 ShellExecute/AppsFolder 启动耗时导致的「顿一下」。
+    #[cfg(windows)]
+    #[test]
+    fn app_activation_hides_panel_immediately() {
+        let c = ctx();
+        let mut app = make_app();
+        app.window.visible = true;
+        let mut item = crate::state::PanelItem::new("app:7-Zip");
+        item.ext_id = "com.ddrun.apps".to_string();
+        item.command = CommandRef::Invoke;
+        app.view.stack.root_mut().list = crate::state::PanelState::new(vec![item]);
+
+        app.confirm_selected(&c);
+
+        assert!(!app.window.visible, "应用激活应第一时间收起面板");
+    }
+
+    /// 乐观隐藏后，扩展返回需要 UI 的结果（如启动失败 `ShowToast`）→ 面板
+    /// 重新唤起呈现反馈，避免错误信息落在不可见窗口里。
+    #[cfg(windows)]
+    #[test]
+    fn hidden_panel_reshows_for_ui_result() {
+        let c = ctx();
+        let mut app = make_app();
+        app.window.visible = false;
+        let (tx, rx) = mpsc::channel();
+        tx.send(InvokeOutcome {
+            ext_id: "com.ddrun.apps".to_string(),
+            proc: None,
+            result: Ok(CommandResult::ShowToast {
+                message: "启动失败".to_string(),
+                duration_ms: Some(2_000),
+            }),
+            error_kind: dd_host::process::ProtocolErrorKind::Other,
+            stub_reheat: false,
+        })
+        .unwrap();
+        app.pool.invoke_rx = Some(rx);
+
+        app.poll_invoke(&c);
+
+        assert!(app.window.visible, "需要 UI 反馈的结果应重新唤起面板");
+    }
+
+    /// 非应用命令保持既有语义：面板由扩展返回的 `Dismiss` 决定是否隐藏。
+    #[cfg(windows)]
+    #[test]
+    fn non_app_activation_waits_for_result() {
+        let c = ctx();
+        let mut app = make_app();
+        app.window.visible = true;
+        let mut item = crate::state::PanelItem::new("calc.eval");
+        item.ext_id = "com.ddrun.calc".to_string();
+        item.command = CommandRef::Invoke;
+        app.view.stack.root_mut().list = crate::state::PanelState::new(vec![item]);
+
+        app.confirm_selected(&c);
+
+        assert!(app.window.visible, "非应用命令不应提前隐藏");
+    }
 
     #[test]
     fn poll_invoke_on_dead_process_drops_to_stub_and_records_crash() {

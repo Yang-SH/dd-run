@@ -104,7 +104,7 @@ impl PaletteApp {
 mod tests {
     use crate::state::PanelItem;
     use crate::state::PanelState;
-    use crate::test_support::make_app;
+    use crate::test_support::{ctx, make_app};
     use dd_protocol::model::CommandRef;
 
     /// 激活记录：confirm_selected（找不到扩展、invoke 不发）仍计数 + 快照注入。
@@ -116,12 +116,12 @@ mod tests {
         item.command = CommandRef::Invoke;
         app.view.stack.root_mut().list = PanelState::new(vec![item]);
 
-        app.confirm_selected();
+        app.confirm_selected(&ctx());
 
         assert_eq!(app.pool.usage.count("ext.a", "cmd1"), 1, "激活应计数");
         assert!(app.view.usage_scores.is_some(), "记录后应注入排序快照");
         // 重复激活累计
-        app.confirm_selected();
+        app.confirm_selected(&ctx());
         assert_eq!(app.pool.usage.count("ext.a", "cmd1"), 2);
     }
 

@@ -254,6 +254,10 @@ impl PaletteApp {
                     self.view.e2e_input_at = Some(Instant::now()); // E2E：页内输入变化 = 感知计时起点
                     self.schedule_page_query_debounce();
                 }
+                // 根页内联文件结果：查询变化后同步尾部分组/去抖派发。
+                // 必须位于 `set_query` 之后、`sync_fallback` 之前，保证同一帧
+                // 的 fallback 判定看到最新文件结果。
+                self.sync_inline_files(ui.ctx());
                 // M4 宿主 fallback：查询变化后同步兜底展示/拉取（页面借用已释放）
                 self.sync_fallback();
                 ui.add_space(4.0);
@@ -565,6 +569,12 @@ impl PaletteApp {
         // 本帧行矩形存档（菜单开着时右键另一行的命中依据，见 `reopen_ctx_menu_at`）。
         let mut row_rects: Vec<(usize, egui::Rect)> = Vec::new();
         let scroll_follow = self.window.scroll_follow;
+        // 2026-12-03 真机反馈：用户主动唤起复位后，本次实际绘制直接把
+        // ScrollArea 偏移置 0（`vertical_scroll_offset` 在 begin 即生效，本帧
+        // 内容按顶部布局），否则会从上次底部偏移经 `scroll_to_me` **带动画**
+        // 滚回顶部（「滚到底部关闭再打开，从下面滚到上面」）。取走旗标：只对
+        // 复位后的首次绘制生效；加载/空态在上面已提前返回，不消费、留待下帧。
+        let reset_scroll_instant = std::mem::take(&mut self.window.scroll_reset_instant);
         // v4.17a：鼠标自唤起后**尚未活动过**时抑制 hover 视觉。指针可能恰好停
         // 在结果行上（唤起前的残留位置），此时画 hover 会让用户以为"那行被选中了"，
         // 而实际选中是第一项（键盘流）。一旦鼠标真正动过即恢复常驻 hover。
@@ -573,7 +583,11 @@ impl PaletteApp {
             .mouse_hide
             .as_ref()
             .is_none_or(|s| s.pointer_engaged());
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        let mut scroll_area = egui::ScrollArea::vertical();
+        if reset_scroll_instant {
+            scroll_area = scroll_area.vertical_scroll_offset(0.0);
+        }
+        scroll_area.show(ui, |ui| {
             if scroll_to_top {
                 let content_top = ui.min_rect().min;
                 ui.scroll_to_rect(
@@ -683,7 +697,7 @@ impl PaletteApp {
         }
         if let Some(idx) = clicked {
             self.view.stack.current_mut().list.set_selected(idx);
-            self.confirm_selected();
+            self.confirm_selected(ui.ctx());
             self.window.last_hovered_index = clicked; // 点击位置即新的 hover 基准
             self.window.scroll_follow = false; // 鼠标驱动选中：不滚动跟随
         } else if pointer_moved && hovered != last_hovered {

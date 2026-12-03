@@ -203,7 +203,7 @@ impl PaletteApp {
                     .list
                     .set_selected(state.visible_idx);
                 self.window.scroll_follow = false;
-                self.confirm_selected();
+                self.confirm_selected(ctx);
             }
             CtxAction::RunAsAdmin { path } => match run_as_admin(path) {
                 Ok(()) => log::debug!("[dd-gui] 以管理员身份运行请求已发起：{path}"),

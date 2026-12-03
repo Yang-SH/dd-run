@@ -72,6 +72,8 @@ impl PaletteApp {
                 s.status = SourceStatus::Stub { commands: n };
             }
         }
+        // 文件搜索进程被驱逐：根页已显示的文件行 pid 失效，立即清空分组。
+        self.inline_source_removed(victim);
     }
 
     /// A8：进程已退出（崩溃或正常退出）时把该扩展从保活集移除、LRU 清出、源状态回落 stub。
@@ -88,6 +90,8 @@ impl PaletteApp {
                 s.status = SourceStatus::Stub { commands: n };
             }
         }
+        // 文件搜索进程退出/崩溃：根页文件行 pid 失效，立即清空分组。
+        self.inline_source_removed(ext_id);
     }
 
     /// 源状态转 warm（桩复热成功 / cold start warm 时调用；Failed→Warm 同理恢复）。
