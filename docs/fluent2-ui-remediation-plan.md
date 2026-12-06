@@ -1,6 +1,6 @@
 # dd-run Fluent 2 界面整改实施方案
 
-> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成；真机 7 腿全部有结论——6 腿通过、窄宽部分通过、DPI 200% 本机 1080p 不可选，见 §7.3） ｜ **版本**：v1.21 ｜ **最后更新**：2026-12-06
+> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成；真机 7 腿全部有结论——6 腿通过、窄宽部分通过、DPI 200% 本机 1080p 不可选，见 §7.3） ｜ **版本**：v1.22 ｜ **最后更新**：2026-12-06
 > **依据**：[`fluent2-ui-audit-2026-12-05.md`](./fluent2-ui-audit-2026-12-05.md)（审计基线 v1.2 / v0.4.0）
 > **关联**：[`settings-keys-typography-plan.md`](./settings-keys-typography-plan.md) · [`icons-typography-plan.md`](./icons-typography-plan.md) · [`implementation.md`](./implementation.md) · [`INDEX.md`](./INDEX.md)
 
@@ -102,6 +102,14 @@
 - `semibold_title(text, size)` = `semibold(size)` + 该字号对应的 `RichText::line_height(Some(h))`；**仅当文本含 CJK 时**加 `size * 0.05` 字距（T-10）。CJK 判定用 `U+4E00–U+9FFF` + `U+3000–U+303F` 全角标点范围，拉丁标题不加字距。
 - `RichText::line_height` 的签名是 `Option<f32>`，调用写 `.line_height(Some(20.0))`。
 - 所有可换行文本（`.wrap()` / 长描述 / 对话框正文 / Toast）必须使用上述 helper 或显式 `line_height`；单行 painter 文本不受 T-08 约束。
+
+**现状与已知偏离（2026-12-06 字体复核）**：
+
+- **helper 在生产代码里无调用者**：绘制层逐点手写 `.size() + .line_height()`（这些站点要与 painter 直绘、宽度预算同源）。helper 保留为 ramp 参考实现（`type_ramp_line_heights` 钉住输出），防回退靠门禁 `no_off_ramp_font_sizes_in_ui_sources`：`src` 里任何字面量字号不在 10/12/14/16/20/24/28/32/40 上即测试失败。该门禁补上了一个真实漏网——主题单选卡副标题曾写死 11 号（已改 12/16）。
+- **CJK 的「600」在本机实际是 700**：Windows 无 YaHei Semibold，`semibold` 族对 CJK 绑 `msyhbd.ttc`（YaHei **Bold**）；拉丁侧是 `seguisb.ttf`（真 600）。视觉上中文标题比规范略重一档。
+- **CJK 族是 `Microsoft YaHei`，不是 Fluent 首选的 `Microsoft YaHei UI`**：`msyh.ttc` 取首 face；两者字形一致，行盒与字宽略有差异（行高已被显式 `line_height` 覆盖，影响主要在超宽字符排布）。
+- **无 optical size**：Segoe UI Variable 的 Text / Display 两档光学尺寸取不到（epaint 0.36 不暴露 `opsz` 轴），20px 以上标题用的是默认实例；Fluent Windows ramp 对 20px+ 标注「semibold display」。
+- **Subtitle 1 行高口径**：实现取 28（Fluent token `lineHeightBase500`）；Fluent 2 设计站 web 表格写 20/26。以 token 为准，差异 2px 已登记。
 
 ### 2.3 几何常量（旧 → 新）
 
@@ -502,7 +510,7 @@ let settings_focus = self.view.stack.current().is_settings
 | T-05 | P2 | B | 实施 | 控件文字 14/20 |
 | T-06 | P2 | B | 实施 | Dialog 标题 20/28 600 |
 | T-07 | P2 | B | 实施 | Toast 14/20 600 |
-| T-08 | P2 | B | 实施 | 可换行文本全部带行高；单行不受影响 |
+| T-08 | P2 | B | 实施 | 可换行文本全部带行高；单行不受影响。2026-12-06 复核补漏：单选卡副标题 11 → 12/16，并加 `no_off_ramp_font_sizes_in_ui_sources` 门禁（见 §2.2「现状与已知偏离」） |
 | T-09 | P2 | B | 实施 | 优先 `SegUIVar.ttf`，缺失回退 `segoeui.ttf`；A78B 仍可读 |
 | T-10 | P3 | B | 实施 | 0.05em 仅 CJK；拉丁标题无 tracking |
 | T-11 | P3 | B | 实施 | 版本徽标/keycap 去 monospace；扩展 id 行 12/16；Bahnschrift 无适用场景，不引入（登记） |
@@ -757,3 +765,4 @@ cargo test -p dd-gui --lib snapshot -- --ignored   # 金图环境
 | v1.19 | 2026-12-06 | F-04 收口第三格：**确认框出场**落地，按用户裁决「**确认动作在淡出开始时立即执行**」——关闭帧照旧 `take` + `dispatch_invoke` + `restore_focus`，`confirm_exit` 快照只带 title/description/confirm_label/is_critical（**不含 `pending`**，淡出绝不重放命令）；淡出期不铺遮罩、不设模态层、不请求焦点、按钮只画不注册（无点击、无 UIA、无焦点环）。面板绘制抽成 `ConfirmView` + `draw_confirm_area(interactive)` 单一通道，保证关闭前最后一帧与淡出首帧像素一致。Esc / Enter / 遮罩点击三条关闭路径全部接快照（`page_keys.rs` 两处 + `draw_confirm` 一处）。新增 `confirm_exit_snapshot_expires_and_keeps_copy`（468 passed / clippy 零告警 / fmt 零差异）。热键捕获框出场仍登记（捕获期按键语义优先） |
 | v1.20 | 2026-12-06 | S-17 收口（协议冻结项除外）：**排队**——`OverlayState::toast_queue`（`VecDeque`）让后来的提示不覆盖前一条，单槽绘制语义不变，出场副本播完后 `promote_queued_toast` 顶下一条（不在到期分支直接顶，否则淡出会被截断）；**悬停暂停**——`ToastState::paused_at` + `set_hovered`，悬停期 `mod.rs` 的到期判定被短路，离开时把暂停时长顺延给 `expires`，恢复的是剩余时间而非重新计时（重复悬停不重置起点）。「动作区」判定**做不到**：`CommandResult::ShowToast` 无动作字段，加按钮须改协议，撞 §0.4 零协议改动——按做不到登记而非没做。新增 `later_toasts_queue_instead_of_replacing_and_promote_in_order` / `hover_pause_defers_deadline_instead_of_restarting_it`（470 passed / clippy 零告警 / fmt 零差异）。F-04 三层出场至此全部落地，§0.2 由「部分实施 4」回填为 74 + 3 + 8 + 5 = 90 |
 | v1.21 | 2026-12-06 | 同源 flaky 补漏：整包跑时 `dd-host --test roundtrip` 偶发 1 条失败，而该二进制单跑 6/6 全绿——与本方案 v1.16 同一形状（每条用例各 spawn 一个子进程 + cargo 按核数并行本文件用例 + 冷 exe 首扫/页缓存缺失，压到 §6.6 的 1 s+1 s 与 §10 的 3 s 冻结窗口）。按同一处置补 `SPAWN_GATE`（8 个 spawn 点串行）+ `WARM_UP`（首次一次性 spawn+close 预热），冻结常量仍不放宽。实测：单跑 6/6、整包连跑 2/2 通过；残余风险仅剩机器级重载（不属本方案可修范围，登记不追） |
+| v1.22 | 2026-12-06 | 字体复核与补漏（结论：整体符合 Fluent 2 token 口径）：拉丁 = `SegUIVar`（400）+ `seguisb`（600），CJK = `msyh`/`msyhbd`，字号只落在 10/12/14/16/20 五档、字号→行高 100+ 处零错配、`.wrap()` 全部带行高。修掉一处真实偏离——主题单选卡副标题写死 11 号（Fluent ramp 无 11，且与 T-08「11/13 归一」自相矛盾），改 12/16；新增 `no_off_ramp_font_sizes_in_ui_sources` 把 ramp 变成测试门禁（471 passed）。同时登记三条不可修限制：CJK「600」本机实为 YaHei Bold（700）、CJK 族是 YaHei 而非 YaHei UI、epaint 取不到 Segoe UI Variable 的 `opsz`；helper 无生产调用者的现状也写进 §2.2。金图 `settings_appearance` 预期 +1px 文本，待 CI snapshot job 重生成 |
