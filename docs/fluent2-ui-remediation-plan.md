@@ -20,8 +20,8 @@
 
 | 处置 | 数量 | 说明 |
 |---|---:|---|
-| 本轮实施 | 74 | 含全部 P1 与多数 P2/P3（A-06 于 2026-12-06 收口；F-04 三层出场于同日收口） |
-| 部分实施（明确边界） | 3 | S-05 无箭头、S-17 关闭/排队/悬停暂停（动作区受协议冻结）、A-12 行 tooltip 键盘触发受限 |
+| 本轮实施 | 75 | 含全部 P1 与多数 P2/P3（A-06 于 2026-12-06 收口；F-04 三层出场于同日收口；S-05 tooltip 箭头于同日补齐） |
+| 部分实施（明确边界） | 2 | S-17 关闭/排队/悬停暂停（动作区受协议冻结）、A-12 行 tooltip 键盘触发受限 |
 | 登记不做（本轮） | 8 | I-02 / I-04 / I-06 / I-07 / F-03 / F-06 / A-11 / S-19（A-08 / A-09 于 2026-12-06 转实施） |
 | 说明项（不改） | 5 | C-01、M-01~M-04 |
 
@@ -350,7 +350,7 @@ let settings_focus = self.view.stack.current().is_settings
 | S-01 | `settings_view/widgets.rs`、`general.rs` | 新增自绘 `draw_checkbox`（16×16、r2、品牌选中、白勾、焦点环、Space 激活）；替换「打开面板时显示」的 egui 默认 checkbox |
 | S-03 | `widgets.rs` | Switch 拇指 18、开启 `accent_compound`、关态描边/拇指 `stroke_accessible`、hover `accent_hover` |
 | S-04 | `widgets.rs` | 选项行 32/14/r4/padding 8；右侧预留 24px 勾选区（避免长标签压勾）；选中 `row_hover` + `E73E`；popup 底 `panel` + shadow16 |
-| S-05 | `ui/widgets.rs`（不改全局 style） | 新增 `show_fluent_tooltip(ui, resp, text)`：`Popup::from_response(resp).kind(Tooltip).frame(...)` 自定义 r4 + 透明描边 + shadow8 + padding 11/11/6/4，内部 `set_max_width(240)`、文本 12/16；不修改 `menu_margin/window_corner_radius/popup_shadow`，避免波及其他 popup（如 S-19 颜色选择器） |
+| S-05 | `ui/widgets.rs`（不改全局 style） | 新增 `show_fluent_tooltip(ui, resp, text)`：`Popup::from_response(resp).kind(Tooltip).frame(...)` 自定义 r4 + 透明描边 + shadow8 + padding 11/11/6/4，内部 `set_max_width(240)`、文本 12/16；不修改 `menu_margin/window_corner_radius/popup_shadow`，避免波及其他 popup（如 S-19 颜色选择器）。v1.27 补箭头：`tooltip_arrow(popup, anchor)` 纯函数算出三角三顶点与贴边方向（上下左右、按锚点中心对齐、在圆角内夹紧），`paint_tooltip_arrow` 画在 `Order::Tooltip` 层 |
 | S-08 | `settings_view.rs` | 导航图标 20（中心 left+22）、文字 left+48、gap 16、选中 600、指示条 4×20；不加 Nav surface（登记） |
 | S-09 | `widgets.rs` | 卡片 r4 + `border_strong` |
 | S-14 | `widgets.rs` | 滑杆颜色角色按 §2.4 |
@@ -588,7 +588,7 @@ let settings_focus = self.view.stack.current().is_settings
 | S-02 | P3 | C | 实施 | Radio 圆点 16/内点 10 |
 | S-03 | P2 | B | 实施 | Switch 18 拇指、`accent_compound #2899F5` |
 | S-04 | P2 | B | 实施 | 选项 32/14/r4/勾选 |
-| S-05 | P2 | B | 部分 | radius4/240/12-16/透明描边；无箭头（登记） |
+| S-05 | P2 | B | 实施 | radius4/240/12-16/透明描边 + **四向指示箭头**（2026-12-06 补齐：底宽 12 / 进深 4，贴弹层边、尖角朝锚点，按锚点中心对齐并在圆角内夹紧；几何抽成纯函数 `tooltip_arrow`，两枚单测钉住四向与夹紧） |
 | S-06 | P3 | C | 实施 | 搜索图标 20、busy Spinner 16 |
 | S-07 | P3 | C | 实施 | 仅文档/注释：确认 tags 为内部匹配字段，维持 D13 不渲染；更新 code/implementation/protocol 描述 |
 | S-08 | P2 | B | 实施 | 图标 20 / 间距 16 / 选中 600 / 指示条 4×20；行高 40 见 G-07；不加 Nav surface（登记） |
@@ -766,10 +766,11 @@ cargo test -p dd-gui --lib snapshot -- --ignored   # 金图环境
 | v1.17 | 2026-12-06 | F-04 推进一格：**Toast 出场**落地——关闭瞬间写内容快照 `OverlayState::toast_exit`，200 ms 反向淡出 + 继续下滑 8 px 后丢弃；快照不接交互、不重复 `ARIA live` 播报，`overlay.toast` 的移除语义与到期清理未变（既有断言不受影响），动画关闭时直出；新增 `toast_exit_progress_spans_normal_duration_then_expires` 单测。菜单/对话框出场维持登记（需逐个关闭点接同一套快照）。门禁：`cargo test -p dd-gui --lib` 466 passed / clippy 零告警 / fmt 零差异 |
 | v1.18 | 2026-12-06 | F-04 再推进一格：**菜单出场**落地——`ctx_menu_exit` 快照（rows / anchor / focus）承载 200 ms 淡出 + 下滑；四条关闭路径（滚动 / 点外部 / 激活项 / 就地重开）统一经 `close_ctx_menu_with_exit`，激活路径的 `take` 后补快照；淡出期**不铺点击捕获层**、不接 hover/点击、不重复注册 UIA 项；面板整体隐藏时丢弃副本不做淡出；新增 `ctx_menu_exit_progress_spans_normal_duration_then_expires` 单测（467 passed）。对话框出场仍登记（模态 + 确认后动作时序，风险最高，留最后或不做） |
 | v1.19 | 2026-12-06 | F-04 收口第三格：**确认框出场**落地，按用户裁决「**确认动作在淡出开始时立即执行**」——关闭帧照旧 `take` + `dispatch_invoke` + `restore_focus`，`confirm_exit` 快照只带 title/description/confirm_label/is_critical（**不含 `pending`**，淡出绝不重放命令）；淡出期不铺遮罩、不设模态层、不请求焦点、按钮只画不注册（无点击、无 UIA、无焦点环）。面板绘制抽成 `ConfirmView` + `draw_confirm_area(interactive)` 单一通道，保证关闭前最后一帧与淡出首帧像素一致。Esc / Enter / 遮罩点击三条关闭路径全部接快照（`page_keys.rs` 两处 + `draw_confirm` 一处）。新增 `confirm_exit_snapshot_expires_and_keeps_copy`（468 passed / clippy 零告警 / fmt 零差异）。热键捕获框出场仍登记（捕获期按键语义优先） |
-| v1.20 | 2026-12-06 | S-17 收口（协议冻结项除外）：**排队**——`OverlayState::toast_queue`（`VecDeque`）让后来的提示不覆盖前一条，单槽绘制语义不变，出场副本播完后 `promote_queued_toast` 顶下一条（不在到期分支直接顶，否则淡出会被截断）；**悬停暂停**——`ToastState::paused_at` + `set_hovered`，悬停期 `mod.rs` 的到期判定被短路，离开时把暂停时长顺延给 `expires`，恢复的是剩余时间而非重新计时（重复悬停不重置起点）。「动作区」判定**做不到**：`CommandResult::ShowToast` 无动作字段，加按钮须改协议，撞 §0.4 零协议改动——按做不到登记而非没做。新增 `later_toasts_queue_instead_of_replacing_and_promote_in_order` / `hover_pause_defers_deadline_instead_of_restarting_it`（470 passed / clippy 零告警 / fmt 零差异）。F-04 三层出场至此全部落地，§0.2 由「部分实施 4」回填为 74 + 3 + 8 + 5 = 90 |
+| v1.20 | 2026-12-06 | S-17 收口（协议冻结项除外）：**排队**——`OverlayState::toast_queue`（`VecDeque`）让后来的提示不覆盖前一条，单槽绘制语义不变，出场副本播完后 `promote_queued_toast` 顶下一条（不在到期分支直接顶，否则淡出会被截断）；**悬停暂停**——`ToastState::paused_at` + `set_hovered`，悬停期 `mod.rs` 的到期判定被短路，离开时把暂停时长顺延给 `expires`，恢复的是剩余时间而非重新计时（重复悬停不重置起点）。「动作区」判定**做不到**：`CommandResult::ShowToast` 无动作字段，加按钮须改协议，撞 §0.4 零协议改动——按做不到登记而非没做。新增 `later_toasts_queue_instead_of_replacing_and_promote_in_order` / `hover_pause_defers_deadline_instead_of_restarting_it`（470 passed / clippy 零告警 / fmt 零差异）。F-04 三层出场至此全部落地，§0.2 由「部分实施 4」回填为 74 + 3 + 8 + 5 = 90（v1.27 起为 75 + 2 + 8 + 5） |
 | v1.21 | 2026-12-06 | 同源 flaky 补漏：整包跑时 `dd-host --test roundtrip` 偶发 1 条失败，而该二进制单跑 6/6 全绿——与本方案 v1.16 同一形状（每条用例各 spawn 一个子进程 + cargo 按核数并行本文件用例 + 冷 exe 首扫/页缓存缺失，压到 §6.6 的 1 s+1 s 与 §10 的 3 s 冻结窗口）。按同一处置补 `SPAWN_GATE`（8 个 spawn 点串行）+ `WARM_UP`（首次一次性 spawn+close 预热），冻结常量仍不放宽。实测：单跑 6/6、整包连跑 2/2 通过；残余风险仅剩机器级重载（不属本方案可修范围，登记不追） |
 | v1.22 | 2026-12-06 | 字体复核与补漏（结论：整体符合 Fluent 2 token 口径）：拉丁 = `SegUIVar`（400）+ `seguisb`（600），CJK = `msyh`/`msyhbd`，字号只落在 10/12/14/16/20 五档、字号→行高 100+ 处零错配、`.wrap()` 全部带行高。修掉一处真实偏离——主题单选卡副标题写死 11 号（Fluent ramp 无 11，且与 T-08「11/13 归一」自相矛盾），改 12/16；新增 `no_off_ramp_font_sizes_in_ui_sources` 把 ramp 变成测试门禁（471 passed）。同时登记三条不可修限制：CJK「600」本机实为 YaHei Bold（700）、CJK 族是 YaHei 而非 YaHei UI、epaint 取不到 Segoe UI Variable 的 `opsz`；helper 无生产调用者的现状也写进 §2.2。金图 `settings_appearance` 预期 +1px 文本，待 CI snapshot job 重生成 |
 | v1.23 | 2026-12-06 | 字体族修正：拉丁本来就对（`SegUIVar.ttf` = Segoe UI Variable），CJK 一直错在 **face 索引**——`msyh.ttc`/`msyhbd.ttc` 是双面集合（face 0 = Microsoft YaHei、face 1 = **Microsoft YaHei UI**），而 epaint `FontData` 默认 `index = 0`，等于从未用上 Fluent 2 的 zh-CN 首选族。改为 `load_font_file_with(path, cjk_face_index)` 取 face 1（单面集合回落 0），mmap/整读两条路径同口径、零拷贝不变。新增 `cjk_face_index_prefers_the_ui_face_in_a_collection`（合成 TTC 头）+ `cjk_text_lays_out_through_the_ui_face`（真实字体端到端排版，索引越界会塌成 0 宽）。473 passed / clippy 零告警 / fmt 零差异。中文文本横向占位会略收窄（YaHei UI 比 YaHei 紧），金图需 CI 重生成 |
 | v1.24 | 2026-12-06 | 加粗可读性修复：真机设置页反馈「加粗字体会导致字看不清」，4x 最近邻放大定位为 14px CJK 700（`msyhbd`）在 1x 灰度抗锯齿、无 hinting 下笔画粘连（「质」「框」内框糊死）。CJK 无 Semibold，700 是唯一加粗档，故改**按字号分族**：新增 `SEMIBOLD_TEXT_FAMILY = "semibold-text"`（拉丁 `seguisb` 600 + CJK regular）与 `SEMIBOLD_CJK_MIN_PT = 16.0`，`semibold(size)` 经纯函数 `semibold_family_for(size)` 选族——`< 16px` 走小字号族、`>= 16px` 仍走 `semibold`（CJK bold），保住标题层级而不牺牲正文清晰度。新族在同步占位、Windows 后台栈（`sb_text_order`）、非 Windows 回退、`install_test_fonts` 四处成对注册；新增 `small_semibold_keeps_cjk_regular` 同时钉住族成员（不含 `cjk-bold`、含 `cjk` 与 `segoe-sb`）与 14/20 阈值。474 passed / clippy 零告警 / fmt 零差异。金图 `settings_appearance` 等因字重变化需 CI 重生成 |
 | v1.25 | 2026-12-06 | 金图判据边界登记：v1.22–v1.24 后本机跑 `snapshot -- --ignored` 18 张全挂，但 `*.new.png` 里中文全为豆腐块（`install_test_fonts` 无 CJK 夹具 + 夹具语言 zh-CN），与 runner 正典（真字形）逐字失配——差异像素数不可解读（主面板 361–1156 px、设置页 1.0–9.6 万 px，皆非布局回归信号）。故字体/排版类改动的金图判定一律交 CI `update_snapshots`，本机只保留真机截图 + Windows 单测作为字体验收。**正典轮实测（run `47649495916`）**：18 张里只有 `confirm_critical` / `settings_appearance` 逐字节变化，其余 16 张完全相同——证实金图对 CJK 字体改动**零敏感**，只对字号与布局敏感。同轮还打红一处跨平台回归：v1.23 引入的 `ttc_face_count` / `cjk_face_index` 只有 Windows 调用者，非 Windows 构建在 `clippy -D warnings` 下报 dead_code（本机单平台 clippy 看不见），已用 `#[cfg_attr(not(windows), allow(dead_code))]` 放行并附注原因 |
 | v1.26 | 2026-12-06 | 金图覆盖中文界面：夹具语言钉 `Lang::ZhCn`，`install_test_fonts` 追加系统 `msyh.ttc` face 1（与生产同 face）与 Segoe Fluent Icons，夹具行名一拉丁一中文；缺中文字体直接 panic，不把整页 tofu 烘成正典。18 张正典按 zh-CN 重生成（run `47653056324`）——中文排版、字宽与图标对齐终于进了回归网。代价：正典钉在镜像的雅黑版本上，镜像换字体需重走 `update_snapshots` |
+| v1.27 | 2026-12-06 | S-05 收口：Fluent tooltip 补四向指示箭头（底宽 12 / 进深 4，正好吃掉 `gap(4.0)`）。几何抽成纯函数 `tooltip_arrow(popup, anchor) -> (side, [Pos2; 3])`：主轴判方向、按锚点中心对齐、在圆角内侧夹紧，`paint_tooltip_arrow` 只在 `Order::Tooltip` 层画三角、不碰全局 style。为什么不是截图验收——真机悬停取证会被前台其它窗口抢焦点（本机实测两次抓到桌面/别的应用），改为 `tooltip_arrow_points_at_the_anchor_on_all_four_sides` + `tooltip_arrow_clamps_inside_the_rounded_edge` 两枚单测钉几何。476 passed / clippy 零告警 / fmt 零差异。§0.2 回填为 75 + 2 + 8 + 5 |
