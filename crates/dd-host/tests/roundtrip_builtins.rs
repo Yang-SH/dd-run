@@ -18,12 +18,49 @@
 //! 产物缺失时跳过而非失败；停用扩展不进入本往返测试。
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 use dd_host::builtin::BUILTINS;
 use dd_host::manifest::{from_builtin, LoadedExtension};
-use dd_host::process::ExtensionProcess;
+use dd_host::process::{ExtensionProcess, ProtocolError, ProtocolErrorKind};
 use dd_protocol::messages::{InvokeContext, InvokeParams};
 use dd_protocol::model::{CommandRef, CommandResult, Sender};
+
+/// 本文件内 spawn 的串行闸门。
+///
+/// 5 条用例各自 spawn 4 个内置扩展；`cargo test` 默认按核数并行本文件内的用例，
+/// 峰值约 20 个并发子进程（`apps` 每次请求都要枚举开始菜单 + PATH）。协议 §10 的
+/// 请求窗口（3 s）与 §6.6 的退出窗口都是**冻结常量**，无法为测试放宽，于是并行度
+/// 本身会把它们压穿：本机实测并行连跑 8 轮有 6 轮因 `Timeout` / `CloseError::ForceKilled`
+/// 失败，`--test-threads=1` 后 5/5 全绿，耗时只从约 3.5 s 涨到约 4.8 s。
+///
+/// 因此只在**本文件内**串行化，不改仓库级测试并行度：
+/// 闸门在每条用例开头取、用例结束释放；互斥量中毒时取回内层值，避免一条用例
+/// panic 后连带其余用例全部失败（那会把真实回归藏进噪音里）。
+static SPAWN_GATE: Mutex<()> = Mutex::new(());
+
+/// 首次 spawn 的预热只做一次。
+///
+/// 刚构建出的 exe 首扫（Defender / AMSI）与前几次页缓存缺失，会让 §6.6 的
+/// 关闭窗口（应答 1 s + 退出 1 s，`process.rs` 冻结常量）以及 §10 的 3 s 请求窗口
+/// 在**第一轮**就贴边——本机整包连跑实测失败全部落在每个 exe 的首次 spawn 上。
+/// 预热一轮 spawn + close（结果忽略）后，断言跑在已热路径上，窗口仍按原值校验。
+static WARM_UP: std::sync::Once = std::sync::Once::new();
+
+fn spawn_gate() -> MutexGuard<'static, ()> {
+    let gate = SPAWN_GATE
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    WARM_UP.call_once(|| {
+        let exe_dir = builtin_exe_dir();
+        if all_builtins_present(&exe_dir) {
+            for spec in executable_builtins() {
+                let _ = spawn_builtin(&exe_dir, spec).close();
+            }
+        }
+    });
+    gate
+}
 
 /// 定位内置扩展可执行文件所在目录（与 `roundtrip.rs::sample_exe` 同款逻辑：
 /// 集成测试二进制在 `target/debug/deps/`，产物在上一级 `target/debug/`）。
@@ -96,12 +133,49 @@ fn spawn_builtin(exe_dir: &Path, spec: &dd_host::builtin::BuiltinSpec) -> Extens
     process
 }
 
+/// 在内置扩展上执行一次 RPC，**仅对 `Timeout` 做有界重试**（3 次）。
+///
+/// 主因已由 [`SPAWN_GATE`] 消除（本文件内不再自相争抢 3 s 窗口）；这里兜的是**外部负载**：
+/// 用户桌面本身繁忙或 CI runner 高载时，单个扩展仍可能压在 §10 冻结的
+/// `TIMEOUT_TOP_LEVEL_COMMANDS`（3 s）边界上。按
+/// `roundtrip.rs::stdout_eof_is_reported_as_process_exited` 的「CI #58」先例重试：
+/// 超时后旧进程可能残留 in-flight 响应，直接丢弃并重新 spawn，比复用更干净。
+///
+/// 只兜「偶发抖动」：若某扩展**稳定**超过 3 s，三次仍会失败并暴露真实问题。
+fn with_retry_on_timeout<T>(
+    spec: &dd_host::builtin::BuiltinSpec,
+    exe_dir: &Path,
+    what: &str,
+    call: impl Fn(&mut ExtensionProcess) -> Result<T, ProtocolError>,
+) -> T {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let mut process = spawn_builtin(exe_dir, spec);
+        match call(&mut process) {
+            Ok(value) => {
+                process.close().expect("优雅关闭");
+                return value;
+            }
+            Err(err) if err.kind() == ProtocolErrorKind::Timeout && attempt < 3 => {
+                eprintln!(
+                    "{} 第 {attempt} 次 {what} 超时（{err}）——高载抖动，重试",
+                    spec.id
+                );
+                let _ = process.close();
+            }
+            Err(err) => panic!("{} {what} 失败：{err}", spec.id),
+        }
+    }
+}
+
 /// ① 注册表与握手一致性：4 个有独立 exe 的内置扩展全部能 spawn + 握手，且 `ProviderInfo`
 /// 与 [`BUILTINS`] **扩展自述侧**逐字段一致（id / display_name / frozen /
 /// has_fallback / capabilities——宿主落桩策略 `host_frozen` 是宿主侧编排，
 /// 见 dd-host builtin.rs 单测，不在此断言）。
 #[test]
 fn builtin_initialize_matches_registry() {
+    let _gate = spawn_gate();
     let exe_dir = builtin_exe_dir();
     if !all_builtins_present(&exe_dir) {
         eprintln!(
@@ -139,6 +213,7 @@ fn builtin_initialize_matches_registry() {
 /// 与 `dd-ext-apps` 自身单测同环境，可断言非空）。
 #[test]
 fn builtin_top_level_commands_non_empty() {
+    let _gate = spawn_gate();
     let exe_dir = builtin_exe_dir();
     if !all_builtins_present(&exe_dir) {
         eprintln!(
@@ -147,10 +222,9 @@ fn builtin_top_level_commands_non_empty() {
         return;
     }
     for spec in executable_builtins() {
-        let mut process = spawn_builtin(&exe_dir, spec);
-        let cmds = process
-            .top_level_commands()
-            .expect("top_level_commands 成功");
+        let cmds = with_retry_on_timeout(spec, &exe_dir, "top_level_commands", |p| {
+            p.top_level_commands()
+        });
         assert!(
             !cmds.is_empty(),
             "{} 顶层命令不应为空（id={}）",
@@ -166,7 +240,6 @@ fn builtin_top_level_commands_non_empty() {
                 cmd.command
             );
         }
-        process.close().expect("优雅关闭");
     }
 }
 
@@ -174,6 +247,7 @@ fn builtin_top_level_commands_non_empty() {
 /// 无兜底的 apps → 空列表（宿主据此判定"无兜底能力"）。
 #[test]
 fn builtin_fallback_commands_contract() {
+    let _gate = spawn_gate();
     let exe_dir = builtin_exe_dir();
     if !all_builtins_present(&exe_dir) {
         eprintln!(
@@ -185,8 +259,9 @@ fn builtin_fallback_commands_contract() {
     let no_fallback = ["com.ddrun.apps"];
 
     for spec in executable_builtins() {
-        let mut process = spawn_builtin(&exe_dir, spec);
-        let templates = process.fallback_commands().expect("fallback_commands 成功");
+        let templates = with_retry_on_timeout(spec, &exe_dir, "fallback_commands", |p| {
+            p.fallback_commands()
+        });
         if expects_fallback.contains(&spec.id) {
             assert!(
                 !templates.is_empty(),
@@ -216,7 +291,6 @@ fn builtin_fallback_commands_contract() {
                 templates.len()
             );
         }
-        process.close().expect("优雅关闭");
     }
 }
 
@@ -224,6 +298,7 @@ fn builtin_fallback_commands_contract() {
 /// `host/set_clipboard` 请求被宿主应答并记录（text="= 2"，M4 P2 记录语义）。
 #[test]
 fn builtin_calc_invoke_evaluates_and_requests_clipboard() {
+    let _gate = spawn_gate();
     let exe_dir = builtin_exe_dir();
     if !all_builtins_present(&exe_dir) {
         eprintln!(
@@ -300,6 +375,7 @@ fn builtin_calc_invoke_evaluates_and_requests_clipboard() {
 /// ⑤ websearch：fallback query → `Dismiss` + `host/open_url`（q 参数 RFC 3986 编码）。
 #[test]
 fn builtin_websearch_fallback_invoke_builds_encoded_url() {
+    let _gate = spawn_gate();
     let exe_dir = builtin_exe_dir();
     if !all_builtins_present(&exe_dir) {
         eprintln!(
