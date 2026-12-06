@@ -1,0 +1,13 @@
+# egui_kittest 金图比对参数（CI `UI snapshots (windows, WARP)` job 口径）。
+#
+# output_path / threshold 与 kittest 默认值保持一致（output_path 相对
+# `cargo test -p dd-gui` 的 crate 目录），此处显式写出只为就近记档。
+output_path = "tests/snapshots"
+threshold = 0.6
+
+# 2026-12-06：同一提交在 WARP 上两次运行，`toast_error` 出现 **1 px** 抖动
+# （run 47615150000 首跑 1 个失败像素判负、重跑全绿；该 1 px 在 threshold
+# 抬到 10.0 时仍被计数 → 属阴影/边缘光栅化抖动，不是 AA 噪音）。
+# 允许 2 px 以内的失败像素：真实布局、间距或配色回归的影响面远大于 2 px，
+# 护栏强度不受影响，同时避免单像素抖动误红整轮 CI。
+max_failed_pixels = 2

@@ -652,6 +652,7 @@ cargo test -p dd-gui --lib snapshot -- --ignored
 - **正典以 CI snapshot job 为准**：本地与 runner 存在已知光栅化漂移，合并后由 CI 重生成并回传 PNG，再提交。
 - **2026-12-06 正典重生成（闭环）**：run `47608735473`（`workflow_dispatch` + `update_snapshots=true`）在 windows-2022 / WARP 上重生成全部 18 张，经新增的 `regenerated-goldens` artifact 回传入库。此前入库的 8 张「本机自比通过」图实为本地口径（缺 CJK 回退字体、界面语言 zh-CN vs runner en-US），在 runner 上同样失配，已一并替换。
 - 金图只验证布局/间距/层级；字体真实字重由 Windows 单测 + 真机截图承接。
+- **2026-12-06 单像素抖动与容差**：run `47615150000`（仅文档提交）首跑 `snapshot_toast_error` 以 **1 个失败像素** 判负（`threshold` 抬到 10.0 仍计 1 → 非 AA 噪音，属 WARP 阴影边缘光栅化抖动），同一 run 重跑即全绿。为此新增仓库根 `kittest.toml`，把 `max_failed_pixels` 放到 **2 px**，其余参数与默认一致；真实布局/配色回归远大于此阈值，护栏强度不变。
 
 ### 7.3 真机手工腿
 
