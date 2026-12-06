@@ -219,6 +219,8 @@ pub(crate) struct OverlayState {
     pub(crate) toast: Option<ToastState>,
     /// F-04 出场副本：Toast 消失后 200ms 的淡出绘制（不参与交互与断言）。
     pub(crate) toast_exit: Option<ToastExit>,
+    /// S-17：等待显示的 Toast 队列（单槽绘制下依次播放，后来的不覆盖前一条）。
+    pub(crate) toast_queue: std::collections::VecDeque<ToastState>,
     /// 待确认的二次确认对话框。
     pub(crate) confirm: Option<ConfirmDialog>,
     /// F-04 出场副本：确认框关闭后 200ms 的淡出绘制（确认动作已在关闭瞬间执行）。
@@ -773,6 +775,7 @@ impl PaletteApp {
             overlay: OverlayState {
                 toast: None,
                 toast_exit: None,
+                toast_queue: std::collections::VecDeque::new(),
                 confirm: None,
                 confirm_exit: None,
                 ctx_menu: None,
@@ -1064,9 +1067,13 @@ impl eframe::App for PaletteApp {
 
         // Toast 到期清除；未到期则预约重绘。F-04：清除时留一份出场副本，
         // `overlay.toast` 的语义（到期即 `None`）保持不变。
+        // S-17：悬停暂停期间不计到期（deadline 由 `draw_toast` 在离开时顺延）；
+        // 排队的下一条在出场副本播完后由 `promote_queued_toast` 顶上。
         if let Some(toast) = &self.overlay.toast {
             let now = Instant::now();
-            if now >= toast.expires {
+            if toast.is_paused() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            } else if now >= toast.expires {
                 if let Some(toast) = self.overlay.toast.take() {
                     self.overlay.toast_exit = Some(ToastExit::new(toast.message, toast.kind));
                 }

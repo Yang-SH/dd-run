@@ -64,6 +64,32 @@ pub(crate) struct ToastState {
     pub(crate) message: String,
     pub(crate) expires: Instant,
     pub(crate) kind: ToastKind,
+    /// S-17：悬停暂停的起始时刻（`Some` = 计时冻结，deadline 不参与到期判定）。
+    /// 离开悬停时把这段时长整体顺延给 `expires`，恢复的是**剩余**时间而非重新计时。
+    pub(crate) paused_at: Option<Instant>,
+}
+
+impl ToastState {
+    /// S-17：计时是否被悬停冻结（冻结期间 `expires` 不参与到期判定）。
+    pub(crate) fn is_paused(&self) -> bool {
+        self.paused_at.is_some()
+    }
+
+    /// S-17：悬停暂停。`hovered = true` 时记下首次进入的时刻（重复调用不重置，
+    /// 否则指针在条内微动就会把暂停时长吃掉）；离开时把这段时长**整体顺延**给
+    /// `expires`，也就是恢复的仍是剩余时间，而不是从满时长重新计时。
+    /// 返回是否需要续帧（暂停期间没有 `animate_bool` 驱动重绘）。
+    pub(crate) fn set_hovered(&mut self, hovered: bool) -> bool {
+        if hovered {
+            self.paused_at.get_or_insert_with(Instant::now);
+            true
+        } else {
+            if let Some(since) = self.paused_at.take() {
+                self.expires += since.elapsed();
+            }
+            false
+        }
+    }
 }
 
 /// F-04 出场：Toast 关闭瞬间的内容快照。
@@ -159,11 +185,28 @@ impl PaletteApp {
         duration_ms: Option<u64>,
     ) {
         let ms = toast_duration_ms(kind, duration_ms);
-        self.overlay.toast = Some(ToastState {
+        let toast = ToastState {
             message: message.into(),
             expires: Instant::now() + Duration::from_millis(ms),
             kind,
-        });
+            paused_at: None,
+        };
+        // S-17：正在显示时不打断、也不丢——排队等当前条播完再上。
+        // 单槽浮层的绘制语义不变（同一时刻只画一条），变的只是「后来的不覆盖前一条」。
+        if self.overlay.toast.is_some() || self.overlay.toast_exit.is_some() {
+            self.overlay.toast_queue.push_back(toast);
+        } else {
+            self.overlay.toast = Some(toast);
+        }
+    }
+
+    /// S-17：出场播完（或被动画开关跳过）后，把排队的第一条顶上。
+    pub(crate) fn promote_queued_toast(&mut self) {
+        if self.overlay.toast.is_none() && self.overlay.toast_exit.is_none() {
+            if let Some(next) = self.overlay.toast_queue.pop_front() {
+                self.overlay.toast = Some(next);
+            }
+        }
     }
 }
 
@@ -207,5 +250,75 @@ mod tests {
             started: Instant::now() - Duration::from_millis(250),
         };
         assert!(expired.progress().is_none(), "超过 200ms 应视为播完");
+    }
+
+    // ── S-17：排队与悬停暂停 ──
+
+    #[test]
+    fn later_toasts_queue_instead_of_replacing_and_promote_in_order() {
+        // 单槽绘制下「后来的覆盖前一条」会让连续提示只剩最后一句；
+        // 改为排队后，每次只顶一条，顺序与调用顺序一致。
+        let mut app = crate::test_support::make_app();
+        app.show_toast("第一条", None);
+        app.show_toast("第二条", None);
+        app.show_toast_kind(ToastKind::Success, "第三条", None);
+
+        assert_eq!(app.overlay.toast.as_ref().unwrap().message, "第一条");
+        assert_eq!(app.overlay.toast_queue.len(), 2);
+
+        // 当前条在场时 promote 不得插队。
+        app.promote_queued_toast();
+        assert_eq!(app.overlay.toast.as_ref().unwrap().message, "第一条");
+
+        // 到期清除（`toast = None`）后逐条顶上。
+        app.overlay.toast = None;
+        app.promote_queued_toast();
+        assert_eq!(app.overlay.toast.as_ref().unwrap().message, "第二条");
+        assert_eq!(app.overlay.toast_queue.len(), 1);
+
+        app.overlay.toast = None;
+        app.promote_queued_toast();
+        let last = app.overlay.toast.as_ref().unwrap();
+        assert_eq!(last.message, "第三条");
+        assert_eq!(last.kind, ToastKind::Success);
+        assert!(app.overlay.toast_queue.is_empty());
+
+        app.overlay.toast = None;
+        app.promote_queued_toast();
+        assert!(app.overlay.toast.is_none(), "队列空时不得凭空造一条");
+    }
+
+    #[test]
+    fn hover_pause_defers_deadline_instead_of_restarting_it() {
+        // 语义：悬停期间冻结，离开时把暂停时长顺延给 deadline → 恢复的是
+        // 剩余时间，而不是重新计时。
+        let base = Instant::now();
+        let mut toast = ToastState {
+            message: "已保存".to_string(),
+            expires: base + Duration::from_millis(2_000),
+            kind: ToastKind::Info,
+            paused_at: None,
+        };
+
+        // 未悬停：不改 deadline。
+        assert!(!toast.set_hovered(false));
+        assert_eq!(toast.expires, base + Duration::from_millis(2_000));
+
+        // 进入悬停 → 冻结，且重复进入不重置起点（否则暂停时长被吃掉）。
+        assert!(toast.set_hovered(true));
+        let first = toast.paused_at.expect("悬停后应记下起点");
+        assert!(toast.is_paused());
+        assert!(toast.set_hovered(true));
+        assert_eq!(toast.paused_at, Some(first));
+
+        // 模拟「已经悬停了 300ms」后离开。
+        toast.paused_at = Some(Instant::now() - Duration::from_millis(300));
+        assert!(!toast.set_hovered(false));
+        assert!(!toast.is_paused());
+        let remaining = toast.expires.saturating_duration_since(Instant::now());
+        assert!(
+            remaining > Duration::from_millis(2_200),
+            "剩余时间应≈原 2000ms + 已暂停的 300ms，实际 {remaining:?}"
+        );
     }
 }

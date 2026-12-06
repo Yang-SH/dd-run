@@ -15,14 +15,14 @@ impl PaletteApp {
     /// r4、shadow8、padding 12、图标 20、正文 14/20 600、右上关闭按钮
     /// （`Sense::CLICK` 非 focusable，不插入设置页 Tab 序）。
     pub(crate) fn draw_toast(&mut self, ctx: &egui::Context) {
-        // F-04：入场 200ms 淡入 + 8px 滑入；缺席帧先播种 false。
         let present = self.overlay.toast.is_some();
-        let enter = theme::entrance(ctx, egui::Id::new("toast-entrance"), present);
 
         // F-04 出场：Toast 已移除（到期 / 点关闭）但出场副本还在 → 再画一帧淡出。
         // 新 Toast 出现、或全局动画关闭（A-07）时丢弃副本，直接消失。
         let exit = if present || !theme::ui_animations_enabled() {
-            self.overlay.toast_exit = None;
+            if !present {
+                self.overlay.toast_exit = None;
+            }
             None
         } else {
             let progress = self
@@ -35,6 +35,14 @@ impl PaletteApp {
             }
             progress
         };
+        // S-17：出场播完 → 把排队的第一条顶上；本帧即按入场起点绘制，
+        // 因此下面重新取一次 `present` / 入场进度（否则会先闪一帧空窗）。
+        if !present && exit.is_none() {
+            self.promote_queued_toast();
+        }
+        let present = self.overlay.toast.is_some();
+        // F-04：入场 200ms 淡入 + 8px 滑入；缺席帧先播种 false。
+        let enter = theme::entrance(ctx, egui::Id::new("toast-entrance"), present);
         if exit.is_some() {
             // 淡出没有 `animate_bool` 驱动重绘，自己续帧。
             ctx.request_repaint();
@@ -63,7 +71,7 @@ impl PaletteApp {
         let mut close_clicked = false;
         // S-17：模态（确认框/热键捕获）期间关闭按钮禁用，避免越过模态层。
         let modal_open = self.overlay.confirm.is_some() || self.hotkeys.hotkey_capturing;
-        egui::Area::new(egui::Id::new("dd-gui-toast"))
+        let area = egui::Area::new(egui::Id::new("dd-gui-toast"))
             .order(egui::Order::Foreground)
             .anchor(
                 egui::Align2::RIGHT_BOTTOM,
@@ -159,6 +167,20 @@ impl PaletteApp {
                         });
                     });
             });
+        // S-17：悬停暂停——指针落在这条 Toast 上时冻结计时（`mod.rs` 的到期
+        // 判定被 `paused_at` 短路），离开时把暂停时长整体顺延，恢复的是**剩余**
+        // 时间而不是重新计时。淡出副本不参与（它已经是历史帧）。
+        if !exiting {
+            let toast_rect = area.response.rect;
+            let hovered = ctx
+                .input(|i| i.pointer.latest_pos())
+                .is_some_and(|pos| toast_rect.contains(pos));
+            if let Some(toast) = self.overlay.toast.as_mut() {
+                if toast.set_hovered(hovered) {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                }
+            }
+        }
         if close_clicked {
             if let Some(toast) = self.overlay.toast.take() {
                 self.overlay.toast_exit = Some(ToastExit::new(toast.message, toast.kind));
