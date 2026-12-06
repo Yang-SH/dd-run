@@ -2,17 +2,17 @@
 //!
 //! 启动时检测一次：`SPI_GETHIGHCONTRAST` 判定开关，`GetSysColor` 取中性面
 //! （Window / WindowText / ButtonFace / GrayText）与系统高亮对（Highlight /
-//! HighlightText）。运行期切换系统 HC 后需重启生效（登记为后续项：监听
-//! `WM_SETTINGCHANGE` 热刷新）。
+//! HighlightText）。运行期切换由 `app::ui` 的 1Hz 轮询热刷新（见
+//! `PaletteApp::update`），无需重启。
 //!
 //! 失败/未开启一律返回 `None`，调用方保持常规亮/暗主题。
 
 use crate::theme::HcColors;
-use eframe::egui::Color32;
 
 /// 系统是否处于高对比度模式；是则返回其关键系统色。
 #[cfg(windows)]
 pub fn high_contrast_colors() -> Option<HcColors> {
+    use eframe::egui::Color32;
     use windows_sys::Win32::Graphics::Gdi::{
         GetSysColor, COLOR_BTNFACE, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT,
         COLOR_WINDOW, COLOR_WINDOWTEXT,

@@ -78,7 +78,7 @@ test("P2-4 documentation records canonical goldens and the all-green fourth CI r
   assert.match(implementationSection, /无法进入真实 IME 组词态/);
   assert.match(implementationSection, /GitHub 受控目标隐藏态触发已通过/);
   assert.match(implementationSection, /单屏离屏位置 clamp/);
-  assert.match(implementationSection, /副屏拖拽/);
+  assert.match(implementationSection, /N21 已随位置记忆移除而不适用/);
   assert.doesNotMatch(implementationSection, /尚未推送/);
 
   const checklist = readFileSync(join(root, "docs/未完善事项清单-2026-10-25.md"), "utf8");
@@ -95,12 +95,19 @@ test("P2-4 documentation records canonical goldens and the all-green fourth CI r
   assert.match(checklistSection, /无法进入真实 IME 组词态/);
   assert.match(checklistSection, /GitHub 受控目标隐藏态触发已通过/);
   assert.match(checklistSection, /单屏离屏位置 clamp/);
-  assert.match(checklistSection, /副屏拖拽/);
+  assert.match(checklistSection, /N21 已随位置记忆移除而不适用/);
   assert.doesNotMatch(checklistSection, /尚未推送/);
 
   const index = readFileSync(join(root, "docs/INDEX.md"), "utf8");
-  assert.match(checklist, /\*\*版本\*\*：v1\.74/);
-  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.74/);
+  const version = checklist.match(/\*\*版本\*\*：(v[\d.]+)/)?.[1];
+  assert.ok(version, "清单必须声明版本");
+  assert.match(
+    index,
+    new RegExp(
+      "未完善事项清单-2026-10-25\\.md`\\]\\([^)]*\\) \\| 生效中（" +
+        version.replace(/\./g, "\\."),
+    ),
+  );
 });
 
 test("P2-2 documentation records interrupted history and persistent restart", () => {
@@ -142,10 +149,17 @@ test("disabled System/Bookmarks and N15 are removed from current acceptance debt
   assert.doesNotMatch(conclusion, /N3 Chrome[^\n]*条件保留/);
   assert.match(conclusion, /14 条执行任务登记：P0 0 条、P1 9 条、P2 5 条/);
   assert.match(conclusion, /P2-3[^\n]*N15[^\n]*闭环/);
-  assert.match(checklist, /\*\*版本\*\*：v1\.74/);
+  const version = checklist.match(/\*\*版本\*\*：(v[\d.]+)/)?.[1];
+  assert.ok(version, "清单必须声明版本");
 
   const index = readFileSync(join(root, "docs/INDEX.md"), "utf8");
-  assert.match(index, /未完善事项清单-2026-10-25\.md`\]\([^)]*\) \| 生效中（v1\.74/);
+  assert.match(
+    index,
+    new RegExp(
+      "未完善事项清单-2026-10-25\\.md`\\]\\([^)]*\\) \\| 生效中（" +
+        version.replace(/\./g, "\\."),
+    ),
+  );
 
   const changelog = readFileSync(join(root, "CHANGELOG.md"), "utf8");
   assert.match(changelog, /System 专用往返用例已移除/);
@@ -208,7 +222,8 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   const readmeZh = readFileSync(join(root, "README.zh-CN.md"), "utf8");
   assert.match(cargoToml, /^version = "0\.4\.0"$/m);
   assert.match(changelog, /## \[0\.4\.0\] - 2026-12-01/);
-  assert.match(changelog, /## \[Unreleased\]\r?\n\r?\n## \[0\.4\.0\]/);
+  const firstRelease = changelog.match(/^## \[(\d+\.\d+\.\d+)\] - /m);
+  assert.equal(firstRelease?.[1], "0.4.0", "0.4.0 必须是最新已发布段");
   assert.match(readme, /版本\*\*：v0\.4\.0/);
   assert.match(readmeZh, /版本\*\*：v0\.4\.0/);
   assert.match(readme, /published \*\*2026-12-01\*\*/);

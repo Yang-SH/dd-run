@@ -85,13 +85,18 @@ pub fn classify(current: &str, tag: &str) -> UpdateStatus {
 /// 检查（[`fetch_latest_tag`]）与下载（`app::update_check::curl_to_file`）
 /// 共用本构造器，避免任何 curl 调用再弹出控制台。
 pub(crate) fn curl_command() -> std::process::Command {
-    let mut command = std::process::Command::new("curl");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+
+        let mut command = std::process::Command::new("curl");
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        command
     }
-    command
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("curl")
+    }
 }
 
 /// 经系统 `curl` 拉取 latest release 的 `tag_name`（网络/超时/解析失败 → Err）。

@@ -4,6 +4,7 @@ use crate::app::PaletteApp;
 use eframe::egui;
 
 #[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, Copy)]
 struct TargetWorkArea {
     work: (f32, f32, f32, f32),
