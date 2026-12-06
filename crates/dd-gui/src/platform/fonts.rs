@@ -142,6 +142,11 @@ fn load_font_file_with(path: &str, pick_face: impl Fn(&[u8]) -> u32) -> Option<e
 }
 
 /// TTC（TrueType Collection）里的 face 数；非 TTC（单面 ttf/otf）返回 1。
+///
+/// 解析本身与平台无关（单测在 Linux/macOS 也跑），但**唯一的生产调用者**是
+/// Windows 的 `msyh*.ttc`，所以非 Windows 构建里显式放行 dead_code——否则
+/// `clippy -D warnings` 在三平台门禁上会红（2026-12-06 CI 实测）。
+#[cfg_attr(not(windows), allow(dead_code))]
 fn ttc_face_count(bytes: &[u8]) -> u32 {
     if bytes.len() < 12 || &bytes[0..4] != b"ttcf" {
         return 1;
@@ -155,6 +160,7 @@ fn ttc_face_count(bytes: &[u8]) -> u32 {
 /// epaint 的 `FontData` 默认 `index = 0`，等于一直在用非 UI 变体；这里按 name
 /// 表实测结果（2026-12-06，Win11：两文件 face 顺序一致）改取 face 1。集合只有
 /// 一面（异常/精简系统）时回落 0，行为与改动前相同。
+#[cfg_attr(not(windows), allow(dead_code))]
 fn cjk_face_index(bytes: &[u8]) -> u32 {
     if ttc_face_count(bytes) >= 2 {
         1
