@@ -169,6 +169,11 @@ pub fn semibold_title(text: impl Into<String>, size: f32) -> eframe::egui::RichT
 
 /// Fluent 2 排印 ramp helper（§2.2 / T-02~T-08）：统一「字号 + 行高 + 字重」，
 /// 供可换行文本直接使用（`strong = true` 走语义 600）。
+///
+/// **现状**：绘制层仍逐点手写 `.size() + .line_height()`（历史原因：这些站点
+/// 需要与 painter 直绘、宽度预算同源），故本组函数在生产代码里无调用者；它们
+/// 保留为 ramp 的**参考实现**，由 `type_ramp_line_heights` 钉住输出。真正的
+/// 防回退门禁是 `no_off_ramp_font_sizes_in_ui_sources`——新字号必须落在 ramp 上。
 fn ramp(text: impl Into<String>, size: f32, strong: bool) -> eframe::egui::RichText {
     let font = if strong {
         semibold(size)
@@ -325,5 +330,70 @@ mod tests {
         assert_eq!(body2("x"), regular(16.0, 22.0));
         assert_eq!(subtitle2("x"), strong(16.0, 22.0));
         assert_eq!(subtitle1("x"), strong(20.0, 28.0));
+    }
+
+    /// Fluent 2 ramp 门禁：`src` 里写死的字面量字号必须落在 ramp 上
+    /// （10 / 12 / 14 / 16 / 20 / 24 / 28 / 32 / 40）。
+    ///
+    /// 11 号这类"差不多"的字号是 T-08 最容易漏掉的一种回退——主题单选卡的
+    /// 副标题就漏过一次（一字面量 11 混在 12 号正文里），
+    /// 静态 review 很难看出来，所以在这里钉死：新增字号要么走 ramp，要么先
+    /// 改这张表并说明理由。
+    #[test]
+    fn no_off_ramp_font_sizes_in_ui_sources() {
+        const RAMP: [u32; 9] = [10, 12, 14, 16, 20, 24, 28, 32, 40];
+        const NEEDLES: [&str; 4] = [
+            ".size(",
+            "FontId::proportional(",
+            "FontId::monospace(",
+            "semibold(",
+        ];
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut dirs = vec![root];
+        let mut offenders = Vec::new();
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).expect("读取源码目录") {
+                let path = entry.expect("读取目录项").path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if path.extension().and_then(|ext| ext.to_str()) != Some("rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).expect("读取源码");
+                for (index, line) in text.lines().enumerate() {
+                    for needle in NEEDLES {
+                        let mut rest = line;
+                        while let Some(hit) = rest.find(needle) {
+                            rest = &rest[hit + needle.len()..];
+                            // 只认 `12.0)` / `12)` 这种字面量，动态值（`size`）跳过。
+                            let digits: String = rest
+                                .chars()
+                                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                                .collect();
+                            let Ok(size) = digits.parse::<f32>() else {
+                                continue;
+                            };
+                            if !RAMP.contains(&(size.round().abs() as u32)) {
+                                offenders.push(format!(
+                                    "{}:{} 字号 {size}（{needle}）",
+                                    path.file_name().unwrap().to_string_lossy(),
+                                    index + 1
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        offenders.sort();
+        offenders.dedup();
+        assert!(
+            offenders.is_empty(),
+            "以下字号不在 Fluent ramp（10/12/14/16/20/24/28/32/40）上：\n{}",
+            offenders.join("\n")
+        );
     }
 }

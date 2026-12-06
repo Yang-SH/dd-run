@@ -160,8 +160,8 @@ fn draw_theme_thumb(ui: &mut egui::Ui, thumb: ThemeThumb, rect: egui::Rect, p: &
     );
 }
 
-/// 单张 radio-card（§08.1 "主题单选"）：圆点 12×12 + 名称 (caption1 12/16)
-/// + 副标题 (mini 10/14 fg-3) + 迷你面板缩略图（B6③，原双色块 swatch）。
+/// 单张 radio-card（§08.1 "主题单选"）：圆点 12×12 + 名称 (body1 14/20)
+/// + 副标题 (caption1 12/16 fg-3) + 迷你面板缩略图（B6③，原双色块 swatch）。
 ///
 /// 规格（§08.1 line 1236）：
 /// - 未选：1px `--border-strong` + `--input-fill` 底 + 圆点 1.5px stroke 空心；
@@ -247,12 +247,12 @@ pub(crate) fn draw_radio_card(
         egui::FontId::proportional(14.0),
         p.text,
     );
-    // 副标题（v4.9：10 → 11、text-3）
+    // 副标题：T-08 归一后的 caption1 12/16（原 mini 11——11 不在 Fluent ramp 上）
     ui.painter().text(
         egui::pos2(name_x, name_y + 20.0),
         egui::Align2::LEFT_TOP,
         sub,
-        egui::FontId::proportional(11.0),
+        egui::FontId::proportional(12.0),
         p.text3,
     );
     // 迷你面板缩略图（B6③，34px 高 + gap 4）
