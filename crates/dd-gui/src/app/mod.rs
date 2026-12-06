@@ -31,6 +31,7 @@ pub(crate) mod usage;
 pub use aggregate_job::{spawn_aggregation, AggregateEvent, AggregatePayload};
 
 use crate::aggregator;
+use crate::app::ctx_menu::CtxMenuExit;
 use crate::app::ctx_menu::CtxMenuState;
 use crate::app::e2e::E2eSample;
 use crate::app::fallback_flow::FallbackFetchOutcome;
@@ -221,6 +222,8 @@ pub(crate) struct OverlayState {
     pub(crate) confirm: Option<ConfirmDialog>,
     /// 打开中的右键菜单（设计稿 10B，v4.4；`None` = 关闭）。
     pub(crate) ctx_menu: Option<CtxMenuState>,
+    /// F-04 出场副本：菜单关闭后 200ms 的淡出绘制（不接交互、不参与断言）。
+    pub(crate) ctx_menu_exit: Option<CtxMenuExit>,
     /// 键盘触发旗标：Shift+F10 请求对选中行开菜单（D19）。行矩形只在绘制期
     /// 可得，`handle_keys` 置位、`draw_list` 在绘制选中行后消费落位。
     pub(crate) want_ctx_menu_for_selected: bool,
@@ -769,6 +772,7 @@ impl PaletteApp {
                 toast_exit: None,
                 confirm: None,
                 ctx_menu: None,
+                ctx_menu_exit: None,
                 want_ctx_menu_for_selected: false,
                 ctx_row_rects: Vec::new(),
             },

@@ -87,8 +87,47 @@ pub(crate) struct CtxMenuState {
     pub(crate) focus: usize,
 }
 
+/// F-04 出场：右键菜单关闭瞬间的绘制快照。
+///
+/// 与 Toast 的同款取舍：`overlay.ctx_menu` 立即清零（单例语义与 `take` 路径不动），
+/// 淡出副本只保留绘制所需的 rows / anchor / focus，播完 200ms 自行丢弃。
+pub(crate) struct CtxMenuExit {
+    pub(crate) rows: Vec<CtxRow>,
+    pub(crate) anchor: egui::Pos2,
+    pub(crate) focus: usize,
+    started: std::time::Instant,
+}
+
+impl CtxMenuExit {
+    pub(crate) fn new(state: &CtxMenuState) -> Self {
+        Self {
+            rows: state.rows.clone(),
+            anchor: state.anchor,
+            focus: state.focus,
+            started: std::time::Instant::now(),
+        }
+    }
+
+    /// 出场进度 0→1；达到 [`theme::NORMAL`] 即视为播完（`None` = 可丢弃）。
+    pub(crate) fn progress(&self) -> Option<f32> {
+        let p = self.started.elapsed().as_secs_f32() / theme::NORMAL;
+        (p < 1.0).then_some(p)
+    }
+}
+
 impl PaletteApp {
     // ── 右键菜单（设计稿 10B，v4.4）─────────────────────────────────
+
+    /// F-04：关闭菜单并留一份**出场快照**（滚动关闭 / 点外部 / 激活项 / 就地重开
+    /// 四条路径共用）。
+    ///
+    /// `overlay.ctx_menu` 仍然立即清零——单例浮层语义、`ctx_row_rects` 清理与
+    /// `activate_ctx_menu` 的 `take` 都不改；淡出只是额外画一层不接交互的副本。
+    pub(crate) fn close_ctx_menu_with_exit(&mut self) {
+        if let Some(state) = self.overlay.ctx_menu.take() {
+            self.overlay.ctx_menu_exit = Some(CtxMenuExit::new(&state));
+        }
+    }
 
     /// 打开右键菜单：按 D18 映射固化菜单内容，焦点落在第一项（默认动作）。
     pub(crate) fn open_ctx_menu(
@@ -167,6 +206,8 @@ impl PaletteApp {
         let Some(state) = self.overlay.ctx_menu.take() else {
             return;
         };
+        // F-04：激活即关菜单；留一份淡出副本，菜单本体不再接交互。
+        self.overlay.ctx_menu_exit = Some(CtxMenuExit::new(&state));
         let Some(entry) = state
             .rows
             .iter()
@@ -607,6 +648,32 @@ mod tests {
     use super::*;
 
     // ── v4.4 10B：右键菜单映射（D18）与数据门控 ────────────────────
+
+    // ── F-04：菜单出场进度 ──
+    #[test]
+    fn ctx_menu_exit_progress_spans_normal_duration_then_expires() {
+        let state = CtxMenuState {
+            visible_idx: 0,
+            item_id: "app.1".to_string(),
+            rows: vec![CtxRow::Separator],
+            anchor: egui::pos2(10.0, 10.0),
+            focus: 0,
+        };
+        let ghost = CtxMenuExit::new(&state);
+        let first = ghost.progress().expect("刚建副本应处于淡出中");
+        assert!((0.0..0.05).contains(&first), "起点应贴近 0，实际 {first}");
+        assert_eq!(ghost.focus, 0, "快照应带上关闭时的焦点项");
+        assert_eq!(ghost.rows.len(), 1, "快照应带上关闭时的菜单内容");
+
+        // 不 sleep：直接构造一份「已经过了 250ms」的副本。
+        let expired = CtxMenuExit {
+            rows: Vec::new(),
+            anchor: egui::pos2(0.0, 0.0),
+            focus: 0,
+            started: std::time::Instant::now() - std::time::Duration::from_millis(250),
+        };
+        assert!(expired.progress().is_none(), "超过 200ms 应视为播完");
+    }
 
     /// 构造指定类别 + subtitle 的列表项。
     fn ctx_item(category: &str, subtitle: &str) -> PanelItem {

@@ -152,6 +152,8 @@ impl PaletteApp {
         self.window.reset_on_show = true; // 用户主动隐藏：默认下次唤起复位
                                           // 右键菜单随窗口隐藏一并关闭（浮层不跨隐藏周期存活）
         self.overlay.ctx_menu = None;
+        // F-04：面板整体隐藏/重开时不做菜单淡出（副本一并丢弃）。
+        self.overlay.ctx_menu_exit = None;
         self.overlay.want_ctx_menu_for_selected = false;
         // 热键捕获是模态交互，不跨隐藏周期存活（真机 bug 2026-09-29：捕获期
         // 按 Win 弹开始菜单 → 失焦 hide → 再唤起仍卡在捕获态）。`capture_hook`

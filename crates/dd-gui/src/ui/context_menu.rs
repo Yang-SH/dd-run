@@ -19,27 +19,50 @@ impl PaletteApp {
     ///   预量（复用 [`text_width`]），同帧完成 clamp（无首帧闪烁）。
     pub(crate) fn draw_context_menu(&mut self, ctx: &egui::Context, ui: &egui::Ui) {
         // F-04：入场 200ms 淡入 + 8px 下滑；缺席帧先播种 false。
-        let entrance = theme::entrance(
-            ctx,
-            egui::Id::new("ctx-menu-entrance"),
-            self.overlay.ctx_menu.is_some(),
-        );
+        let present = self.overlay.ctx_menu.is_some();
+        let entrance = theme::entrance(ctx, egui::Id::new("ctx-menu-entrance"), present);
         // D19：列表滚动/改选即关闭——滚动会使锚点与行的对应关系漂移。
-        if self.overlay.ctx_menu.is_some() {
+        if present {
             let scrolled = ctx.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO);
             if scrolled {
-                self.overlay.ctx_menu = None;
-                return;
+                self.close_ctx_menu_with_exit();
             }
         }
-        let Some(state) = self.overlay.ctx_menu.as_ref() else {
-            return;
+
+        // F-04 出场：与 Toast 同款——关闭瞬间留绘制快照，淡出 200ms 后丢弃。
+        // 快照**不铺点击捕获层**、不接 hover/点击/播报；动画关闭时直接丢弃。
+        let present = self.overlay.ctx_menu.is_some();
+        let exit = if present || !theme::ui_animations_enabled() {
+            self.overlay.ctx_menu_exit = None;
+            None
+        } else {
+            let progress = self
+                .overlay
+                .ctx_menu_exit
+                .as_ref()
+                .and_then(|ghost| ghost.progress());
+            if progress.is_none() {
+                self.overlay.ctx_menu_exit = None;
+            }
+            progress
+        };
+        if exit.is_some() {
+            ctx.request_repaint();
+        }
+
+        let (rows, anchor, focus) = match (&self.overlay.ctx_menu, &self.overlay.ctx_menu_exit) {
+            (Some(state), _) => (state.rows.clone(), state.anchor, state.focus),
+            (None, Some(ghost)) => (ghost.rows.clone(), ghost.anchor, ghost.focus),
+            (None, None) => return,
+        };
+        let exiting = exit.is_some();
+        // 入场：透明度 `entrance`、位移 +8 → 0；出场：透明度 1-p、位移继续下滑到 +8。
+        let (opacity, slide) = match exit {
+            Some(p) => (1.0 - p, 8.0 * p),
+            None => (entrance, theme::entrance_offset(entrance)),
         };
         let dark = ctx.theme() == egui::Theme::Dark;
         let p = theme::Palette::of(dark);
-        let rows = state.rows.clone();
-        let anchor = state.anchor;
-        let focus = state.focus;
 
         // 预量尺寸：w = max(200, 内容宽 + 项 padding×2 + 容器 padding×2 + 描边×2)，
         // h = 容器 padding×2 + Σ(项 32 / 分隔线 9)。
@@ -73,7 +96,7 @@ impl PaletteApp {
         // 仅夹紧——菜单贴指针右侧展开与 Windows 惯例一致）。
         let screen = ctx.viewport_rect();
         let mut x = anchor.x;
-        let mut y = anchor.y + theme::entrance_offset(entrance);
+        let mut y = anchor.y + slide;
         if y + menu_h > screen.bottom() - theme::CTX_MENU_MARGIN {
             let flipped = anchor.y - menu_h - 2.0 * theme::CTX_ANCHOR_OFFSET;
             if flipped >= screen.top() + theme::CTX_MENU_MARGIN {
@@ -96,19 +119,22 @@ impl PaletteApp {
         // `secondary_clicked`，此处接管：记录右键点，收尾时按本帧行矩形命中。
         let mut secondary_at: Option<egui::Pos2> = None;
         // ── 透明点击捕获层（D19：点击面板其他区域即关闭，不穿透）──
-        egui::Area::new(egui::Id::new("dd-gui-ctx-overlay"))
-            .order(egui::Order::Foreground)
-            .anchor(egui::Align2::LEFT_TOP, [0.0, 0.0])
-            .show(ctx, |ui| {
-                let (_, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-                if resp.clicked() {
-                    dismissed = true;
-                }
-                if resp.secondary_clicked() {
-                    dismissed = true;
-                    secondary_at = resp.interact_pointer_pos();
-                }
-            });
+        // 出场淡出期间不再铺层：菜单已关闭，再吞 200ms 点击就是缺陷。
+        if !exiting {
+            egui::Area::new(egui::Id::new("dd-gui-ctx-overlay"))
+                .order(egui::Order::Foreground)
+                .anchor(egui::Align2::LEFT_TOP, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    let (_, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                    if resp.clicked() {
+                        dismissed = true;
+                    }
+                    if resp.secondary_clicked() {
+                        dismissed = true;
+                        secondary_at = resp.interact_pointer_pos();
+                    }
+                });
+        }
 
         // ── 菜单本体（Tooltip 层，高于捕获层）──
         let item_w = menu_w - 2.0 * theme::CTX_MENU_PAD - 2.0; // 扣描边 2×1px
@@ -118,7 +144,7 @@ impl PaletteApp {
             .order(egui::Order::Tooltip)
             .fixed_pos(egui::pos2(x, y))
             .show(ctx, |ui| {
-                ui.set_opacity(entrance);
+                ui.set_opacity(opacity);
                 egui::Frame::default()
                     .fill(p.panel)
                     .stroke(egui::Stroke::new(1.0, p.border))
@@ -150,17 +176,20 @@ impl PaletteApp {
                                         egui::vec2(item_w, theme::CTX_ITEM_H),
                                         egui::Sense::click(),
                                     );
-                                    // A-08：菜单项 → Button + 文案。
-                                    crate::ui::focus::a11y_label(
-                                        &resp,
-                                        egui::WidgetType::Button,
-                                        &e.label,
-                                    );
+                                    // A-08：菜单项 → Button + 文案（淡出副本不再注册，
+                                    // 否则同一项会在退出窗口里重复暴露给 UIA）。
+                                    if !exiting {
+                                        crate::ui::focus::a11y_label(
+                                            &resp,
+                                            egui::WidgetType::Button,
+                                            &e.label,
+                                        );
+                                    }
                                     // C-07：hover 用几何判定（`Response::hovered()`
                                     // 在本应用链路已知失效）；hover 与键盘焦点同为
-                                    // row_hover 底（10B.1）。
-                                    let hovered = ui.rect_contains_pointer(rect);
-                                    if hovered || entry_i == focus {
+                                    // row_hover 底（10B.1）。淡出期间不再响应 hover。
+                                    let hovered = !exiting && ui.rect_contains_pointer(rect);
+                                    if hovered || (!exiting && entry_i == focus) {
                                         ui.painter().rect_filled(
                                             rect,
                                             egui::CornerRadius::same(4),
@@ -170,7 +199,7 @@ impl PaletteApp {
                                     if hovered {
                                         hover_focus = Some(entry_i);
                                     }
-                                    if resp.clicked() {
+                                    if !exiting && resp.clicked() {
                                         activated = Some(entry_i);
                                     }
                                     // C-07：hover/键盘焦点时图标转 accent_stroke，
@@ -246,7 +275,10 @@ impl PaletteApp {
             });
 
         // 焦点/激活回写：悬停接管焦点（Windows 菜单惯例，Enter 激活悬停项）；
-        // 激活 → 关闭菜单并执行动作；点击菜单外 → 仅关闭。
+        // 激活 → 关闭菜单并执行动作；点击菜单外 → 仅关闭。淡出副本不改状态。
+        if exiting {
+            return;
+        }
         if let Some(i) = hover_focus {
             if let Some(state) = self.overlay.ctx_menu.as_mut() {
                 state.focus = i;
@@ -258,10 +290,10 @@ impl PaletteApp {
             }
             self.activate_ctx_menu(ctx);
         } else if let Some(pos) = secondary_at {
-            self.overlay.ctx_menu = None;
+            self.close_ctx_menu_with_exit();
             self.reopen_ctx_menu_at(ctx, pos);
         } else if dismissed {
-            self.overlay.ctx_menu = None;
+            self.close_ctx_menu_with_exit();
         }
     }
 }
