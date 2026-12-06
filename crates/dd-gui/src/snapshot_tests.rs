@@ -4,14 +4,20 @@
 //! segoeui 是否有字、缺字码位）由 §4.9 的字体单测与真机走查覆盖，两者互补。
 //!
 //! **确定性设计**（金图跨机器 / 跨 runner 逐字节稳定的三个前提）：
-//! 1. **字体**：dev-dependency 重开 eframe `default_fonts`——egui 内置字体
-//!    字节随 epaint 源码分发，全机器一致；刻意**不**走 `setup_cjk_fonts`
-//!    系统字体栈（runner 镜像更新会漂移，且该函数仅在 bin 入口 `main.rs`
-//!    调用，本模块直构 `PaletteApp` 不经过它）。内置字体无 CJK → 中文渲染
-//!    为方块，但方块字形同样逐字节确定，布局回归不受影响。
+//! 1. **字体（2026-12-06 改）**：egui 内置字体 + 系统 `msyh.ttc`（face 1 =
+//!    Microsoft YaHei UI，与生产同一个 face）+ 系统图标字体（Segoe Fluent
+//!    Icons，Win10 回落 MDL2）。此前刻意只用内置字体，代价是中文与图标全画成
+//!    方块——**中文排版零覆盖**，且本机 zh-CN / runner en-US 两套文案两套宽度。
+//!    现在语言钉死 `Lang::ZhCn`（见 `snapshot_app_with`），字体取系统真字形，
+//!    缺中文字体时 `install_test_fonts` 直接 panic（宁可红，也不把 tofu 烘成
+//!    正典）。
 //! 2. **动画**：`ui_animations = false`（Settings 覆盖）+ 空查询静态态。
 //! 3. **数据**：预发一条**完整** `AggregatePayload`（聚合已完成语义），
 //!    避免 Loading 转圈等逐帧变化；列表内容为固定夹具项。
+//!
+//! 代价：正典因此钉在「runner 镜像的雅黑版本」上，镜像换字体版本会整体漂移，
+//! 需按 §7.2 的 `update_snapshots` 轮重生成——这与 WARP 光栅化漂移同一性质，
+//! 由 CI 正典机制兜住，换来的是中文界面终于进了回归网。
 //!
 //! 出图 / 更新金图（**必须带 `-- --ignored`**：十八测试已标 `#[ignore]`，
 //! 不加则不会执行）：
@@ -41,9 +47,9 @@ use std::sync::Arc;
 /// 快照面板尺寸：与真机默认 650×440 一致（分析文档 §3.2 口径）。
 const SNAPSHOT_SIZE: egui::Vec2 = egui::vec2(650.0, 440.0);
 
-/// 固定夹具列表项：两条内置扩展命令，标题纯 ASCII（内置字体无 CJK，标题含
-/// 中文会全行方块——确定但可读性差，夹具用英文）。两行 id/标题必须不同：
-/// egui 对重复 widget ID 会在画布上叠加调试告警（debug 构建），毁掉金图。
+/// 固定夹具列表项：一条拉丁行名 + 一条中文行名（后者压 YaHei 的字宽、基线
+/// 与省略行为）。两行 id/标题必须不同：egui 对重复 widget ID 会在画布上叠加
+/// 调试告警（debug 构建），毁掉金图。
 fn fixture_items() -> Vec<PanelItem> {
     let mut calc = item_with("com.ddrun.calc", CommandRef::Invoke);
     calc.id = "Calculator".to_string();
@@ -56,7 +62,9 @@ fn fixture_items() -> Vec<PanelItem> {
         },
     );
     apps.id = "All Apps".to_string();
-    apps.title = "All Apps".to_string();
+    // 中文行名（2026-12-06）：夹具要压中文行名的宽度与省略行为，纯 ASCII
+    // 标题测不出 YaHei 的字宽问题。
+    apps.title = "所有应用".to_string();
     apps.pinyin = crate::state::pinyin_haystack(&apps.title);
     vec![calc, apps]
 }
@@ -83,6 +91,10 @@ fn snapshot_app_with(
         // 快照固定布局，不继承产品默认隐藏 Apps 的首屏过滤。
         open_view: crate::settings::OpenView::All,
         ui_animations: false,
+        // 语言钉死在 zh-CN（2026-12-06）：`FollowSystem` 会让金图随机器 locale
+        // 漂移（本机 zh-CN、runner en-US，两套文案两套宽度）。中文才是产品的
+        // 主界面，金图就按它出，跨机器也不再取决于系统语言。
+        lang: crate::settings::Lang::ZhCn,
         ..Settings::default()
     };
 
@@ -127,6 +139,10 @@ fn snapshot_app_loading(theme: ThemePref) -> crate::app::PaletteApp {
         theme,
         open_view: crate::settings::OpenView::All,
         ui_animations: false,
+        // 语言钉死在 zh-CN（2026-12-06）：`FollowSystem` 会让金图随机器 locale
+        // 漂移（本机 zh-CN、runner en-US，两套文案两套宽度）。中文才是产品的
+        // 主界面，金图就按它出，跨机器也不再取决于系统语言。
+        lang: crate::settings::Lang::ZhCn,
         ..Settings::default()
     };
     let (_ttx, tray_rx) = mpsc::channel::<TrayEvent>();

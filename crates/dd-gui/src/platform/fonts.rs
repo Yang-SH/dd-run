@@ -581,6 +581,53 @@ fn register_font(
 #[cfg(test)]
 pub(crate) fn install_test_fonts(ctx: &egui::Context, ready: bool) {
     let mut fonts = egui::FontDefinitions::default();
+    // 金图覆盖中文界面（2026-12-06）：egui 内置字体无 CJK，此前中文一律画成
+    // 方块，等于中文排版零覆盖。这里补一份系统 CJK 作回退——取与生产同一个
+    // face（`msyh.ttc` face 1 = Microsoft YaHei UI），字形与产品一致。
+    //
+    // 缺失即 panic，**不**静默退化成方块：金图应当红，而不是把一整页 tofu
+    // 烘成正典（runner 镜像若砍掉中文补丁组件，必须立刻暴露）。
+    #[cfg(windows)]
+    {
+        let path = r"C:\Windows\Fonts\msyh.ttc";
+        match load_font_file_with(path, cjk_face_index) {
+            Some(data) => {
+                fonts
+                    .font_data
+                    .insert("cjk-test".to_owned(), std::sync::Arc::new(data));
+                for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+                    fonts
+                        .families
+                        .entry(fam)
+                        .or_default()
+                        .push("cjk-test".to_owned());
+                }
+            }
+            None => panic!(
+                "金图夹具需要中文字体 {path}（Microsoft YaHei UI）。\
+                 缺它时中文会整片渲染成方块，金图失去意义，故直接失败。"
+            ),
+        }
+        // 图标同理：缺图标字体时导航/齿轮/卡头全画成方框，虽然宽度稳定，
+        // 但金图就没法用来核对图形与对齐。取生产同款（Segoe Fluent Icons，
+        // Win10 回落 MDL2）；缺失只降级不 panic——布局仍可回归。
+        for (key, path) in [
+            ("icons-test", r"C:\Windows\Fonts\SegoeIcons.ttf"),
+            ("mdl2-test", r"C:\Windows\Fonts\segmdl2.ttf"),
+        ] {
+            if let Some(data) = load_font_file(path) {
+                fonts
+                    .font_data
+                    .insert(key.to_owned(), std::sync::Arc::new(data));
+                fonts
+                    .families
+                    .entry(egui::FontFamily::Proportional)
+                    .or_default()
+                    .push(key.to_owned());
+                break;
+            }
+        }
+    }
     let prop = fonts
         .families
         .get(&egui::FontFamily::Proportional)
