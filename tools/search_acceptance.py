@@ -172,10 +172,13 @@ def classify(msg: dict) -> str:
 class Ext:
     """最小协议客户端：只实现验收需要的 initialize / get_items。"""
 
-    def __init__(self, exe: Path, log_level: str = "debug") -> None:
+    def __init__(
+        self, exe: Path, log_level: str = "debug", env_extra: dict | None = None
+    ) -> None:
         env = dict(os.environ)
         env["DDRUN_LOG"] = log_level
         env.setdefault("DDRUN_LANG", "zh-CN")
+        env.update(env_extra or {})
         self.proc = subprocess.Popen(
             [str(exe)],
             stdin=subprocess.PIPE,
@@ -680,7 +683,9 @@ def cmd_fault(args: argparse.Namespace) -> int:
     outdir.mkdir(parents=True, exist_ok=True)
     es = find_es_exe()
 
-    ext = Ext(exe)
+    # A-33-06 的观察口径是「Everything 与 es.exe 都不可用 → guide」；本地索引回落
+    # 启用后会返回本地结果，故 fault 腿显式关闭本地索引，保持既有 verdict 不变。
+    ext = Ext(exe, env_extra={"DDRUN_DISABLE_LOCAL_INDEX": "1"})
     phases: list[dict] = []
     proc_after: list[dict] = []
     poll_rows: list[dict] = []

@@ -26,7 +26,7 @@ Its architecture and extension contracts are **distilled from Microsoft PowerToy
 ## Highlights
 
 - **Keyboard-first**: the entire core loop (summon → search → select → execute → back → close) is 100% keyboard-driven.
-- **5 enabled built-in extensions + file-search sidecar**: Apps, Calculator, Web Search, Shell, Windows (window switcher) run in-process; File Search (Everything-backed, Windows; press `Ctrl+F` in the panel) ships as a separate sidecar process. Typing a non-empty query on the main screen also appends up to 5 file previews under a "Files" group (can be disabled in settings).
+- **5 enabled built-in extensions + file-search sidecar**: Apps, Calculator, Web Search, Shell, Windows (window switcher) run in-process; File Search (Everything-first with a local-index fallback when Everything is unavailable, Windows; press `Ctrl+F` in the panel) ships as a separate sidecar process. Typing a non-empty query on the main screen also appends up to 5 file previews under a "Files" group (can be disabled in settings).
 - **Retained but disabled**: Bookmarks (`com.ddrun.bookmarks`) and System (`com.ddrun.system`) source code and tests remain in the repository, but neither is registered or loaded from manifests; see [the feature overview](./docs/user-feature-importance-overview.md#8-不纳入功能排序但保留代码的能力).
 - **Pinyin matching**: CJK app names match by full Pinyin and initials (e.g. `jsq` → 计算器).
 - **Settings pages** (open with `Ctrl+,`): appearance (light/dark theme, Mica/Acrylic material), general (autostart, customizable global hotkey — default `Alt+Space`), search-engine management (preset + custom engines with `{q}` templates), extension management (enable/disable per extension).
@@ -82,8 +82,8 @@ Its architecture and extension contracts are **distilled from Microsoft PowerToy
 | [`docs/protocol.md`](./docs/protocol.md) | **dd-run Extension Protocol v1.0**: NDJSON framing, JSON-RPC envelope, methods, error codes, lifecycle state machine, timeouts and crash recovery | Host or extension authors |
 | [`docs/manifest-schema.md`](./docs/manifest-schema.md) | **Extension manifest schema**: field tables, per-platform config directories, minimal copyable example | Extension authors |
 | [`docs/extensions.md`](./docs/extensions.md) | **Writing an extension**: 10-minute path, the three hard rules, three Windows traps, `host/*` round-trips, self-check (`dd-run-cli --conformance`), debugging cookbook | Extension authors — **start here** |
-| [`docs/search-file.md`](./docs/search-file.md) | **File-search spec** (v3.14): dual-channel transport (IPC primary + `es.exe` fallback), `Ctrl+F` direct entry, directory navigation, real Shell icons; E1/E2 closed, with only the A-33-08 cross-environment matrix still open | Extension authors |
-| [`docs/search.md`](./docs/search.md) | **File-search user guide** (v1.4): Everything setup (`es.exe` is an optional fallback), search syntax cheat sheet, troubleshooting | End users |
+| [`docs/search-file.md`](./docs/search-file.md) | **File-search spec** (v3.18): dual-channel transport (IPC primary + `es.exe` fallback), local-index fallback when Everything is unavailable, `Ctrl+F` direct entry, directory navigation, real Shell icons; E1/E2 closed, with only the A-33-08 cross-environment matrix still open | Extension authors |
+| [`docs/search.md`](./docs/search.md) | **File-search user guide** (v1.5): Everything setup (`es.exe` is an optional fallback), local-index scope and truncation notice, search syntax cheat sheet, troubleshooting | End users |
 
 Suggested reading order: design doc §1–§7 (the model) → [`docs/implementation.md`](./docs/implementation.md) (what to build first) → [`docs/protocol.md`](./docs/protocol.md) + [`docs/manifest-schema.md`](./docs/manifest-schema.md) (build against these).
 

@@ -26,7 +26,7 @@
 ## 特性一览
 
 - **键盘优先**：核心路径（唤起 → 搜索 → 选择 → 执行 → 返回 → 关闭）100% 可纯键盘完成。
-- **5 个已启用内置扩展 + 文件搜索 sidecar**：应用、计算器、网页搜索、Shell、窗口切换（Windows）进程内化运行；文件搜索（基于 Everything，仅 Windows；面板内 `Ctrl+F` 直达）以独立 sidecar 进程提供。根页输入非空查询时，还会在命令结果之后追加最多 5 条「文件」预览（可在设置页关闭）。
+- **5 个已启用内置扩展 + 文件搜索 sidecar**：应用、计算器、网页搜索、Shell、窗口切换（Windows）进程内化运行；文件搜索（Everything 优先、无 Everything 时本地索引回落，仅 Windows；面板内 `Ctrl+F` 直达）以独立 sidecar 进程提供。根页输入非空查询时，还会在命令结果之后追加最多 5 条「文件」预览（可在设置页关闭）。
 - **保留但停用**：书签（`com.ddrun.bookmarks`）与系统（`com.ddrun.system`）的实现和测试仍在仓库中，但不注册，也不能通过旧清单重新加载；见[功能总览](./docs/user-feature-importance-overview.md#8-不纳入功能排序但保留代码的能力)。
 - **拼音匹配**：中文名按全拼与首字母模糊命中（如 `jsq` → 计算器）。
 - **设置页**（`Ctrl+,` 打开）：外观（亮暗主题、Mica/Acrylic 材质）、常规（开机自启、自定义全局热键——默认 `Alt+Space`）、搜索引擎管理（预设 + 自定义 `{q}` 模板引擎）、扩展管理（按扩展启停）。
@@ -82,8 +82,8 @@
 | [`docs/protocol.md`](./docs/protocol.md) | **dd-run Extension Protocol v1.0**：NDJSON 成帧、JSON-RPC 信封、方法、错误码、生命周期状态机、超时与崩溃恢复 | 写宿主或写扩展 |
 | [`docs/manifest-schema.md`](./docs/manifest-schema.md) | **扩展清单 schema**：字段表、三平台配置目录、最小可拷贝示例 | 写扩展 |
 | [`docs/extensions.md`](./docs/extensions.md) | **写一个扩展**：10 分钟上手、三条铁律、三个 Windows 陷阱、`host/*` 反向请求、自检（`dd-run-cli --conformance`）、调试手册 | 写扩展 —— **从这里开始** |
-| [`docs/search-file.md`](./docs/search-file.md) | **文件搜索扩展方案**（v3.14）：双通道传输（IPC 主 + `es.exe` 回落）、`Ctrl+F` 直达、目录导航、Shell 真实图标；E1/E2 已闭环，仅余 A-33-08 跨环境矩阵 | 写扩展 |
-| [`docs/search.md`](./docs/search.md) | **文件搜索用户指南**（v1.4）：Everything 配置（`es.exe` 为可选回落）、语法速查、故障排查 | 最终用户 |
+| [`docs/search-file.md`](./docs/search-file.md) | **文件搜索扩展方案**（v3.18）：双通道传输（IPC 主 + `es.exe` 回落）、无 Everything 时的本地索引回落、`Ctrl+F` 直达、目录导航、Shell 真实图标；E1/E2 已闭环，仅余 A-33-08 跨环境矩阵 | 写扩展 |
+| [`docs/search.md`](./docs/search.md) | **文件搜索用户指南**（v1.5）：Everything 配置（`es.exe` 为可选回落）、本地索引回落的范围与截断提示、语法速查、故障排查 | 最终用户 |
 
 **阅读顺序建议**：设计文档 §1–§7（理解模型）→ [`docs/implementation.md`](./docs/implementation.md)（知道先做什么）→ [`docs/protocol.md`](./docs/protocol.md) + [`docs/manifest-schema.md`](./docs/manifest-schema.md)（照着实现）。
 

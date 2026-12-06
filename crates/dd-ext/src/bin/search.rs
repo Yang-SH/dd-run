@@ -33,6 +33,10 @@
 //! [`docs/search-file.md`](../../docs/search-file.md)）。协议 v1.0 冻结：
 //! **未新增任何协议方法**，完全复用 provider 模型。
 
+// 本地索引回落：Everything 的 IPC 与 es.exe 都不可用时，由该 sidecar 私有模块接管。
+#[path = "../search_index.rs"]
+mod search_index;
+
 use chrono::{DateTime, Local, Utc};
 use dd_ext::{i18n::tr, run, shell_icon, Effect, ExtensionSpec};
 use dd_protocol::messages::{GetItemsParams, GetItemsResult, InvokeParams};
@@ -47,7 +51,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const EXT_ID: &str = "com.ddrun.filesearch";
 const PAGE_ID: &str = "files.results";
@@ -80,6 +84,16 @@ fn register_path(path: &str) -> u64 {
         // 阈值保证最近注册的 CAP-1 个 id 恒在保留范围内，「注册后立即 lookup」仍恒命中。
         let evict_below = id.saturating_sub(PATH_INDEX_CAP as u64 - 1);
         idx.retain(|&k, _| k >= evict_below);
+        // 并发注册时 id 分配先于插入，插入顺序可能与 id 相反：retain 后仍可能满额。
+        // 再按最旧 key 淘汰，保证任何时刻插入后的长度严格 ≤ CAP（容量上限为硬约束）。
+        while idx.len() >= PATH_INDEX_CAP {
+            match idx.keys().min().copied() {
+                Some(oldest) => {
+                    idx.remove(&oldest);
+                }
+                None => break,
+            }
+        }
     }
     idx.insert(id, path.to_string());
     id
@@ -1166,11 +1180,17 @@ fn to_command_item(entry: &FileEntry, budget: &IconBudget) -> CommandItem {
     }
 }
 
+/// Everything 可用的空查询提示（旧文案逐位不变）。
 fn hint_item() -> CommandItem {
+    hint_item_with_subtitle(tr("Everything 已就绪", "Everything is ready"))
+}
+
+/// 空查询提示：副标题按本地索引状态选择（方案 §5.7）。
+fn hint_item_with_subtitle(subtitle: &str) -> CommandItem {
     CommandItem {
         id: "files.hint".into(),
         title: tr("输入关键词搜索文件", "Type to search files").into(),
-        subtitle: Some(tr("Everything 已就绪", "Everything is ready").into()),
+        subtitle: Some(subtitle.to_string()),
         icon: Some(Icon {
             kind: IconKind::Glyph,
             value: GLYPH_SEARCH.to_string(),
@@ -1184,14 +1204,37 @@ fn hint_item() -> CommandItem {
     }
 }
 
+/// 本地索引状态 → 空查询副标题文案（方案 §5.7）。
+fn hint_subtitle(status: search_index::LocalStatus) -> &'static str {
+    use search_index::LocalStatus;
+    match status {
+        LocalStatus::Ready => tr("本地索引已就绪", "Local index is ready"),
+        LocalStatus::ReadyTruncated => tr(
+            "本地索引已就绪（已达条目上限）",
+            "Local index is ready (entry limit reached)",
+        ),
+        LocalStatus::Loading | LocalStatus::Deferred => {
+            tr("本地索引准备中", "Local index is preparing")
+        }
+        LocalStatus::Failed | LocalStatus::Disabled => {
+            tr("输入关键词搜索文件", "Type to search files")
+        }
+    }
+}
+
+/// Everything 与本地索引都不可用时的引导项（方案 §5.7 文案）。
 fn guide_item() -> CommandItem {
     CommandItem {
         id: "files.guide".into(),
-        title: tr("未检测到 Everything", "Everything not detected").into(),
+        title: tr(
+            "未检测到 Everything，本地索引也不可用",
+            "Everything not detected and local index unavailable",
+        )
+        .into(),
         subtitle: Some(
             tr(
-                "请安装并运行 Everything，并确保 es.exe 可用（或设 DDRUN_ES_PATH / DDRUN_EVERYTHING_DIR）",
-                "Install and run Everything, and make sure es.exe is available (or set DDRUN_ES_PATH / DDRUN_EVERYTHING_DIR)",
+                "请安装并运行 Everything，或检查桌面 / 文档 / 下载目录是否可读",
+                "Install and run Everything, or check that Desktop / Documents / Downloads are readable",
             )
             .into(),
         ),
@@ -1373,11 +1416,51 @@ fn list_dir_children(dir_query: &str, limit: usize) -> Option<Vec<FileEntry>> {
     Some(out)
 }
 
+/// 本地索引数据源注入模式（仅内部/测试可见，不涉及协议）。
+enum LocalIndexMode {
+    /// 生产：使用进程级本地索引状态机。
+    Global,
+    /// 关闭本地索引：回落引导项（测试/CI 注入用；生产关闭由状态机自行处理）。
+    #[cfg(test)]
+    Disabled,
+    /// 单测：注入预构建索引，不依赖全局状态。
+    #[cfg(test)]
+    Prebuilt(Arc<search_index::Index>),
+    /// 单测：强制「构建中」分支。
+    #[cfg(test)]
+    ForcedBuilding,
+}
+
+fn local_status(mode: &LocalIndexMode) -> search_index::LocalStatus {
+    match mode {
+        LocalIndexMode::Global => search_index::status(),
+        #[cfg(test)]
+        LocalIndexMode::Disabled => search_index::LocalStatus::Disabled,
+        #[cfg(test)]
+        LocalIndexMode::Prebuilt(index) => search_index::status_of(index),
+        #[cfg(test)]
+        LocalIndexMode::ForcedBuilding => search_index::LocalStatus::Loading,
+    }
+}
+
 /// 可用性注入版（§9.3 L1：单测不依赖 Everything/es.exe——离线确定性）。
 fn get_file_items_with(params: &GetItemsParams, available: bool) -> GetItemsResult {
+    get_file_items_with_sources(params, available, LocalIndexMode::Global)
+}
+
+fn get_file_items_with_sources(
+    params: &GetItemsParams,
+    available: bool,
+    local: LocalIndexMode,
+) -> GetItemsResult {
     let query = params.search_text.as_deref().unwrap_or("").trim();
     if query.is_empty() {
-        let items = vec![hint_item()];
+        // available=true 保持旧文案逐位不变；否则按本地索引状态选择副标题。
+        let items = if available {
+            vec![hint_item()]
+        } else {
+            vec![hint_item_with_subtitle(hint_subtitle(local_status(&local)))]
+        };
         patch_timing(|t| {
             t.kind = "hint";
             t.channel = "none";
@@ -1418,20 +1501,7 @@ fn get_file_items_with(params: &GetItemsParams, available: bool) -> GetItemsResu
         };
     }
     if !available {
-        let items = vec![guide_item()];
-        patch_timing(|t| {
-            t.kind = "guide";
-            t.channel = "none";
-            t.query_ms = 0.0;
-            t.score_ms = 0.0;
-            t.icon_ms = 0.0;
-            t.items = items.len();
-        });
-        return GetItemsResult {
-            items,
-            has_more_items: false,
-            is_loading: false,
-        };
+        return local_items(query, &local);
     }
     match search(query, RESULT_LIMIT) {
         Ok(entries) => {
@@ -1483,6 +1553,163 @@ fn get_file_items_with(params: &GetItemsParams, available: bool) -> GetItemsResu
                 has_more_items: false,
                 is_loading: false,
             }
+        }
+    }
+}
+
+/// Everything 与本地索引均不可用时的引导结果（guide 计时与旧行为逐位一致）。
+fn guide_result() -> GetItemsResult {
+    let items = vec![guide_item()];
+    patch_timing(|t| {
+        t.kind = "guide";
+        t.channel = "none";
+        t.query_ms = 0.0;
+        t.score_ms = 0.0;
+        t.icon_ms = 0.0;
+        t.items = items.len();
+    });
+    GetItemsResult {
+        items,
+        has_more_items: false,
+        is_loading: false,
+    }
+}
+
+/// 本地索引命中 → `FileEntry`（Unix 秒 → `%Y-%m-%d %H:%M`；0 = 未知留空）。
+fn file_entry_from_hit(hit: search_index::LocalHit) -> FileEntry {
+    let modified_raw = if hit.modified > 0 {
+        // 缓存是本地可写数据：越界时间不得 panic（评审发现），溢出时按未知留空。
+        UNIX_EPOCH
+            .checked_add(Duration::from_secs(hit.modified as u64))
+            .map(|time| {
+                DateTime::<Local>::from(time)
+                    .format("%Y-%m-%d %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    FileEntry {
+        name: hit.name,
+        dir: hit.dir,
+        size: hit.size,
+        modified: hit.modified,
+        modified_raw,
+        is_dir: hit.is_dir,
+    }
+}
+
+/// `truncated=true` 时追加到结果末尾的提示项（不注册路径、不执行文件动作）。
+fn index_truncated_item(max_entries: usize) -> CommandItem {
+    CommandItem {
+        id: "files.index_truncated".into(),
+        title: tr(
+            "本地索引已达条目上限",
+            "Local index reached its entry limit",
+        )
+        .into(),
+        subtitle: Some(
+            tr(
+                "结果可能不完整；当前上限 {max} 条",
+                "Results may be incomplete; current limit is {max}",
+            )
+            .replace("{max}", &max_entries.to_string()),
+        ),
+        icon: Some(Icon {
+            kind: IconKind::Glyph,
+            value: GLYPH_SEARCH.to_string(),
+        }),
+        section: Some(tr("文件", "Files").into()),
+        tags: None,
+        details: None,
+        text_to_suggest: None,
+        more_commands: None,
+        command: CommandRef::Invoke,
+    }
+}
+
+/// `available=false` 的本地索引分支（方案 §4.1 / §5.7）。
+fn local_items(query: &str, local: &LocalIndexMode) -> GetItemsResult {
+    let t_query = Instant::now();
+    let result = match local {
+        LocalIndexMode::Global => search_index::search(query),
+        #[cfg(test)]
+        LocalIndexMode::Disabled => search_index::LocalSearch::Disabled,
+        #[cfg(test)]
+        LocalIndexMode::Prebuilt(index) => search_index::search_in(index, query),
+        #[cfg(test)]
+        LocalIndexMode::ForcedBuilding => search_index::LocalSearch::Building,
+    };
+    let query_ms = elapsed_ms(t_query);
+
+    match result {
+        search_index::LocalSearch::Ready {
+            hits,
+            truncated,
+            max_entries,
+        } => {
+            let t_score = Instant::now();
+            // 与 Everything 路径复用同一个 `score()`，保证排序语义单一来源。
+            let matcher = SkimMatcherV2::default();
+            let recency_floor = now_7days_unix();
+            let mut scored: Vec<(f64, FileEntry)> = hits
+                .into_iter()
+                .map(|hit| {
+                    let entry = file_entry_from_hit(hit);
+                    let value = score(&entry, query, &matcher, recency_floor);
+                    (value, entry)
+                })
+                .collect();
+            scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            let score_ms = elapsed_ms(t_score);
+
+            let t_icon = Instant::now();
+            let budget = IconBudget::new(ICON_SYNC_BUDGET);
+            let mut items: Vec<CommandItem> = scored
+                .into_iter()
+                .take(RESULT_LIMIT)
+                .map(|(_, entry)| to_command_item(&entry, &budget))
+                .collect();
+            let icon_ms = elapsed_ms(t_icon);
+            if truncated {
+                log::warn!(
+                    "[dd-ext-filesearch] 本地索引已达条目上限 max={max_entries}，结果可能不完整"
+                );
+                // 提示项不占 RESULT_LIMIT：文件项最多 30 条 + 1 条提示。
+                items.push(index_truncated_item(max_entries));
+            }
+            patch_timing(|t| {
+                t.kind = "results";
+                t.channel = "local";
+                t.query_ms = query_ms;
+                t.score_ms = score_ms;
+                t.icon_ms = icon_ms;
+                t.items = items.len();
+            });
+            GetItemsResult {
+                items,
+                has_more_items: false,
+                is_loading: false,
+            }
+        }
+        search_index::LocalSearch::Building => {
+            patch_timing(|t| {
+                t.kind = "loading";
+                t.channel = "local";
+                t.query_ms = query_ms;
+                t.score_ms = 0.0;
+                t.icon_ms = 0.0;
+                t.items = 0;
+            });
+            GetItemsResult {
+                items: Vec::new(),
+                has_more_items: false,
+                is_loading: true,
+            }
+        }
+        search_index::LocalSearch::Unavailable | search_index::LocalSearch::Disabled => {
+            guide_result()
         }
     }
 }
@@ -1643,14 +1870,28 @@ fn handle_invoke(params: &InvokeParams) -> (CommandResult, Vec<Effect>) {
         "files.guide" => (
             CommandResult::ShowToast {
                 message: tr(
-                    "未检测到 Everything（或 es.exe 不在 PATH），请先安装/启动后重试",
-                    "Everything (or es.exe) not detected — install/start it and retry",
+                    "未检测到 Everything，本地索引也不可用：请安装并运行 Everything，或检查桌面 / 文档 / 下载目录",
+                    "Everything not detected and local index unavailable — install/run Everything or check Desktop / Documents / Downloads",
                 )
                 .to_string(),
-                duration_ms: Some(2500),
+                duration_ms: Some(3000),
             },
             Vec::new(),
         ),
+        "files.index_truncated" => {
+            let max = search_index::configured_max_entries();
+            (
+                CommandResult::ShowToast {
+                    message: tr(
+                        "本地索引已达 {max} 条上限；可用 DDRUN_INDEX_MAX_ENTRIES 调大后重启",
+                        "Local index reached its {max}-entry limit; raise DDRUN_INDEX_MAX_ENTRIES and restart",
+                    )
+                    .replace("{max}", &max.to_string()),
+                    duration_ms: Some(3000),
+                },
+                Vec::new(),
+            )
+        }
         "files.error" => (
             CommandResult::ShowToast {
                 message: tr(
@@ -1673,6 +1914,9 @@ fn handle_invoke(params: &InvokeParams) -> (CommandResult, Vec<Effect>) {
 }
 
 fn main() {
+    // T7：日志后端先初始化（幂等），再启动本地索引预热，避免预热线程早期日志丢失。
+    dd_protocol::logging::init();
+    search_index::warm_start();
     run(&spec());
 }
 
@@ -1912,12 +2156,13 @@ mod tests {
     fn everything_unavailable_returns_guide() {
         // 连不上时返回引导项；可用性经参数注入（§9.3 L1：单测不依赖
         // Everything/es.exe——本机 Everything 在跑时原环境探测版会真搜出结果）
-        let r = get_file_items_with(
+        let r = get_file_items_with_sources(
             &GetItemsParams {
                 page_id: PAGE_ID.into(),
                 search_text: Some("anything".into()),
             },
             false,
+            LocalIndexMode::Disabled,
         );
         assert_eq!(r.items.len(), 1);
         assert!(r.items[0].id == "files.guide" || r.items[0].id == "files.error");
@@ -1939,12 +2184,13 @@ mod tests {
         assert_eq!(t.items, hint.items.len());
         assert_eq!(t.query_ms, 0.0, "提示项不应走任何查询通道");
 
-        let guide = get_file_items_with(
+        let guide = get_file_items_with_sources(
             &GetItemsParams {
                 page_id: PAGE_ID.into(),
                 search_text: Some("anything".into()),
             },
             false,
+            LocalIndexMode::Disabled,
         );
         let t = take_timing();
         assert_eq!(t.kind, "guide");
@@ -2872,10 +3118,331 @@ mod tests {
         // 尾 `\` 形态同样命中
         let r2 = get_file_items_with(&mk(format!("{q}\\")), false);
         assert_eq!(r2.items.len(), 2, "尾 \\ 可省");
-        // 不存在的路径 → 回落常规链路（离线 = guide）
-        let r3 = get_file_items_with(&mk(dir.join("nope").display().to_string()), false);
+        // 不存在的路径 → 回落常规链路（注入 Disabled，离线 = guide）
+        let r3 = get_file_items_with_sources(
+            &mk(dir.join("nope").display().to_string()),
+            false,
+            LocalIndexMode::Disabled,
+        );
         assert_eq!(r3.items.len(), 1, "回落链路（离线 guide）");
         assert_eq!(r3.items[0].id, "files.guide");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ─── T8：本地结果渲染与截断提示 ──────────────────────────────
+
+    fn prebuilt(names: &[&str], truncated: bool, max_entries: usize) -> LocalIndexMode {
+        let hits = names
+            .iter()
+            .map(|name| search_index::LocalHit {
+                name: (*name).to_string(),
+                dir: r"C:\idx".to_string(),
+                size: 0,
+                modified: 0,
+                is_dir: false,
+            })
+            .collect();
+        LocalIndexMode::Prebuilt(Arc::new(search_index::index_from_hits(
+            hits,
+            truncated,
+            max_entries,
+        )))
+    }
+
+    fn local_query(text: &str, mode: LocalIndexMode) -> GetItemsResult {
+        get_file_items_with_sources(
+            &GetItemsParams {
+                page_id: PAGE_ID.into(),
+                search_text: Some(text.to_string()),
+            },
+            false,
+            mode,
+        )
+    }
+
+    #[test]
+    fn prebuilt_empty_index_returns_empty_not_guide() {
+        let r = local_query("anything", prebuilt(&[], false, 30_000));
+        assert!(r.items.is_empty(), "空索引应返回空页而非引导项");
+        assert!(!r.is_loading);
+        let t = take_timing();
+        assert_eq!(t.kind, "results");
+    }
+
+    #[test]
+    fn prebuilt_hits_returns_scored_file_items() {
+        let names: Vec<String> = (0..31).map(|i| format!("hit{i:02}.txt")).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let r = local_query("hit", prebuilt(&refs, false, 30_000));
+        assert_eq!(r.items.len(), RESULT_LIMIT, "文件项最多 30 条");
+        assert!(r
+            .items
+            .iter()
+            .all(|item| item.id.starts_with("files.open.")));
+        assert!(!r.is_loading);
+
+        let ordered = local_query(
+            "report",
+            prebuilt(&["zzz-report.txt", "report.txt"], false, 30_000),
+        );
+        assert_eq!(
+            ordered.items[0].title, "report.txt",
+            "前缀命中应排在包含命中之前"
+        );
+    }
+
+    #[test]
+    fn file_entry_from_hit_handles_out_of_range_mtime() {
+        let entry = file_entry_from_hit(search_index::LocalHit {
+            name: "huge.txt".into(),
+            dir: r"C:\idx".into(),
+            size: 1,
+            modified: i64::MAX,
+            is_dir: false,
+        });
+        assert_eq!(entry.modified_raw, "", "越界时间应留空而不是 panic");
+        assert_eq!(entry.modified, i64::MAX);
+
+        let negative = file_entry_from_hit(search_index::LocalHit {
+            name: "negative.txt".into(),
+            dir: r"C:\idx".into(),
+            size: 1,
+            modified: -1,
+            is_dir: false,
+        });
+        assert_eq!(negative.modified_raw, "", "负数时间按未知留空");
+    }
+
+    #[test]
+    fn building_returns_empty_items_and_loading() {
+        let r = local_query("anything", LocalIndexMode::ForcedBuilding);
+        assert!(r.items.is_empty());
+        assert!(r.is_loading);
+    }
+
+    #[test]
+    fn disabled_returns_guide() {
+        let r = local_query("anything", LocalIndexMode::Disabled);
+        assert_eq!(r.items.len(), 1);
+        assert_eq!(r.items[0].id, "files.guide");
+        assert!(!r.is_loading);
+    }
+
+    #[test]
+    fn truncated_ready_appends_index_truncated() {
+        let r = local_query("hit", prebuilt(&["hit-a.txt", "hit-b.txt"], true, 10));
+        assert_eq!(
+            r.items.last().map(|item| item.id.as_str()),
+            Some("files.index_truncated")
+        );
+        assert!(r
+            .items
+            .iter()
+            .any(|item| item.id.starts_with("files.open.")));
+        assert!(r.items.len() <= RESULT_LIMIT + 1, "提示项不占文件项上限");
+    }
+
+    #[test]
+    fn truncated_empty_result_returns_only_truncated_item() {
+        let r = local_query("hit", prebuilt(&[], true, 10));
+        assert_eq!(r.items.len(), 1);
+        assert_eq!(
+            r.items[0].id, "files.index_truncated",
+            "有截断时应显示提示项而非 hint"
+        );
+        assert!(!r.is_loading);
+    }
+
+    #[test]
+    fn index_truncated_item_shape_and_invoke_toast() {
+        let _guard = path_index_guard();
+        let item = index_truncated_item(30_000);
+        assert_eq!(item.id, "files.index_truncated");
+        assert!(!item.title.is_empty());
+        assert!(item.subtitle.as_deref().is_some_and(|s| !s.is_empty()));
+        assert!(matches!(item.command, CommandRef::Invoke));
+        let before = path_index_len();
+        let (result, effects) = handle_invoke(&InvokeParams {
+            id: "files.index_truncated".into(),
+            sender: Sender::ListItem,
+            context: None,
+        });
+        assert!(matches!(result, CommandResult::ShowToast { .. }));
+        assert!(effects.is_empty(), "提示项不应产生副作用");
+        assert_eq!(path_index_len(), before, "提示项不注册路径");
+    }
+
+    #[test]
+    fn local_timing_channel_is_local() {
+        let _ = local_query("hit", prebuilt(&["hit.txt"], false, 30_000));
+        let t = take_timing();
+        assert_eq!(t.kind, "results");
+        assert_eq!(t.channel, "local");
+
+        let _ = local_query("anything", LocalIndexMode::ForcedBuilding);
+        let t = take_timing();
+        assert_eq!(t.kind, "loading");
+        assert_eq!(t.channel, "local");
+
+        let _ = local_query("anything", LocalIndexMode::Disabled);
+        let t = take_timing();
+        assert_eq!(t.kind, "guide");
+        assert_eq!(t.channel, "none");
+        assert_eq!(t.query_ms, 0.0, "引导项不查通道");
+    }
+
+    #[test]
+    fn local_results_reuse_three_actions() {
+        let _guard = path_index_guard();
+        let r = local_query("hit", prebuilt(&["hit.txt"], false, 30_000));
+        let item = &r.items[0];
+        let pid = item
+            .id
+            .strip_prefix("files.open.")
+            .and_then(|s| s.parse::<u64>().ok())
+            .expect("主命令 id = files.open.{pid}");
+        let more = item.more_commands.as_ref().expect("带 more_commands");
+        assert_eq!(
+            more.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            vec![format!("files.reveal.{pid}"), format!("files.copy.{pid}")],
+            "reveal/copy 与主命令共用同一 pid"
+        );
+        assert!(lookup_path(pid).is_some(), "路径已注册");
+    }
+
+    // ─── T9：回落决策矩阵与空查询副标题 ──────────────────────────
+
+    fn empty_query(available: bool, mode: LocalIndexMode) -> GetItemsResult {
+        get_file_items_with_sources(
+            &GetItemsParams {
+                page_id: PAGE_ID.into(),
+                search_text: None,
+            },
+            available,
+            mode,
+        )
+    }
+
+    /// Everything 可用时，空查询提示副标题必须与改动前逐位一致。
+    #[test]
+    fn everything_available_empty_query_keeps_old_subtitle() {
+        let r = empty_query(true, LocalIndexMode::Disabled);
+        assert_eq!(r.items.len(), 1);
+        assert_eq!(r.items[0].id, "files.hint");
+        assert_eq!(
+            r.items[0].subtitle.as_deref(),
+            Some(tr("Everything 已就绪", "Everything is ready")),
+            "Everything 可用时空查询文案必须逐位不变"
+        );
+        let t = take_timing();
+        assert_eq!(t.kind, "hint");
+        assert_eq!(t.channel, "none");
+    }
+
+    /// 六种本地索引状态 → 空查询副标题（方案 §5.7）。
+    #[test]
+    fn hint_subtitle_matrix_by_status() {
+        use search_index::LocalStatus;
+        assert_eq!(
+            hint_subtitle(LocalStatus::Ready),
+            tr("本地索引已就绪", "Local index is ready")
+        );
+        let truncated = hint_subtitle(LocalStatus::ReadyTruncated);
+        assert_eq!(
+            truncated,
+            tr(
+                "本地索引已就绪（已达条目上限）",
+                "Local index is ready (entry limit reached)"
+            )
+        );
+        assert!(
+            truncated.contains("已达条目上限") || truncated.contains("entry limit"),
+            "ReadyTruncated 必须提示已达条目上限"
+        );
+        let preparing = tr("本地索引准备中", "Local index is preparing");
+        assert_eq!(hint_subtitle(LocalStatus::Loading), preparing);
+        assert_eq!(hint_subtitle(LocalStatus::Deferred), preparing);
+        let generic = tr("输入关键词搜索文件", "Type to search files");
+        assert_eq!(hint_subtitle(LocalStatus::Failed), generic);
+        assert_eq!(hint_subtitle(LocalStatus::Disabled), generic);
+    }
+
+    /// 方案 §5.7 回落决策表逐行断言。
+    #[test]
+    fn fallback_decision_matrix_covers_all_states() {
+        // 空查询 + available=true → 旧提示（由 everything_available_empty_query_keeps_old_subtitle 断言）。
+        // 空查询 + available=false → 按本地状态选副标题。
+        assert_eq!(
+            empty_query(false, prebuilt(&[], false, 30_000)).items[0]
+                .subtitle
+                .as_deref(),
+            Some(hint_subtitle(search_index::LocalStatus::Ready))
+        );
+        assert_eq!(
+            empty_query(false, prebuilt(&[], true, 30_000)).items[0]
+                .subtitle
+                .as_deref(),
+            Some(hint_subtitle(search_index::LocalStatus::ReadyTruncated))
+        );
+        assert_eq!(
+            empty_query(false, LocalIndexMode::ForcedBuilding).items[0]
+                .subtitle
+                .as_deref(),
+            Some(hint_subtitle(search_index::LocalStatus::Loading))
+        );
+        assert_eq!(
+            empty_query(false, LocalIndexMode::Disabled).items[0]
+                .subtitle
+                .as_deref(),
+            Some(hint_subtitle(search_index::LocalStatus::Disabled))
+        );
+
+        // 目录路径：目录浏览先于可用性判断（Everything 不可用仍可用）。
+        let dir = std::env::temp_dir().join(format!("ddrun-t9-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("f.txt"), b"x").unwrap();
+        let dir_result = get_file_items_with_sources(
+            &GetItemsParams {
+                page_id: PAGE_ID.into(),
+                search_text: Some(dir.display().to_string()),
+            },
+            false,
+            LocalIndexMode::Disabled,
+        );
+        assert_eq!(dir_result.items.len(), 2, "目录分支优先于本地索引");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // available=true 的非空查询走现有 Everything 路径，需真实后端；
+        // 该链路由既有 parse_response_* / timing_* 用例覆盖，离线矩阵不重跑。
+
+        // Ready 有结果 → 文件项。
+        let hits = local_query("hit", prebuilt(&["hit.txt"], false, 30_000));
+        assert!(hits.items.iter().any(|i| i.id.starts_with("files.open.")));
+        assert!(!hits.is_loading);
+
+        // Ready 无结果且未截断 → 空页（不是引导项）。
+        let empty = local_query("zzz", prebuilt(&["hit.txt"], false, 30_000));
+        assert!(empty.items.is_empty());
+        assert!(!empty.is_loading);
+
+        // Ready 无结果且 truncated → 仅截断提示。
+        let truncated = local_query("zzz", prebuilt(&[], true, 10));
+        assert_eq!(truncated.items.len(), 1);
+        assert_eq!(truncated.items[0].id, "files.index_truncated");
+
+        // Building 且无旧索引 → 骨架。
+        let building = local_query("anything", LocalIndexMode::ForcedBuilding);
+        assert!(building.items.is_empty());
+        assert!(building.is_loading);
+
+        // Building 且有旧索引 → 继续服务旧结果，由 T5
+        // state_loading_with_old_index_serves_old 覆盖。
+
+        // Failed / Disabled → 引导项。Failed 的 search()→Unavailable 由 T5
+        // state_no_roots_failed 覆盖；这里锁定 Disabled 的最终表现。
+        let guide = local_query("anything", LocalIndexMode::Disabled);
+        assert_eq!(guide.items.len(), 1);
+        assert_eq!(guide.items[0].id, "files.guide");
+        assert!(!guide.is_loading);
     }
 }

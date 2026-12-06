@@ -38,7 +38,7 @@ function runCargo(args, options = {}) {
     try {
       child = spawn(process.env.CARGO || "cargo", args, {
         cwd: options.cwd ?? ROOT,
-        env: process.env,
+        env: options.env ?? process.env,
         stdio: "inherit",
         shell: false,
         windowsHide: true,
@@ -52,9 +52,9 @@ function runCargo(args, options = {}) {
   });
 }
 
-async function runStep(name, args) {
+async function runStep(name, args, options) {
   console.log(`[cli-integration] ${name}`);
-  const result = await runCargo(args);
+  const result = await runCargo(args, options);
   if (result.error) {
     console.error(`[cli-integration] ${name}: ${result.error.message}`);
     return 2;
@@ -79,12 +79,18 @@ export async function main() {
       mkdirSync(extensionsDir, { recursive: true });
       copyFileSync(join(ROOT, "examples", "extensions.d", "com.ddrun.filesearch.json"), join(extensionsDir, "com.ddrun.filesearch.json"));
       copyFileSync(sidecar, join(extensionsDir, "dd-ext-search.exe"));
-      return await runStep("search-conformance", [
-        "run", "-p", "dd-run-cli", "--",
-        "--conformance",
-        "--extensions-dir", extensionsDir,
-        "--ext-id", "com.ddrun.filesearch",
-      ]);
+      // 本地索引回落启用后，无 Everything 环境会返回本地结果而非空页；
+      // 显式关闭以保持 conformance「无 Everything → 页面为空」的既有观察口径。
+      return await runStep(
+        "search-conformance",
+        [
+          "run", "-p", "dd-run-cli", "--",
+          "--conformance",
+          "--extensions-dir", extensionsDir,
+          "--ext-id", "com.ddrun.filesearch",
+        ],
+        { env: { ...process.env, DDRUN_DISABLE_LOCAL_INDEX: "1" } },
+      );
     }
 
     const calcStatus = await runStep("calc-conformance", [

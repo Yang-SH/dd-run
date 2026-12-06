@@ -1,29 +1,29 @@
 # 文件搜索（dd-run）
 
-> **状态**：生效中 ｜ **版本**：v1.4 ｜ **最后更新**：2026-11-22
+> **状态**：生效中 ｜ **版本**：v1.5 ｜ **最后更新**：2026-12-04
 > **关联**：[search-file.md](./search-file.md)（开发者权威方案）
 
 ---
 
 ## 1. 准备事项（一次性，约 2 分钟）
 
-文件搜索通过 Everything 检索本地文件，结果直接呈现在 dd-run 主面板中。**唯一必需的依赖是 Everything 本身（在运行即可）** —— `es.exe` 是**可选**的回落通道，不安装也能正常搜索。
+文件搜索通过 Everything 检索本地文件，结果直接呈现在 dd-run 主面板中。**推荐安装并运行 Everything**（覆盖面最全、支持全部查询语法）；**没有 Everything 时，dd-run 会用内置的本地索引覆盖桌面 / 文档 / 下载三个常用目录**。`es.exe` 是**可选**的回落通道，不安装也能正常搜索。
 
-- **传输通道**：dd-run 优先用 `everything-ipc` 直接连接正在运行的 Everything；当 IPC 不可用时自动回落到 `es.exe`（Everything 官方命令行工具，**已安装时**）。无需开启 Everything 的 HTTP 服务器。
-- **平台**：仅支持 Windows（依赖 Everything）。
+- **三级回落**：dd-run 优先用 `everything-ipc` 直连正在运行的 Everything；IPC 不可用时自动回落到 `es.exe`（已安装时）；两者都不可用时启用**本地索引**（只搜桌面 / 文档 / 下载，普通关键词匹配）。无需开启 Everything 的 HTTP 服务器。
+- **平台**：仅支持 Windows（依赖 Everything 或本地索引的 Windows 目录解析）。
 
-1. **必需**：安装并运行 [Everything](https://www.voidtools.com/)（1.4 及以上）。无需开启 Everything 的 HTTP 服务器。
+1. **推荐**：安装并运行 [Everything](https://www.voidtools.com/)（1.4 及以上）。无需开启 Everything 的 HTTP 服务器。
 2. **可选（推荐）**：安装 `es.exe`（Everything 官方命令行工具，不随 Everything 安装包附带）—— 它**只在 IPC 直连不可用时**作为回落通道出场：
    - 推荐：`winget install --id=voidtools.Everything.Cli`
    - 或手动从 voidtools 下载 `es.exe`，放到 Everything 安装目录（默认 `C:\Program Files\Everything\`）。
-   - 说明：**不安装也能正常搜索** —— 只要 Everything 在运行，dd-run 就走 IPC 直连；仅在直连不可用时（例如 Everything 以提升权限运行、实例名不标准），装了 `es.exe` 才能回落出结果，未安装则给出**可读提示**（不会静默失败）。
+   - 说明：**不安装也能正常搜索** —— 只要 Everything 在运行，dd-run 就走 IPC 直连；仅在直连不可用时（例如 Everything 以提升权限运行、实例名不标准），装了 `es.exe` 才能回落出结果，未安装则改走本地索引或给出**可读提示**（不会静默失败）。
 3. 若已安装 `es.exe`，dd-run 按以下顺序自动定位，**正常情况下无需手动配置**：
    - 环境变量 `DDRUN_ES_PATH`（完整路径）
    - 系统 `PATH`（winget 安装后 `es.exe` 已在 PATH）
    - 环境变量 `DDRUN_EVERYTHING_DIR`（你给出的 Everything 安装目录）
 4. 验证（可选）：终端执行 `es.exe -get-everything-version`，已安装时应返回 Everything 的版本号。
 
-> ⚠️ 无论走哪条通道，**索引都必须已由 Everything 建好**；新装 Everything 后请稍等其完成首轮索引。
+> ⚠️ 走 Everything 通道时，**索引必须已由 Everything 建好**；新装 Everything 后请稍等其完成首轮索引。本地索引则在首次使用时于后台构建（通常数秒到数十秒），期间文件页先显示骨架。
 
 ---
 
@@ -51,6 +51,8 @@
 
 关键词**原样透传**给 Everything（例外：以 `-` 或 `/` 开头的查询会被前置 `^` 转义，避免被 `es.exe` 当作命令行开关），因此其全部语法均可直接使用：
 
+> ⚠️ **仅 Everything 通道支持下表语法**。当两个 Everything 通道都不可用、改用本地索引时，只做普通关键词匹配（空格分词为 AND），`ext:` / `path:` / 通配符 / 正则等语法不生效。
+
 | 语法 | 示例 | 含义 |
 | :--- | :--- | :--- |
 | 空格 | `report 2024` | 同时包含（AND） |
@@ -74,8 +76,16 @@
 | :--- | :--- | :--- |
 | `DDRUN_ES_PATH` | 空 | `es.exe` 的完整路径；仅在它不在 `PATH`、也不在 Everything 目录时使用 |
 | `DDRUN_EVERYTHING_DIR` | 空 | Everything 安装目录（用于定位同目录的 `es.exe`） |
+| `DDRUN_DISABLE_LOCAL_INDEX` | 未设 | 置 `1` 关闭本地索引回落（两者都不可用时回到旧引导项） |
+| `DDRUN_INDEX_ROOTS` | 桌面 / 文档 / 下载 | 本地索引扫描根，`;` 分隔；仅接受本地绝对路径 |
+| `DDRUN_INDEX_DEPTH` | 4 | 扫描深度，1–16 |
+| `DDRUN_INDEX_MAX_ENTRIES` | 30000 | 条目上限，1,000–200,000；达上限时结果末尾显示提示 |
+| `DDRUN_INDEX_REFRESH_MINUTES` | 60 | 缓存刷新周期，5–10,080 分钟 |
+| `DDRUN_INDEX_EXCLUDE` | 默认排除表 | 排除目录名，`;` 分隔；显式 `none` 表示不排除 |
 
-> 环境变量在**扩展进程启动时**读取，修改后需**重启 dd-run** 生效。两个变量都只用于定位**可选**回落通道的 `es.exe`，**正常使用无需设置**（Everything 在运行即可）。
+> 环境变量在**扩展进程启动时**读取，修改后需**重启 dd-run** 生效。前两个变量只用于定位**可选**回落通道的 `es.exe`，**正常使用无需设置**；`DDRUN_INDEX_*` 仅在无 Everything 时生效。
+
+> **本地索引缓存**：`%APPDATA%\dd-run\cache\file-index\index.bin`（随数据目录迁移，仅含文件名 / 目录 / 大小 / 修改时间，不含文件内容、不联网）。关闭本地索引**不会自动删除**缓存；如需清理，退出 dd-run 后手动删除该 `file-index` 目录即可。
 
 ---
 
@@ -93,10 +103,11 @@
 
 ## 6. 已知边界
 
-- **仅支持 Windows**：依赖 Everything。跨平台能力（fd 兜底 Provider）计划于 v0.2 提供。
+- **仅支持 Windows**：依赖 Everything 或 Windows 本地索引。跨平台能力（fd 兜底 Provider）计划于 v0.2 提供。
 - 每次最多返回前 **30** 条结果，按「文件名 > 路径」的相关度并叠加近因加分排序。
+- **本地索引范围受限**：仅桌面 / 文档 / 下载三个目录，默认深度 4、上限 **30,000** 条；达到上限时结果末尾出现「本地索引已达条目上限」提示项，点击可按提示调大 `DDRUN_INDEX_MAX_ENTRIES`。缓存默认 60 分钟刷新，新文件可能延迟出现。
 - **结果页二次输入会重新搜索**：在结果页搜索框继续输入时，宿主会做 **200ms 去抖**后重新向扩展请求，经 `everything-ipc` 或 `es.exe` 重新拉取；每次仍**至多返回前 30 条**（与上一条同口径）；输入期间结果会刷新。
-- **两条通道都不可用时的引导项**（Everything 未运行，或 IPC 直连不可用且未装 `es.exe`）：点击会弹出**专属提示 Toast**（写明该启动/安装什么），不再是通用「未知命令」文案。
+- **两条 Everything 通道都不可用时的回落**（Everything 未运行，或 IPC 直连不可用且未装 `es.exe`）：若桌面 / 文档 / 下载可读，自动改用本地索引返回结果；本地索引也不可用时给出引导项，点击弹**专属提示 Toast**，不再是通用「未知命令」文案。
 - 单个搜索请求超过 **2 秒**未响应时，宿主按超时处理（不挂起、不崩溃）。
 
 ---
@@ -116,11 +127,14 @@
 
 - **搜不到文件怎么办？**
   1. 确认 Everything 已运行且索引已建好（新装 Everything 请等首轮索引完成）。
-  2. 仍搜不到时再检查回落通道：`es.exe` 是否已安装并在 PATH（或由 `DDRUN_ES_PATH` / `DDRUN_EVERYTHING_DIR` 指定位置）。
-  3. 结果为空也可能是关键词过窄；换更宽泛的关键词重试。
-  4. 搜索长时间无响应时，dd-run 会在约 1.2 秒后按超时处理，不会卡死。
+  2. 没有 Everything 时确认文件位于桌面 / 文档 / 下载（本地索引只覆盖这三个目录，且默认深度 4）。
+  3. 仍搜不到时再检查回落通道：`es.exe` 是否已安装并在 PATH（或由 `DDRUN_ES_PATH` / `DDRUN_EVERYTHING_DIR` 指定位置）。
+  4. 结果为空也可能是关键词过窄；换更宽泛的关键词重试。
+  5. 搜索长时间无响应时，dd-run 会在约 1.2 秒后按超时处理，不会卡死。
+- **没装 Everything 能用吗？**
+  能。dd-run 会用内置本地索引搜索**桌面 / 文档 / 下载**三个目录（普通关键词匹配），但覆盖面与语法能力弱于 Everything；装上 Everything 后会自动优先使用它。
 - **还需要安装 `es.exe` 吗？**
-  **不必须（可选，推荐）**。默认走 `everything-ipc` 直连 —— **只要 Everything 在运行就能搜索**；`es.exe` 只在直连不可用时才作为回落通道出场，未安装则显示可读提示。想让可用性覆盖面更稳（如 Everything 以管理员权限运行、使用命名实例等场景），建议装上。
+  **不必须（可选，推荐）**。默认走 `everything-ipc` 直连 —— **只要 Everything 在运行就能搜索**；`es.exe` 只在直连不可用时才作为回落通道出场，未安装则改走本地索引或显示可读提示。想让可用性覆盖面更稳（如 Everything 以管理员权限运行、使用命名实例等场景），建议装上。
 - **要开 Everything 的 HTTP 服务器吗？**
   不需要。无论是 IPC 直连还是 `es.exe` 回落，都走本机 IPC，不监听端口、无局域网暴露风险。
 - **文件打不开 / 打开成了错误文件？**
