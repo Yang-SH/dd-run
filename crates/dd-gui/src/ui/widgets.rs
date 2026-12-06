@@ -182,7 +182,7 @@ pub(crate) fn show_fluent_tooltip(ui: &mut egui::Ui, resp: &egui::Response, text
         return;
     }
     let p = theme::Palette::of(ui.visuals().dark_mode);
-    Popup::from_response(resp)
+    if let Some(inner) = Popup::from_response(resp)
         .kind(PopupKind::Tooltip)
         .gap(4.0)
         .frame(
@@ -206,7 +206,108 @@ pub(crate) fn show_fluent_tooltip(ui: &mut egui::Ui, resp: &egui::Response, text
                     .line_height(Some(16.0))
                     .color(p.text),
             );
-        });
+        })
+    {
+        // S-05 尾项（2026-12-06）：Fluent tooltip 的上/下/左/右指示箭头。
+        // 之前只做「圆角 + 阴影 + 内距」，缺这个楔形箭头就把 tooltip 和普通
+        // 弹层混为一谈。画在 Tooltip 层，底边贴弹层、尖角朝锚点，横向按锚点
+        // 中心对齐并在圆角内夹紧。
+        paint_tooltip_arrow(ui, inner.response.rect, resp.rect, &p);
+    }
+}
+
+/// Tooltip 箭头几何：底宽 12、进深 4（正好吃掉 `gap(4.0)`，尖角抵到锚点）。
+const TOOLTIP_ARROW_W: f32 = 12.0;
+const TOOLTIP_ARROW_H: f32 = 4.0;
+
+/// 箭头落在弹层哪条边：由弹层中心相对锚点中心的位移决定（主轴优先）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TooltipSide {
+    Above,
+    Below,
+    Left,
+    Right,
+}
+
+/// 纯函数：算出箭头的三个顶点 + 贴哪条边（抽出来是为了可单测——真机悬停
+/// 截图取证会被别的窗口抢焦点，不可靠）。
+fn tooltip_arrow(popup: egui::Rect, anchor: egui::Rect) -> (TooltipSide, [egui::Pos2; 3]) {
+    let (ac, pc) = (anchor.center(), popup.center());
+    let (dx, dy) = (pc.x - ac.x, pc.y - ac.y);
+    // 夹紧量＝圆角半径，避免三角落在圆角切掉的位置上。
+    let clamp_x = |x: f32| {
+        x.clamp(
+            popup.left() + 4.0 + TOOLTIP_ARROW_W,
+            popup.right() - 4.0 - TOOLTIP_ARROW_W,
+        )
+    };
+    let clamp_y = |y: f32| {
+        y.clamp(
+            popup.top() + 4.0 + TOOLTIP_ARROW_W,
+            popup.bottom() - 4.0 - TOOLTIP_ARROW_W,
+        )
+    };
+    let half = TOOLTIP_ARROW_W / 2.0;
+    if dy.abs() >= dx.abs() {
+        let x = clamp_x(ac.x);
+        if dy > 0.0 {
+            // 弹层在锚点下方 → 箭头贴顶边、朝上
+            (
+                TooltipSide::Below,
+                [
+                    egui::pos2(x, popup.top() - TOOLTIP_ARROW_H),
+                    egui::pos2(x - half, popup.top()),
+                    egui::pos2(x + half, popup.top()),
+                ],
+            )
+        } else {
+            // 弹层在锚点上方 → 箭头贴底边、朝下
+            (
+                TooltipSide::Above,
+                [
+                    egui::pos2(x - half, popup.bottom()),
+                    egui::pos2(x + half, popup.bottom()),
+                    egui::pos2(x, popup.bottom() + TOOLTIP_ARROW_H),
+                ],
+            )
+        }
+    } else {
+        let y = clamp_y(ac.y);
+        if dx > 0.0 {
+            // 弹层在锚点右侧 → 箭头贴左边、朝左
+            (
+                TooltipSide::Right,
+                [
+                    egui::pos2(popup.left() - TOOLTIP_ARROW_H, y),
+                    egui::pos2(popup.left(), y - half),
+                    egui::pos2(popup.left(), y + half),
+                ],
+            )
+        } else {
+            (
+                TooltipSide::Left,
+                [
+                    egui::pos2(popup.right(), y - half),
+                    egui::pos2(popup.right(), y + half),
+                    egui::pos2(popup.right() + TOOLTIP_ARROW_H, y),
+                ],
+            )
+        }
+    }
+}
+
+/// 在 `popup` 朝向 `anchor` 的那条边上画一枚实心三角（同色填充、无描边）。
+fn paint_tooltip_arrow(ui: &egui::Ui, popup: egui::Rect, anchor: egui::Rect, p: &theme::Palette) {
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::new("ddrun-tooltip-arrow"),
+    ));
+    let (_, pts) = tooltip_arrow(popup, anchor);
+    painter.add(egui::Shape::convex_polygon(
+        pts.to_vec(),
+        p.panel,
+        egui::Stroke::NONE,
+    ));
 }
 
 // ── 现有页脚键位区 ────────────────────────────────────────────────
@@ -275,4 +376,65 @@ pub(crate) fn paint_keycap(ui: &mut egui::Ui, rect: egui::Rect, cap: &str, p: &t
         egui::FontId::proportional(theme::KEYCAP_FONT),
         p.text2,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> egui::Rect {
+        egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
+    }
+
+    /// 箭头贴在弹层朝向锚点的那条边，且尖角向外伸出一个 `TOOLTIP_ARROW_H`。
+    #[test]
+    fn tooltip_arrow_points_at_the_anchor_on_all_four_sides() {
+        let anchor = rect(100.0, 100.0, 20.0, 20.0); // 中心 (110,110)
+
+        // 弹层在下方：贴顶边、朝上
+        let below = rect(60.0, 124.0, 120.0, 40.0);
+        let (side, pts) = tooltip_arrow(below, anchor);
+        assert_eq!(side, TooltipSide::Below);
+        assert!((pts[0].y - (below.top() - TOOLTIP_ARROW_H)).abs() < 0.01);
+        assert!((pts[0].x - 110.0).abs() < 0.01, "按锚点中心对齐");
+        assert!((pts[1].y - below.top()).abs() < 0.01);
+
+        // 弹层在上方：贴底边、朝下
+        let above = rect(60.0, 40.0, 120.0, 40.0);
+        let (side, pts) = tooltip_arrow(above, anchor);
+        assert_eq!(side, TooltipSide::Above);
+        assert!((pts[2].y - (above.bottom() + TOOLTIP_ARROW_H)).abs() < 0.01);
+        assert!((pts[0].y - above.bottom()).abs() < 0.01);
+
+        // 弹层在右侧：贴左边、朝左
+        let right = rect(150.0, 90.0, 120.0, 40.0);
+        let (side, pts) = tooltip_arrow(right, anchor);
+        assert_eq!(side, TooltipSide::Right);
+        assert!((pts[0].x - (right.left() - TOOLTIP_ARROW_H)).abs() < 0.01);
+        assert!((pts[0].y - 110.0).abs() < 0.01);
+
+        // 弹层在左侧：贴右边、朝右
+        let left = rect(-40.0, 90.0, 120.0, 40.0);
+        let (side, pts) = tooltip_arrow(left, anchor);
+        assert_eq!(side, TooltipSide::Left);
+        assert!((pts[2].x - (left.right() + TOOLTIP_ARROW_H)).abs() < 0.01);
+    }
+
+    /// 锚点靠近弹层边角时三角必须留在直边上（不得压进圆角），且整枚三角
+    /// 都在弹层横向范围内。
+    #[test]
+    fn tooltip_arrow_clamps_inside_the_rounded_edge() {
+        let popup = rect(0.0, 200.0, 200.0, 40.0);
+        // 锚点远在弹层上方偏左：主轴是纵向（弹层在下），横向需夹紧
+        let anchor = rect(-60.0, -100.0, 20.0, 20.0);
+        let (side, pts) = tooltip_arrow(popup, anchor);
+        assert_eq!(side, TooltipSide::Below);
+        assert!(pts.iter().all(|p| p.x >= popup.left()));
+        assert!(pts.iter().all(|p| p.x <= popup.right()));
+        assert!(
+            (pts[0].x - (popup.left() + 4.0 + TOOLTIP_ARROW_W)).abs() < 0.01,
+            "夹紧到圆角内侧：{}",
+            pts[0].x
+        );
+    }
 }
