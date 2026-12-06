@@ -181,6 +181,11 @@ pub(crate) fn chrome_begin(app: &mut PaletteApp, ctx: &egui::Context) {
 
 /// 帧尾调用（全部控件绘制之后）：缩放热区光标覆盖 + 按下发起原生缩放。
 /// 放在帧尾是为了让光标图标覆盖任何控件 hover 光标（如输入框 Text）。
+///
+/// **按下锚点用 `press_origin`（v4.17）**：合成输入或快速拖拽时，按下与移动
+/// 可能落在同一帧，`interact_pos` 已跟到新位置——按边缘起手会被判成「内部
+/// 按下而不缩放」（真机走查 2026-12-06 登记项：edge 内侧 1–2 px 起手偶发
+/// 不触发）。hover 光标仍跟实时指针，只有判定方向用按下点。
 pub(crate) fn chrome_end(app: &mut PaletteApp, ctx: &egui::Context) {
     if app.window.native_resize {
         return;
@@ -189,9 +194,14 @@ pub(crate) fn chrome_end(app: &mut PaletteApp, ctx: &egui::Context) {
     let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) else {
         return;
     };
-    if let Some((dir, icon)) = edge_zone(screen, pos) {
+    let (pressed, origin) = ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.press_origin()));
+    let anchor = resize_press_anchor(pressed, origin, pos);
+    // hover：光标跟实时指针（进入热区即换形状）
+    if let Some((_, icon)) = edge_zone(screen, pos) {
         ctx.set_cursor_icon(icon);
-        if ctx.input(|i| i.pointer.primary_pressed()) {
+    }
+    if pressed {
+        if let Some((dir, _)) = edge_zone(screen, anchor) {
             app.window.native_resize = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
             // v4.12 真机修复：BeginResize 进入原生模态循环后 egui 不收事件，
@@ -201,9 +211,19 @@ pub(crate) fn chrome_end(app: &mut PaletteApp, ctx: &egui::Context) {
     }
 }
 
+/// 按下帧的判定锚点：按下时优先用 `press_origin`（同帧移动不影响判定），
+/// 其余时刻用当前指针位置。
+fn resize_press_anchor(pressed: bool, origin: Option<egui::Pos2>, pos: egui::Pos2) -> egui::Pos2 {
+    if pressed {
+        origin.unwrap_or(pos)
+    } else {
+        pos
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{current_screen_rect, edge_zone};
+    use super::{current_screen_rect, edge_zone, resize_press_anchor};
     use eframe::egui::{pos2, vec2, Context, CursorIcon, RawInput, Rect, ResizeDirection as D};
 
     fn screen() -> Rect {
@@ -241,6 +261,34 @@ mod tests {
         for (pos, dir) in cases {
             assert_eq!(edge_zone(r, pos).unwrap().0, dir, "{pos:?}");
         }
+    }
+
+    /// v4.17 回归：按下帧的判定锚点必须是**按下点**，不是同帧已移动到的
+    /// 指针位置——否则「边缘起手 + 快速拖动」会被判成内部按下而不缩放
+    /// （2026-12-06 真机走查登记项）。
+    #[test]
+    fn resize_press_anchor_prefers_press_origin_on_press_frame() {
+        let edge = pos2(557.0, 230.0); // 距右边缘 3 px，在 6 px 热区内
+        let dragged_inside = pos2(500.0, 230.0);
+        assert_eq!(
+            resize_press_anchor(true, Some(edge), dragged_inside),
+            edge,
+            "按下帧用按下点"
+        );
+        assert_eq!(
+            resize_press_anchor(false, Some(edge), dragged_inside),
+            dragged_inside,
+            "非按下帧跟实时指针"
+        );
+        assert_eq!(
+            resize_press_anchor(true, None, dragged_inside),
+            dragged_inside,
+            "缺 origin 时回退实时指针（不 panic）"
+        );
+        let r = screen();
+        let anchored = resize_press_anchor(true, Some(edge), dragged_inside);
+        assert_eq!(edge_zone(r, anchored).unwrap().0, D::East);
+        assert_eq!(edge_zone(r, dragged_inside), None, "移动后的点已不在热区");
     }
 
     #[test]
