@@ -1,6 +1,6 @@
 # dd-run Fluent 2 界面整改实施方案
 
-> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成；真机 7 腿全部有结论——6 腿通过、窄宽部分通过、DPI 200% 本机 1080p 不可选，见 §7.3） ｜ **版本**：v1.19 ｜ **最后更新**：2026-12-06
+> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成；真机 7 腿全部有结论——6 腿通过、窄宽部分通过、DPI 200% 本机 1080p 不可选，见 §7.3） ｜ **版本**：v1.20 ｜ **最后更新**：2026-12-06
 > **依据**：[`fluent2-ui-audit-2026-12-05.md`](./fluent2-ui-audit-2026-12-05.md)（审计基线 v1.2 / v0.4.0）
 > **关联**：[`settings-keys-typography-plan.md`](./settings-keys-typography-plan.md) · [`icons-typography-plan.md`](./icons-typography-plan.md) · [`implementation.md`](./implementation.md) · [`INDEX.md`](./INDEX.md)
 
@@ -20,8 +20,8 @@
 
 | 处置 | 数量 | 说明 |
 |---|---:|---|
-| 本轮实施 | 73 | 含全部 P1 与多数 P2/P3（A-06 于 2026-12-06 收口） |
-| 部分实施（明确边界） | 4 | F-04 仅入场、S-05 无箭头、S-17 仅关闭按钮、A-12 行 tooltip 键盘触发受限 |
+| 本轮实施 | 74 | 含全部 P1 与多数 P2/P3（A-06 于 2026-12-06 收口；F-04 三层出场于同日收口） |
+| 部分实施（明确边界） | 3 | S-05 无箭头、S-17 关闭/排队/悬停暂停（动作区受协议冻结）、A-12 行 tooltip 键盘触发受限 |
 | 登记不做（本轮） | 8 | I-02 / I-04 / I-06 / I-07 / F-03 / F-06 / A-11 / S-19（A-08 / A-09 于 2026-12-06 转实施） |
 | 说明项（不改） | 5 | C-01、M-01~M-04 |
 
@@ -434,7 +434,7 @@ let settings_focus = self.view.stack.current().is_settings
 | S-12 | 徽标 16 高、r8、10/14 600、透明描边：`settings_view/widgets.rs::draw_ext_chip` + `settings_view.rs` 的宽度测量同步换 semibold |
 | S-13 | 键帽 r4、padding 5、bg1 + stroke1、12/16：`ui/widgets.rs::paint_keycap` 与 `settings_view/widgets.rs::draw_keycap` 两处同步 |
 | S-15 | 输入/下拉/按钮默认底 `panel`、hover `row_hover`；`draw_fluent_textbox` 与 `search.rs` 内联 URL 输入框都要补 hover，两处配方必须一致 |
-| S-17 | **部分**：`draw_toast` 改 `&mut self` 以处理关闭；关闭按钮用 `Sense::CLICK`（非 focusable，避免插入设置页 Tab 顺序；模态期间禁用）；动作区/堆叠/暂停不做（需队列与动作回调） |
+| S-17 | **部分**：`draw_toast` 改 `&mut self` 以处理关闭；关闭按钮用 `Sense::CLICK`（非 focusable，避免插入设置页 Tab 顺序；模态期间禁用）；**排队**（`OverlayState::toast_queue`，后来的不覆盖前一条，出场副本播完再顶下一条）与**悬停暂停**（`ToastState::paused_at` + `set_hovered`，离开时把暂停时长顺延给 deadline，恢复剩余时间而非重新计时）已落地；**动作区不做**——`CommandResult::ShowToast` 只有 `message` / `duration_ms`，加按钮须改协议，与 §0.4「零协议改动」冲突 |
 | S-19 | **不做**：egui 默认 ColorPicker 无法只换触发器；完整 Fluent ColorPicker 需独立弹层/键盘模型，单列后续 |
 | S-20 | 滚动条静默 0 / 悬停 3 / 拖拽 6 的 overlay 语义 |
 
@@ -591,7 +591,7 @@ let settings_focus = self.view.stack.current().is_settings
 | S-14 | P2 | B | 实施 | 滑杆拇指/已选轨品牌色、胶囊端 |
 | S-15 | P3 | C | 实施 | 默认底 bg1、hover bg1Hover；`draw_fluent_textbox` 与 search URL 框两处同步 |
 | S-16 | P2 | B | 实施 | 主/危险按钮 hover/pressed |
-| S-17 | P3 | C | 部分 | 仅关闭按钮；动作/堆叠不做 |
+| S-17 | P3 | C | 部分 | 关闭按钮 + 排队 + 悬停暂停；动作区受协议冻结阻挡 |
 | S-18 | P2 | B | 实施 | 片段表单统一 Fluent textbox |
 | S-19 | P2 | C | 不做 | 完整 ColorPicker 需独立弹层与键盘模型；单列后续 |
 | S-20 | P3 | C | 实施 | 滚动条 0/3/6 overlay |
@@ -755,3 +755,4 @@ cargo test -p dd-gui --lib snapshot -- --ignored   # 金图环境
 | v1.17 | 2026-12-06 | F-04 推进一格：**Toast 出场**落地——关闭瞬间写内容快照 `OverlayState::toast_exit`，200 ms 反向淡出 + 继续下滑 8 px 后丢弃；快照不接交互、不重复 `ARIA live` 播报，`overlay.toast` 的移除语义与到期清理未变（既有断言不受影响），动画关闭时直出；新增 `toast_exit_progress_spans_normal_duration_then_expires` 单测。菜单/对话框出场维持登记（需逐个关闭点接同一套快照）。门禁：`cargo test -p dd-gui --lib` 466 passed / clippy 零告警 / fmt 零差异 |
 | v1.18 | 2026-12-06 | F-04 再推进一格：**菜单出场**落地——`ctx_menu_exit` 快照（rows / anchor / focus）承载 200 ms 淡出 + 下滑；四条关闭路径（滚动 / 点外部 / 激活项 / 就地重开）统一经 `close_ctx_menu_with_exit`，激活路径的 `take` 后补快照；淡出期**不铺点击捕获层**、不接 hover/点击、不重复注册 UIA 项；面板整体隐藏时丢弃副本不做淡出；新增 `ctx_menu_exit_progress_spans_normal_duration_then_expires` 单测（467 passed）。对话框出场仍登记（模态 + 确认后动作时序，风险最高，留最后或不做） |
 | v1.19 | 2026-12-06 | F-04 收口第三格：**确认框出场**落地，按用户裁决「**确认动作在淡出开始时立即执行**」——关闭帧照旧 `take` + `dispatch_invoke` + `restore_focus`，`confirm_exit` 快照只带 title/description/confirm_label/is_critical（**不含 `pending`**，淡出绝不重放命令）；淡出期不铺遮罩、不设模态层、不请求焦点、按钮只画不注册（无点击、无 UIA、无焦点环）。面板绘制抽成 `ConfirmView` + `draw_confirm_area(interactive)` 单一通道，保证关闭前最后一帧与淡出首帧像素一致。Esc / Enter / 遮罩点击三条关闭路径全部接快照（`page_keys.rs` 两处 + `draw_confirm` 一处）。新增 `confirm_exit_snapshot_expires_and_keeps_copy`（468 passed / clippy 零告警 / fmt 零差异）。热键捕获框出场仍登记（捕获期按键语义优先） |
+| v1.20 | 2026-12-06 | S-17 收口（协议冻结项除外）：**排队**——`OverlayState::toast_queue`（`VecDeque`）让后来的提示不覆盖前一条，单槽绘制语义不变，出场副本播完后 `promote_queued_toast` 顶下一条（不在到期分支直接顶，否则淡出会被截断）；**悬停暂停**——`ToastState::paused_at` + `set_hovered`，悬停期 `mod.rs` 的到期判定被短路，离开时把暂停时长顺延给 `expires`，恢复的是剩余时间而非重新计时（重复悬停不重置起点）。「动作区」判定**做不到**：`CommandResult::ShowToast` 无动作字段，加按钮须改协议，撞 §0.4 零协议改动——按做不到登记而非没做。新增 `later_toasts_queue_instead_of_replacing_and_promote_in_order` / `hover_pause_defers_deadline_instead_of_restarting_it`（470 passed / clippy 零告警 / fmt 零差异）。F-04 三层出场至此全部落地，§0.2 由「部分实施 4」回填为 74 + 3 + 8 + 5 = 90 |
