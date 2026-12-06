@@ -1,6 +1,6 @@
 # dd-run Fluent 2 界面整改实施方案
 
-> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成；真机 7 腿全部有结论——6 腿通过、窄宽部分通过、DPI 200% 本机 1080p 不可选，见 §7.3） ｜ **版本**：v1.22 ｜ **最后更新**：2026-12-06
+> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成；真机 7 腿全部有结论——6 腿通过、窄宽部分通过、DPI 200% 本机 1080p 不可选，见 §7.3） ｜ **版本**：v1.23 ｜ **最后更新**：2026-12-06
 > **依据**：[`fluent2-ui-audit-2026-12-05.md`](./fluent2-ui-audit-2026-12-05.md)（审计基线 v1.2 / v0.4.0）
 > **关联**：[`settings-keys-typography-plan.md`](./settings-keys-typography-plan.md) · [`icons-typography-plan.md`](./icons-typography-plan.md) · [`implementation.md`](./implementation.md) · [`INDEX.md`](./INDEX.md)
 
@@ -106,8 +106,8 @@
 **现状与已知偏离（2026-12-06 字体复核）**：
 
 - **helper 在生产代码里无调用者**：绘制层逐点手写 `.size() + .line_height()`（这些站点要与 painter 直绘、宽度预算同源）。helper 保留为 ramp 参考实现（`type_ramp_line_heights` 钉住输出），防回退靠门禁 `no_off_ramp_font_sizes_in_ui_sources`：`src` 里任何字面量字号不在 10/12/14/16/20/24/28/32/40 上即测试失败。该门禁补上了一个真实漏网——主题单选卡副标题曾写死 11 号（已改 12/16）。
-- **CJK 的「600」在本机实际是 700**：Windows 无 YaHei Semibold，`semibold` 族对 CJK 绑 `msyhbd.ttc`（YaHei **Bold**）；拉丁侧是 `seguisb.ttf`（真 600）。视觉上中文标题比规范略重一档。
-- **CJK 族是 `Microsoft YaHei`，不是 Fluent 首选的 `Microsoft YaHei UI`**：`msyh.ttc` 取首 face；两者字形一致，行盒与字宽略有差异（行高已被显式 `line_height` 覆盖，影响主要在超宽字符排布）。
+- **CJK 的「600」在本机实际是 700**：Windows 无 YaHei Semibold，`semibold` 族对 CJK 绑 `msyhbd.ttc`（**Microsoft YaHei UI Bold**）；拉丁侧是 `seguisb.ttf`（真 600）。视觉上中文标题比规范略重一档。
+- **CJK 族取 `Microsoft YaHei UI`（v1.23 修正）**：`msyh.ttc` / `msyhbd.ttc` 各含两面——face 0 = `Microsoft YaHei`、face 1 = `Microsoft YaHei UI`，而 epaint 的 `FontData` 默认 `index = 0`。现已由 `cjk_face_index` 改取 face 1（集合只有一面时回落 0），与 Fluent 2 zh-CN 首选族一致；`cjk_text_lays_out_through_the_ui_face` 做端到端排版断言。
 - **无 optical size**：Segoe UI Variable 的 Text / Display 两档光学尺寸取不到（epaint 0.36 不暴露 `opsz` 轴），20px 以上标题用的是默认实例；Fluent Windows ramp 对 20px+ 标注「semibold display」。
 - **Subtitle 1 行高口径**：实现取 28（Fluent token `lineHeightBase500`）；Fluent 2 设计站 web 表格写 20/26。以 token 为准，差异 2px 已登记。
 
@@ -766,3 +766,4 @@ cargo test -p dd-gui --lib snapshot -- --ignored   # 金图环境
 | v1.20 | 2026-12-06 | S-17 收口（协议冻结项除外）：**排队**——`OverlayState::toast_queue`（`VecDeque`）让后来的提示不覆盖前一条，单槽绘制语义不变，出场副本播完后 `promote_queued_toast` 顶下一条（不在到期分支直接顶，否则淡出会被截断）；**悬停暂停**——`ToastState::paused_at` + `set_hovered`，悬停期 `mod.rs` 的到期判定被短路，离开时把暂停时长顺延给 `expires`，恢复的是剩余时间而非重新计时（重复悬停不重置起点）。「动作区」判定**做不到**：`CommandResult::ShowToast` 无动作字段，加按钮须改协议，撞 §0.4 零协议改动——按做不到登记而非没做。新增 `later_toasts_queue_instead_of_replacing_and_promote_in_order` / `hover_pause_defers_deadline_instead_of_restarting_it`（470 passed / clippy 零告警 / fmt 零差异）。F-04 三层出场至此全部落地，§0.2 由「部分实施 4」回填为 74 + 3 + 8 + 5 = 90 |
 | v1.21 | 2026-12-06 | 同源 flaky 补漏：整包跑时 `dd-host --test roundtrip` 偶发 1 条失败，而该二进制单跑 6/6 全绿——与本方案 v1.16 同一形状（每条用例各 spawn 一个子进程 + cargo 按核数并行本文件用例 + 冷 exe 首扫/页缓存缺失，压到 §6.6 的 1 s+1 s 与 §10 的 3 s 冻结窗口）。按同一处置补 `SPAWN_GATE`（8 个 spawn 点串行）+ `WARM_UP`（首次一次性 spawn+close 预热），冻结常量仍不放宽。实测：单跑 6/6、整包连跑 2/2 通过；残余风险仅剩机器级重载（不属本方案可修范围，登记不追） |
 | v1.22 | 2026-12-06 | 字体复核与补漏（结论：整体符合 Fluent 2 token 口径）：拉丁 = `SegUIVar`（400）+ `seguisb`（600），CJK = `msyh`/`msyhbd`，字号只落在 10/12/14/16/20 五档、字号→行高 100+ 处零错配、`.wrap()` 全部带行高。修掉一处真实偏离——主题单选卡副标题写死 11 号（Fluent ramp 无 11，且与 T-08「11/13 归一」自相矛盾），改 12/16；新增 `no_off_ramp_font_sizes_in_ui_sources` 把 ramp 变成测试门禁（471 passed）。同时登记三条不可修限制：CJK「600」本机实为 YaHei Bold（700）、CJK 族是 YaHei 而非 YaHei UI、epaint 取不到 Segoe UI Variable 的 `opsz`；helper 无生产调用者的现状也写进 §2.2。金图 `settings_appearance` 预期 +1px 文本，待 CI snapshot job 重生成 |
+| v1.23 | 2026-12-06 | 字体族修正：拉丁本来就对（`SegUIVar.ttf` = Segoe UI Variable），CJK 一直错在 **face 索引**——`msyh.ttc`/`msyhbd.ttc` 是双面集合（face 0 = Microsoft YaHei、face 1 = **Microsoft YaHei UI**），而 epaint `FontData` 默认 `index = 0`，等于从未用上 Fluent 2 的 zh-CN 首选族。改为 `load_font_file_with(path, cjk_face_index)` 取 face 1（单面集合回落 0），mmap/整读两条路径同口径、零拷贝不变。新增 `cjk_face_index_prefers_the_ui_face_in_a_collection`（合成 TTC 头）+ `cjk_text_lays_out_through_the_ui_face`（真实字体端到端排版，索引越界会塌成 0 宽）。473 passed / clippy 零告警 / fmt 零差异。中文文本横向占位会略收窄（YaHei UI 比 YaHei 紧），金图需 CI 重生成 |
