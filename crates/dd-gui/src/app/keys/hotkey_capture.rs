@@ -257,6 +257,10 @@ impl PaletteApp {
     ///（热键已真实注册，设置必须记录），失败转 toast（对话框已关，行内不可见）。
     pub(crate) fn end_hotkey_capture(&mut self) {
         self.hotkeys.hotkey_capturing = false;
+        // A-6/A-05：归还打开捕获框前的焦点（由 draw_panel 消费；目标消失
+        // 时回落搜索框）。
+        self.hotkeys.focus_restore = self.hotkeys.capture_focus_return.take();
+        self.hotkeys.capture_focus_init = false;
         // 注销捕获接管热键（Alt+Space）：系统菜单行为恢复。命令在热键线程
         // 排队消化（保存路径的 re_register 先发、本命令后发，不覆盖新热键）。
         self.hotkeys.hotkey.capture_sink(0, 0);
@@ -300,6 +304,9 @@ impl PaletteApp {
     /// 捕获公共装配（flags + LL 钩子异步安装；Windows 主路径 + egui 回落）。
     fn begin_capture(&mut self) {
         self.hotkeys.hotkey_capturing = true;
+        // A-6/A-05：焦点初始化在对话框首帧完成（此处无 ctx）。
+        self.hotkeys.capture_focus_return = None;
+        self.hotkeys.capture_focus_init = false;
         self.hotkeys.capture_started = Some(Instant::now());
         self.hotkeys.capture_failed = false;
         self.hotkeys.hotkey_pending = None;

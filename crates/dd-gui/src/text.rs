@@ -88,6 +88,10 @@ const I18N: &[(&str, &str, &str)] = &[
     ("dialog.cancel", "取消", "Cancel"),
     ("panel.loading", "正在加载…", "Loading…"),
     ("page.settings", "设置", "Settings"),
+    // ── 图标按钮可见名称（A-13：纯图标出口，含快捷键提示）──
+    ("ui.tooltip.settings", "设置（Ctrl+,）", "Settings (Ctrl+,)"),
+    ("ui.tooltip.back", "返回（Esc）", "Back (Esc)"),
+    ("ui.tooltip.close", "关闭", "Close"),
     // ── 主面板：搜索占位 / 空态 ──
     // v0.1.4（2026-09-19）：根页 placeholder 追加 `Ctrl+F` 提示——该快捷键
     // 无提示不可发现（方案 docs/search-file-ctrl-f-icons-plan.md §3.4）。
@@ -279,6 +283,12 @@ const I18N: &[(&str, &str, &str)] = &[
         "Settings were written by a newer dd-run — writing is disabled (please upgrade)",
     ),
     // P2-5.3②③：诊断卡（打开日志目录 / 导出诊断报告）。
+    // A-14：只读横幅——四栏常显，任何一栏都先说明「改了也不会保存」。
+    (
+        "set.readonly.banner",
+        "配置由更高版本的 dd-run 写入，当前为只读模式（修改不会保存）",
+        "Settings were written by a newer dd-run — read-only mode (changes won't be saved)",
+    ),
     ("set.diag.name", "诊断", "Diagnostics"),
     ("set.diag.desc", "日志留存于数据目录，排障时可一并导出", "Logs are kept in the data directory; export them together when troubleshooting"),
     ("set.diag.open_logs", "打开日志目录", "Open log folder"),

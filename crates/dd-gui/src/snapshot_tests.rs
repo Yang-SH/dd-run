@@ -13,7 +13,7 @@
 //! 3. **数据**：预发一条**完整** `AggregatePayload`（聚合已完成语义），
 //!    避免 Loading 转圈等逐帧变化；列表内容为固定夹具项。
 //!
-//! 出图 / 更新金图（**必须带 `-- --ignored`**：十测试已标 `#[ignore]`，
+//! 出图 / 更新金图（**必须带 `-- --ignored`**：十八测试已标 `#[ignore]`，
 //! 不加则不会执行）：
 //! `UPDATE_SNAPSHOTS=1 cargo test -p dd-gui --lib snapshot -- --ignored`；
 //! 快照文件在 `crates/dd-gui/tests/snapshots/`（kittest 默认位置）。
@@ -117,6 +117,37 @@ fn snapshot_app_with(
     app
 }
 
+/// 金图 16（loading_dark）专用夹具：**不**投递聚合结果，并保留发送端，
+/// 让 channel 始终「连接但空」——`poll_aggregate` 不会走 Disconnected 兜底，
+/// 首帧稳定停在「聚合中 + 零项」骨架态。动画关闭 → 骨架时间固定为 0。
+fn snapshot_app_loading(theme: ThemePref) -> crate::app::PaletteApp {
+    use dd_host::cache::ColdStartTimer;
+
+    let settings = Settings {
+        theme,
+        open_view: crate::settings::OpenView::All,
+        ui_animations: false,
+        ..Settings::default()
+    };
+    let (_ttx, tray_rx) = mpsc::channel::<TrayEvent>();
+    let (atx, agg_rx) = mpsc::channel::<crate::app::aggregate_job::AggregateEvent>();
+    // 泄漏发送端（测试进程级）：断开会让聚合通道判 Disconnected 并停加载态。
+    std::mem::forget(atx);
+    let mut app = crate::app::PaletteApp::new(
+        crate::hotkey::HotkeyThread::dummy(),
+        tray_rx,
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        agg_rx,
+        ColdStartTimer::new(),
+        None,
+        settings,
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    );
+    app.window.visible = true;
+    app.pool.aggregating = true;
+    app
+}
+
 /// 金图生成时的产品版本（金图正典 = 2026-10-31 R9 于 CI runner 重生成，
 /// 当时版本 0.2.1）。钉扎后**发版 bump 不再触发 settings_appearance 金图
 /// 漂移**（v0.3.0 发版实测：版本徽标换字导致 34 px 失配）。
@@ -144,7 +175,10 @@ fn snapshot_harness(
         .with_theme(theme)
         .with_pixels_per_point(1.0)
         .wgpu()
-        .build_eframe(move |_cc| {
+        .build_eframe(move |cc| {
+            // T-01：注册 semibold 别名并置 ready，让金图覆盖命名族布局
+            // （默认字体无 CJK，但仍验证字体族绑定与行高/字距逻辑）。
+            crate::platform::install_test_fonts(&cc.egui_ctx, true);
             snapshot_app_with(
                 match theme {
                     egui::Theme::Light => ThemePref::Light,
@@ -179,6 +213,32 @@ fn snapshot_empty_query_light() {
     harness.run();
     assert_eq!(harness.state().view.stack.root().list.visible_count(), 2);
     harness.snapshot("empty_query_light");
+}
+
+/// 金图 16：首屏聚合 Loading（Spinner 24/2/1.5s + 3 条骨架行）——
+/// 回归 C 批 Loading 几何；`ui_animations=false` 下骨架静态（time=0）。
+#[test]
+#[ignore = "需 GPU/wgpu 适配器，由 CI snapshot job 显式运行（-- --ignored）"]
+fn snapshot_loading_dark() {
+    let _ = PINNED_UI_VERSION.set(SNAPSHOT_UI_VERSION);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(SNAPSHOT_SIZE)
+        .with_theme(egui::Theme::Dark)
+        .with_pixels_per_point(1.0)
+        .wgpu()
+        .build_eframe(|cc| {
+            crate::platform::install_test_fonts(&cc.egui_ctx, true);
+            snapshot_app_loading(ThemePref::Dark)
+        });
+    // 聚合在途 = 每帧 request_repaint（mod.rs），`run()` 会因持续重绘超步数
+    // 上限；用固定两帧步进（骨架在动效关闭下是静态的，帧数不影响像素）。
+    harness.run_steps(2);
+    assert!(
+        harness.state().pool.aggregating,
+        "空通道应保持聚合中（未走 Disconnected 兜底）"
+    );
+    assert_eq!(harness.state().view.stack.root().list.visible_count(), 0);
+    harness.snapshot("loading_dark");
 }
 
 /// 5 条结果夹具（金图 3 / 6 用）：标题 ASCII、id 互异（重复 widget ID 会在
@@ -250,6 +310,57 @@ fn snapshot_settings_appearance() {
     harness.snapshot("settings_appearance");
 }
 
+/// 设置页指定栏目的快照夹具（§7.2 新增三张：常规 / 搜索 / 扩展）。
+fn settings_page_harness(
+    cat: crate::ui::settings_view::SettingsCategory,
+) -> egui_kittest::Harness<'static, crate::app::PaletteApp> {
+    snapshot_harness(egui::Theme::Dark, fixture_items(), move |app| {
+        let mut page = crate::navigation::PageState::root(Vec::new());
+        page.is_settings = true;
+        app.view.stack.push(page);
+        app.draft.settings_category = cat;
+    })
+}
+
+/// 金图 11：设置-常规页（打开视图 radio 卡 / 热键卡 / 自启占位 / 片段与自定义命令）。
+#[test]
+#[ignore = "需 GPU/wgpu 适配器，由 CI snapshot job 显式运行（-- --ignored）"]
+fn snapshot_settings_general() {
+    let mut harness = settings_page_harness(crate::ui::settings_view::SettingsCategory::General);
+    harness.run();
+    assert_eq!(
+        harness.state().draft.settings_category,
+        crate::ui::settings_view::SettingsCategory::General
+    );
+    harness.snapshot("settings_general");
+}
+
+/// 金图 12：设置-搜索页（搜索引擎卡：默认引擎行 / URL 模板输入 / 添加与重置）。
+#[test]
+#[ignore = "需 GPU/wgpu 适配器，由 CI snapshot job 显式运行（-- --ignored）"]
+fn snapshot_settings_search() {
+    let mut harness = settings_page_harness(crate::ui::settings_view::SettingsCategory::Search);
+    harness.run();
+    assert_eq!(
+        harness.state().draft.settings_category,
+        crate::ui::settings_view::SettingsCategory::Search
+    );
+    harness.snapshot("settings_search");
+}
+
+/// 金图 13：设置-扩展页（来源标识 / 信任状态 / 只读面板；夹具无扩展 → 空列表卡）。
+#[test]
+#[ignore = "需 GPU/wgpu 适配器，由 CI snapshot job 显式运行（-- --ignored）"]
+fn snapshot_settings_extensions() {
+    let mut harness = settings_page_harness(crate::ui::settings_view::SettingsCategory::Extensions);
+    harness.run();
+    assert_eq!(
+        harness.state().draft.settings_category,
+        crate::ui::settings_view::SettingsCategory::Extensions
+    );
+    harness.snapshot("settings_extensions");
+}
+
 /// 金图 6：右键菜单（锚定首行、锚点固定窗口坐标）——回归菜单卡片的
 /// 分层 / 行排布 / 分隔线 / 快捷键右对齐。
 #[test]
@@ -292,6 +403,48 @@ fn snapshot_ctx_menu() {
     });
     harness.run();
     harness.snapshot("ctx_menu");
+}
+
+/// 金图 14：严重确认框（危险主按钮 / 两段说明 / 焦点环 / 遮罩）——
+/// 回归 Dialog 600·24 几何与按钮排布。
+#[test]
+#[ignore = "需 GPU/wgpu 适配器，由 CI snapshot job 显式运行（-- --ignored）"]
+fn snapshot_confirm_critical() {
+    use crate::app::toast_state::ConfirmDialog;
+    use crate::result::PendingConfirm;
+    use dd_protocol::model::Sender;
+
+    let mut harness = snapshot_harness(egui::Theme::Dark, fixture_items(), |app| {
+        app.overlay.confirm = Some(ConfirmDialog {
+            ext_id: "com.ddrun.calc".to_string(),
+            title: "Delete profile".to_string(),
+            description: "This removes the saved profile and cannot be undone.".to_string(),
+            confirm_label: "Delete".to_string(),
+            is_critical: true,
+            pending: PendingConfirm {
+                command_id: "delete-profile".to_string(),
+                sender: Sender::TopLevel,
+                context: None,
+            },
+            focus_return: None,
+        });
+    });
+    harness.run();
+    assert!(harness.state().overlay.confirm.is_some());
+    harness.snapshot("confirm_critical");
+}
+
+/// 金图 15：Error Toast（右下 292 宽 / 关闭按钮 / shadow8）——回归 C 批
+/// Toast 重写后的几何与意图色。
+#[test]
+#[ignore = "需 GPU/wgpu 适配器，由 CI snapshot job 显式运行（-- --ignored）"]
+fn snapshot_toast_error() {
+    let mut harness = snapshot_harness(egui::Theme::Dark, fixture_items(), |app| {
+        app.show_error_toast("Command failed: access denied");
+    });
+    harness.run();
+    assert!(harness.state().overlay.toast.is_some());
+    harness.snapshot("toast_error");
 }
 
 /// 金图 7：`?` 速查页（定位到文件搜索导航键，覆盖 Ctrl+Backspace / Right
@@ -422,4 +575,81 @@ fn snapshot_n19_invalid_direct_marker() {
     harness.run();
     assert_eq!(harness.state().view.stack.root().list.visible_count(), 2);
     harness.snapshot("n19_invalid_direct_marker");
+}
+
+/// A-06 金图夹具：经典「高对比度黑」系统色（黑底白字 + 青高亮，与
+/// `theme::palette` 的 WCAG 单测同源）。`button_face` 取真实 HC 的纯黑面——
+/// HC 下 hover/选中不靠底色区分，靠左侧 `highlight` 指示条。
+fn hc_black() -> crate::theme::HcColors {
+    crate::theme::HcColors {
+        window: egui::Color32::from_rgb(0x00, 0x00, 0x00),
+        window_text: egui::Color32::from_rgb(0xff, 0xff, 0xff),
+        highlight: egui::Color32::from_rgb(0x1a, 0xeb, 0xff),
+        highlight_text: egui::Color32::from_rgb(0x00, 0x00, 0x00),
+        button_face: egui::Color32::from_rgb(0x00, 0x00, 0x00),
+        gray_text: egui::Color32::from_rgb(0x3f, 0xf2, 0x3f),
+    }
+}
+
+/// 「高对比度白」夹具（白底黑字 + 深蓝高亮 + 灰面），覆盖 `is_light` 分支。
+fn hc_white() -> crate::theme::HcColors {
+    crate::theme::HcColors {
+        window: egui::Color32::from_rgb(0xff, 0xff, 0xff),
+        window_text: egui::Color32::from_rgb(0x00, 0x00, 0x00),
+        highlight: egui::Color32::from_rgb(0x00, 0x00, 0x9f),
+        highlight_text: egui::Color32::from_rgb(0xff, 0xff, 0xff),
+        button_face: egui::Color32::from_rgb(0xc0, 0xc0, 0xc0),
+        gray_text: egui::Color32::from_rgb(0x6d, 0x6d, 0x6d),
+    }
+}
+
+/// 金图 17：高对比度（HC）黑方案的根页（A-06 收尾）——回归 HC 色板映射：
+/// 面板/卡片同 `window` 底、全部文本 `windowText`、选中行靠左侧青色指示条、
+/// 焦点/强调 `highlight`、Toast 在 HC 下补 1px 描边。
+///
+/// HC 覆盖走**线程本地**测试钩子（`theme::with_test_high_contrast`），
+/// 不用进程级 `set_high_contrast`：金图并行执行时后者会污染其他图。
+#[test]
+#[ignore = "需 GPU/wgpu 适配器，由 CI snapshot job 显式运行（-- --ignored）"]
+fn snapshot_high_contrast_root() {
+    let hc = hc_black();
+    crate::theme::with_test_high_contrast(Some(hc), || {
+        assert_eq!(crate::theme::Palette::of(true).panel, hc.window);
+        let mut harness = snapshot_harness(egui::Theme::Dark, fixture_results(), |app| {
+            app.show_error_toast("Command failed: access denied");
+        });
+        harness.run();
+        assert_eq!(harness.state().view.stack.root().list.visible_count(), 5);
+        harness.state_mut().view.stack.root_mut().list.move_down();
+        harness.run();
+        assert_eq!(
+            harness.state().view.stack.root().list.selected_index(),
+            Some(1)
+        );
+        harness.snapshot("high_contrast_root");
+    });
+}
+
+/// 金图 18：高对比度（HC）白方案的设置-常规页——覆盖 `is_light` 分支：
+/// 白底黑字、深蓝高亮、卡片与面板同底靠 `windowText` 描边分层、导航选中
+/// 仍由指示条承担；同时验证 HC 覆盖在亮色 egui 主题下不产生低对比文字。
+#[test]
+#[ignore = "需 GPU/wgpu 适配器，由 CI snapshot job 显式运行（-- --ignored）"]
+fn snapshot_high_contrast_settings() {
+    let hc = hc_white();
+    crate::theme::with_test_high_contrast(Some(hc), || {
+        assert_eq!(crate::theme::Palette::of(false).panel, hc.window);
+        let mut harness = snapshot_harness(egui::Theme::Light, fixture_items(), |app| {
+            let mut page = crate::navigation::PageState::root(Vec::new());
+            page.is_settings = true;
+            app.view.stack.push(page);
+            app.draft.settings_category = crate::ui::settings_view::SettingsCategory::General;
+        });
+        harness.run();
+        assert_eq!(
+            harness.state().draft.settings_category,
+            crate::ui::settings_view::SettingsCategory::General
+        );
+        harness.snapshot("high_contrast_settings");
+    });
 }

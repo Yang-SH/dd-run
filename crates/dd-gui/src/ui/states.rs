@@ -32,10 +32,10 @@ pub(crate) fn draw_empty_state(
     desc: Option<&str>,
 ) {
     ui.vertical_centered(|ui| {
-        ui.add_space(34.0);
+        ui.add_space(theme::EMPTY_TOP);
         ui.label(
             egui::RichText::new(SEARCH_GLYPH.to_string())
-                .size(32.0)
+                .size(theme::EMPTY_ICON)
                 .color(p.text3),
         );
         ui.add_space(10.0);
@@ -44,7 +44,12 @@ pub(crate) fn draw_empty_state(
         ui.label(crate::theme::semibold_title(title, 16.0).color(p.text));
         if let Some(desc) = desc {
             ui.add_space(2.0);
-            ui.label(egui::RichText::new(desc).size(12.0).color(p.text3));
+            ui.label(
+                egui::RichText::new(desc)
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.text3),
+            );
         }
     });
 }
@@ -67,12 +72,13 @@ pub(crate) fn lerp_color(a: egui::Color32, b: egui::Color32, s: f32) -> egui::Co
     egui::Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
 }
 
-/// shimmer 颜色：bg3（input_fill）↔ bg2（panel_2）按 1.4s 周期平滑往返
-/// （§07.2「底色 bg3 ↔ bg2」）。`time` 秒。
+/// shimmer 颜色：Fluent stencil1 ↔ stencil2 按 1.4s 周期平滑往返（C-02）。
+/// 暗色两端均比画布亮、亮色两端比画布灰——骨架在两种主题下都有可见差。
+/// `time` 秒。
 pub(crate) fn shimmer_color(p: &theme::Palette, time: f64) -> egui::Color32 {
     let t = (time % 1.4) / 1.4;
     let s = (0.5 - 0.5 * (std::f64::consts::TAU * t).cos()) as f32;
-    lerp_color(p.input_fill, p.panel_2, s)
+    lerp_color(p.stencil1, p.stencil2, s)
 }
 
 /// Loading 态（§07.2）：Spinner（22×22、环宽 2.5px、accent 旋转弧 +
@@ -91,19 +97,27 @@ pub(crate) fn draw_loading_state(
     time: f64,
     m: theme::ListMetrics,
 ) {
-    // ── Spinner + 文案（`.loading`：居中、gap 12） ──
+    // ── Spinner + 文案（`.loading`：居中、gap 12；S-11：24/2/1.5s） ──
     ui.vertical_centered(|ui| {
-        ui.add_space(26.0);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+        ui.add_space(theme::LOADING_TOP);
+        let size = theme::SPINNER_SIZE;
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
         let center = rect.center();
-        let radius = 11.0 - 2.5 / 2.0; // 环中径（外径 22/2 - 环宽一半）
-                                       // 底环：accent-soft 全圆
-        ui.painter()
-            .circle_stroke(center, radius, egui::Stroke::new(2.5, accent_soft(dark, p)));
-        // 旋转弧：accent，90° 扇段，0.9s/圈（CSS @keyframes spin）
-        let a0 = (time % 0.9) / 0.9 * std::f64::consts::TAU;
-        let arc = std::f64::consts::FRAC_PI_2;
-        const SEGS: usize = 20;
+        let stroke = theme::SPINNER_STROKE;
+        let radius = size / 2.0 - stroke / 2.0; // 环中径
+                                                // 底环：accent-soft 全圆
+        ui.painter().circle_stroke(
+            center,
+            radius,
+            egui::Stroke::new(stroke, accent_soft(dark, p)),
+        );
+        // 旋转弧：1.5s/圈 + 弧长 30°–255° 呼吸（S-11，平滑往返）
+        let t = (time % theme::SPINNER_PERIOD as f64) / theme::SPINNER_PERIOD as f64;
+        let a0 = t * std::f64::consts::TAU;
+        let breathe = 0.5 - 0.5 * (std::f64::consts::TAU * t).cos();
+        let deg = |d: f64| d.to_radians();
+        let arc = deg(30.0) + (deg(255.0) - deg(30.0)) * breathe;
+        const SEGS: usize = 24;
         let pts: Vec<egui::Pos2> = (0..=SEGS)
             .map(|i| {
                 let a = a0 + arc * i as f64 / SEGS as f64;
@@ -115,12 +129,13 @@ pub(crate) fn draw_loading_state(
             .collect();
         ui.painter().add(egui::Shape::line(
             pts,
-            egui::Stroke::new(2.5, p.accent_stroke),
+            egui::Stroke::new(stroke, p.accent_stroke),
         ));
         ui.add_space(12.0);
         ui.label(
             egui::RichText::new(crate::text::t(lang, "panel.loading"))
-                .size(theme::FOOTER_FONT)
+                .size(14.0)
+                .line_height(Some(20.0))
                 .color(p.text3),
         );
     });
@@ -172,20 +187,26 @@ mod tests {
     }
 
     #[test]
-    fn shimmer_color_oscillates_between_bg3_and_bg2() {
-        let p = theme::Palette::dark();
-        assert_eq!(
-            shimmer_color(&p, 0.0),
-            p.input_fill,
-            "t=0 → bg3（input_fill）"
-        );
-        assert_eq!(
-            shimmer_color(&p, 0.7),
-            p.panel_2,
-            "t=半周期 → bg2（panel_2）"
-        );
-        let mid = shimmer_color(&p, 0.35);
-        assert_ne!(mid, p.input_fill, "中间相位 ≠ 两端色");
-        assert_ne!(mid, p.panel_2, "中间相位 ≠ 两端色");
+    fn shimmer_color_oscillates_between_stencil_tokens() {
+        // C-02：骨架 shimmer = stencil1 ↔ stencil2（Fluent colorNeutralStencil）。
+        for dark in [true, false] {
+            let p = theme::Palette::of(dark);
+            assert_eq!(shimmer_color(&p, 0.0), p.stencil1, "t=0 → stencil1（亮端）");
+            assert_eq!(
+                shimmer_color(&p, 0.7),
+                p.stencil2,
+                "t=半周期 → stencil2（暗端）"
+            );
+            let mid = shimmer_color(&p, 0.35);
+            assert_ne!(mid, p.stencil1, "中间相位 ≠ 两端色");
+            assert_ne!(mid, p.stencil2, "中间相位 ≠ 两端色");
+        }
+        // 验收：暗色骨架比画布亮；亮色骨架比画布灰（可见差）。
+        let d = theme::Palette::dark();
+        assert_ne!(d.stencil1, d.panel, "暗色 stencil1 应区别于画布");
+        assert_ne!(d.stencil2, d.panel, "暗色 stencil2 应区别于画布");
+        let l = theme::Palette::light();
+        assert_ne!(l.stencil1, l.panel, "亮色 stencil1 应区别于画布");
+        assert_ne!(l.stencil2, l.panel, "亮色 stencil2 应区别于画布");
     }
 }

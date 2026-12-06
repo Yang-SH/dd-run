@@ -223,12 +223,15 @@ pub(crate) fn draw_icon_cell(ui: &mut egui::Ui, icon: Option<&IconView>, m: them
         ui.allocate_exact_size(egui::vec2(m.icon_cell, m.icon_cell), egui::Sense::hover());
     match icon {
         None | Some(IconView::Empty) => {
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                PLACEHOLDER_GLYPH.to_string(),
-                egui::FontId::proportional(m.glyph_pt),
-                p.text4,
+            // I-05：无图标占位 = 20px 圆角方框描边（text4），不再用 E7C3
+            // 文档 glyph 冒充图标。
+            let s = 20.0;
+            let box_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(s, s));
+            ui.painter().rect_stroke(
+                box_rect,
+                egui::CornerRadius::same(4),
+                egui::Stroke::new(1.0, p.text4),
+                egui::StrokeKind::Inside,
             );
         }
         Some(IconView::Glyph { text }) => {

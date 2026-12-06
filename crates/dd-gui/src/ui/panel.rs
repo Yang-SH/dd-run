@@ -31,7 +31,26 @@ pub(crate) const QUERY_BOX_ID_STR: &str = "query_box";
 impl PaletteApp {
     // ── 渲染 ─────────────────────────────────────────────────
 
+    /// A-07：界面动效开关 **且** 系统未开启「减少动画」时才播放动效。
+    fn animations_enabled(&self) -> bool {
+        self.draft.settings.ui_animations && crate::platform::system_animations_enabled()
+    }
+
     pub(crate) fn draw_panel(&mut self, ui: &mut egui::Ui) {
+        // A-6/A-05：热键捕获框关闭后的焦点归还（目标已消失 → 搜索框）。
+        if let Some(target) = self.hotkeys.focus_restore.take() {
+            let id = if ui.ctx().read_response(target).is_some() {
+                target
+            } else {
+                egui::Id::new(QUERY_BOX_ID_STR)
+            };
+            ui.ctx().memory_mut(|m| m.request_focus(id));
+        }
+        // A-6/A-05：确认框/热键捕获期间背景整体禁用——不可聚焦、不显示
+        // hover（模态层由遮罩设置，另行阻断命中测试）。
+        if self.overlay.confirm.is_some() || self.hotkeys.hotkey_capturing {
+            ui.disable();
+        }
         // 底部固定栏：源状态 + 键位提示（始终贴窗口底，不受中央列表高度影响；
         // 解决 M3 实测"列表长时把页脚挤出 460px 窗口"——之前把它们放进
         // CentralPanel 内的 ScrollArea 之后，长列表时整个 footer 块被推到
@@ -158,18 +177,18 @@ impl PaletteApp {
                 );
                 let mut search_rect = row_rect;
                 if is_nested {
-                    // 返回按钮：28×28 子区垂直居中（与设置页顶行同构，
+                    // 返回按钮：32×32 子区垂直居中（G-11，与设置页顶行同构，
                     // `draw_back_btn` 恰好填满子区）
                     let back_rect = egui::Rect::from_min_size(
-                        egui::pos2(row_rect.min.x, row_rect.center().y - 14.0),
-                        egui::vec2(28.0, 28.0),
+                        egui::pos2(row_rect.min.x, row_rect.center().y - theme::BACK_SIZE / 2.0),
+                        egui::vec2(theme::BACK_SIZE, theme::BACK_SIZE),
                     );
                     let mut back_ui = ui.new_child(
                         egui::UiBuilder::new()
                             .max_rect(back_rect)
                             .layout(egui::Layout::left_to_right(egui::Align::Min)),
                     );
-                    go_back_clicked = draw_back_btn(&mut back_ui, &p);
+                    go_back_clicked = draw_back_btn(&mut back_ui, &p, self.tr("ui.tooltip.back"));
                     search_rect.min.x = back_rect.right() + 8.0;
                 }
                 let mut query = self.view.stack.current().list.query().to_owned();
@@ -190,12 +209,14 @@ impl PaletteApp {
                         .max_rect(search_rect)
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 );
+                let animations = self.animations_enabled();
                 let resp = draw_searchbar(
                     search_ui,
                     &mut query,
                     &placeholder,
                     page_busy,
-                    self.draft.settings.ui_animations,
+                    animations,
+                    self.window.backdrop_active,
                 );
                 let query_changed = query != prev_query; // v3.3：渲染后变化检测（set_query 会 move query）
                 {
@@ -271,12 +292,17 @@ impl PaletteApp {
                     // 旧纯文本占位「正在加载扩展…」（2026-09-05 真机核对不一致）。
                     // 动画驱动：egui 按需重绘，加载期间 ~30fps 轮询重绘。
                     let dark = ui.visuals().dark_mode;
-                    let time = ui.ctx().time();
+                    // A-07：系统「减少动画」/界面动效关闭 → 骨架静态（time=0），
+                    // 且不再按 30fps 轮询重绘。
+                    let animations = self.animations_enabled();
+                    let time = if animations { ui.ctx().time() } else { 0.0 };
                     // F2：骨架行与结果行同源密度（与 draw_list 内一致）
                     let metrics = theme::ListMetrics::of(self.draft.settings.density);
                     draw_loading_state(ui, self.view.lang_effective, &p, dark, time, metrics);
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(33));
+                    if animations {
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(33));
+                    }
                 } else {
                     self.draw_list(ui);
                 }
@@ -353,8 +379,9 @@ impl PaletteApp {
         // C 组批次 C1（§07.1）：嵌套页页脚右端常驻 ext_id 徽标——键位图例
         // 整体左移 chip 宽 + 间距让位。
         let page = self.view.stack.current();
+        // T-11：徽标渲染已改 semibold 10，测宽必须同源（否则 chip 被裁）。
         let ext_chip_w = if page.page_id.is_some() && !page.is_settings {
-            text_width(ui, &page.ext_id, egui::FontId::monospace(10.0)) + 16.0
+            text_width(ui, &page.ext_id, theme::semibold(10.0)) + 16.0
         } else {
             0.0
         };
@@ -403,7 +430,7 @@ impl PaletteApp {
                 .max_rect(gear_rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Min)),
         );
-        let clicked = draw_settings_gear(&mut gear_ui, &p);
+        let clicked = draw_settings_gear(&mut gear_ui, &p, self.tr("ui.tooltip.settings"));
 
         // 左 2：上下文动作文本（16px 高子区，首控件垂直居中无漂移；`Label::truncate`
         // 让超宽文本在左块边界处省略号截断，不溢出盖到右侧键位区）。
@@ -513,10 +540,14 @@ impl PaletteApp {
             // C 组批次 C2（§07.2）：Spinner + 3 条骨架行替换纯文本；
             // 动画驱动：egui 按需重绘，加载期间 ~30fps 轮询重绘。
             let dark = ui.visuals().dark_mode;
-            let time = ui.ctx().time();
+            // A-07：同首屏骨架——系统减少动画时静态展示。
+            let animations = self.animations_enabled();
+            let time = if animations { ui.ctx().time() } else { 0.0 };
             draw_loading_state(ui, self.view.lang_effective, &p, dark, time, metrics);
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(33));
+            if animations {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(33));
+            }
             return;
         }
         if let Some(empty) = empty {
@@ -578,11 +609,13 @@ impl PaletteApp {
         // v4.17a：鼠标自唤起后**尚未活动过**时抑制 hover 视觉。指针可能恰好停
         // 在结果行上（唤起前的残留位置），此时画 hover 会让用户以为"那行被选中了"，
         // 而实际选中是第一项（键盘流）。一旦鼠标真正动过即恢复常驻 hover。
-        let hover_visual = self
-            .window
-            .mouse_hide
-            .as_ref()
-            .is_none_or(|s| s.pointer_engaged());
+        // A-6/A-05：模态/捕获期间背景 ui 已 disable，行 hover 一并关闭。
+        let hover_visual = ui.is_enabled()
+            && self
+                .window
+                .mouse_hide
+                .as_ref()
+                .is_none_or(|s| s.pointer_engaged());
         let mut scroll_area = egui::ScrollArea::vertical();
         if reset_scroll_instant {
             scroll_area = scroll_area.vertical_scroll_offset(0.0);
@@ -632,6 +665,8 @@ impl PaletteApp {
                                 // N6：Root 列表的标题命中下标（空查询/嵌套页/fallback
                                 // 恒空切片；嵌套页本就走 passthrough 无本地模糊）。
                                 self.view.stack.current().list.title_highlight(*idx),
+                                // A-4：键盘导航可见性（选中行焦点环；不抢搜索框焦点）。
+                                self.window.keyboard_nav_visible,
                             );
                             row_rects.push((*idx, resp.rect));
                             if Some(*idx) == selected {
@@ -693,6 +728,7 @@ impl PaletteApp {
             self.view.stack.current_mut().list.set_selected(idx);
             self.window.last_hovered_index = Some(idx);
             self.window.scroll_follow = false;
+            self.window.keyboard_nav_visible = false; // A-4：指针驱动 → 收焦点环
             ui.ctx().request_repaint();
         }
         if let Some(idx) = clicked {
@@ -700,13 +736,15 @@ impl PaletteApp {
             self.confirm_selected(ui.ctx());
             self.window.last_hovered_index = clicked; // 点击位置即新的 hover 基准
             self.window.scroll_follow = false; // 鼠标驱动选中：不滚动跟随
+            self.window.keyboard_nav_visible = false; // A-4：指针驱动 → 收焦点环
         } else if pointer_moved && hovered != last_hovered {
             if let Some(idx) = hovered {
                 if self.view.stack.current_mut().list.set_selected(idx) {
-                    // 选中确实变化：滚随关闭 + **强制下一帧重绘**。
-                    // egui 按需重绘——选中在帧末回写、高亮下一帧才绘制，
-                    // 鼠标停下后没有新输入事件就不会再有下一帧，
-                    // 高亮会「卡」在旧行直到再动鼠标。
+                    self.window.keyboard_nav_visible = false; // A-4：指针驱动 → 收焦点环
+                                                              // 选中确实变化：滚随关闭 + **强制下一帧重绘**。
+                                                              // egui 按需重绘——选中在帧末回写、高亮下一帧才绘制，
+                                                              // 鼠标停下后没有新输入事件就不会再有下一帧，
+                                                              // 高亮会「卡」在旧行直到再动鼠标。
                     self.window.scroll_follow = false;
                     ui.ctx().request_repaint();
                 }
@@ -733,6 +771,7 @@ impl PaletteApp {
                 self.view.stack.current_mut().list.set_selected(idx);
                 self.window.last_hovered_index = Some(idx);
                 self.window.scroll_follow = false;
+                self.window.keyboard_nav_visible = false; // A-4：指针驱动 → 收焦点环
                 self.open_ctx_menu(
                     idx,
                     &item,
@@ -771,6 +810,7 @@ pub(crate) fn draw_searchbar(
     placeholder: &str,
     busy: bool,
     animations: bool,
+    glass: bool,
 ) -> egui::Response {
     let p = theme::Palette::of(ui.visuals().dark_mode);
 
@@ -782,11 +822,9 @@ pub(crate) fn draw_searchbar(
         egui::Sense::hover(),
     );
 
-    // 2) filled-darker 外观（D17）：底色 = input_fill alpha=64（亚克力下通透，
-    //    让桌面 / panel 底色透出来——避免输入框在玻璃背景上"贴一块"的割裂感）；
-    //    圆角 4、**无边框**——Fluent 三种外观互斥，与原 1px 全边框 + 2px 底边
-    //    混合形态不并存。input_fill 在其他场景（shimmer 加载态等）仍为实色，
-    //    此处仅本地半透，不污染 theme。
+    // 2) filled-darker 外观（D17）：无材质时用**不透明** input_fill（C-10：否
+    //    则输入框与 panel 同灰、边界消失）；材质生效时才用 alpha=64 的通透底，
+    //    让桌面 / 材质透出来。圆角 4、**无边框**——Fluent 三种外观互斥。
     let radius = egui::CornerRadius::same(theme::SEARCHBAR_RADIUS);
     let input_fill_glass = egui::Color32::from_rgba_unmultiplied(
         p.input_fill.r(),
@@ -794,7 +832,15 @@ pub(crate) fn draw_searchbar(
         p.input_fill.b(),
         64,
     );
-    ui.painter().rect_filled(rect, radius, input_fill_glass);
+    ui.painter().rect_filled(
+        rect,
+        radius,
+        if glass {
+            input_fill_glass
+        } else {
+            p.input_fill
+        },
+    );
 
     // 3) 在 40px 矩形内开 child Ui：左右各留 12px padding（设计稿 searchbar
     //    padding 0 12px），内容用 left_to_right + Align::Center 垂直居中。
@@ -808,10 +854,10 @@ pub(crate) fn draw_searchbar(
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
 
-    // 4) glyph 前缀（设计稿 01：text-2 16px；与输入框间距 = `.searchbar` gap 8px）
+    // 4) glyph 前缀（S-06：20px text-2；与输入框间距 = `.searchbar` gap 8px）
     content_ui.label(
         egui::RichText::new(SEARCH_GLYPH.to_string())
-            .size(16.0)
+            .size(20.0)
             .color(p.text2),
     );
     content_ui.add_space(8.0);
@@ -824,7 +870,7 @@ pub(crate) fn draw_searchbar(
             // N20：稳定 id——page_keys 的 Ctrl+↑/↓ 回填需读光标在行首判定。
             .id(egui::Id::new(QUERY_BOX_ID_STR))
             .frame(egui::Frame::new()) // 空 Frame：无底无边框，外观由外层 Frame 承担
-            .hint_text(egui::RichText::new(placeholder).color(p.text3))
+            .hint_text(egui::RichText::new(placeholder).color(p.text4))
             .desired_width(if busy {
                 (content_ui.available_width() - 16.0).max(40.0)
             } else {
@@ -832,6 +878,8 @@ pub(crate) fn draw_searchbar(
             })
             .font(egui::FontId::proportional(14.0)),
     );
+    // A-08：TextEdit 默认只带 hint text，UIA 侧读不到名称——补 label。
+    crate::ui::focus::a11y_name(&resp, placeholder);
 
     // 5.2) 补拉在飞 spinner（搜索框右端，Fluent 进度环语义）：仅在 busy 时
     // 绘制；egui Spinner 自带按需重绘（动画期 ~30fps，空闲不耗帧）。
@@ -845,7 +893,7 @@ pub(crate) fn draw_searchbar(
                 .max_rect(sp_rect)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        sp_ui.add(egui::Spinner::new().size(14.0).color(p.accent_stroke));
+        sp_ui.add(egui::Spinner::new().size(16.0).color(p.accent_stroke));
     }
 
     // 5.5) 中文输入法候选框位置修正：手动报告 IME 光标区域。
@@ -871,28 +919,41 @@ pub(crate) fn draw_searchbar(
         });
     }
 
-    // 6) 聚焦指示（filled-darker）：底部 2px accent_stroke 下划线；
-    //    B4：宽度 0→1 以 0.12s 过渡（`animate_value_with_time`，egui 按需
-    //    重绘只在过渡期生效，空闲无额外帧）。未聚焦且过渡结束后不画。
-    // T8（2026-09-20）：界面动效开关——关闭时直出终态（不驱动过渡与
-    // 过渡期重绘）。重新打开后动画从当前存储值续起（可接受）。
+    // 6) 聚焦指示（filled-darker）：输入框**底边** 2px accent_stroke，随底部
+    //    圆角；G-13：不再做 0→1 的独立胶囊条，仅以 0.05s 透明度过渡（F-07）。
+    // T8（2026-09-20）：界面动效开关——关闭时直出终态。
     let underline_target = if resp.has_focus() { 1.0 } else { 0.0 };
     let underline_t = if animations {
         ui.ctx().animate_value_with_time(
             egui::Id::new("dd-searchbar-focus-underline"),
             underline_target,
-            0.12,
+            theme::ULTRA_FAST,
         )
     } else {
         underline_target
     };
     if underline_t > 0.001 {
+        let a = (underline_t * f32::from(p.accent_stroke.a())).round() as u8;
+        let color = egui::Color32::from_rgba_unmultiplied(
+            p.accent_stroke.r(),
+            p.accent_stroke.g(),
+            p.accent_stroke.b(),
+            a,
+        );
         let bottom_bar = egui::Rect::from_min_max(
             egui::pos2(rect.left(), rect.bottom() - 2.0),
-            egui::pos2(rect.left() + rect.width() * underline_t, rect.bottom()),
+            egui::pos2(rect.right(), rect.bottom()),
         );
-        ui.painter()
-            .rect_filled(bottom_bar, egui::CornerRadius::same(2), p.accent_stroke);
+        ui.painter().rect_filled(
+            bottom_bar,
+            egui::CornerRadius {
+                nw: 0,
+                ne: 0,
+                sw: theme::SEARCHBAR_RADIUS,
+                se: theme::SEARCHBAR_RADIUS,
+            },
+            color,
+        );
     }
 
     resp

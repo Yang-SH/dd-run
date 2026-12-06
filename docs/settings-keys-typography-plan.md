@@ -1,6 +1,8 @@
 # 设置页「按键与交互」排版与控件字号统一优化方案
 
-> **状态**：**已落地**（K-T1~K-T4 ✅，2026-09-27；真机走查 V-1~V-7 收口——2026-10-07 用户批量确认通过） ｜ **版本**：v1.3 ｜ **最后更新**：2026-11-24
+> **状态**：**已落地**（K-T1~K-T4 ✅，2026-09-27；真机走查 V-1~V-7 收口——2026-10-07 用户批量确认通过） ｜ **版本**：v1.4 ｜ **最后更新**：2026-12-05
+>
+> **2026-12-05 口径更新**：本文 D42 的「控件 28/12 compact 档」已被 [`fluent2-ui-remediation-plan.md`](./fluent2-ui-remediation-plan.md) B 批（Fluent 2 整改）取代——控件回到 **32/14、语义 600**，`CONTROL_H=32` / `CONTROL_FONT_PT=14`；D42 仅保留历史决策价值，V-1 中依赖 28/12 的判据失效（以整改方案 §2.4 组件配方为准）。
 > **关联**：[settings_view.rs](../crates/dd-gui/src/ui/settings_view.rs) · [theme.rs](../crates/dd-gui/src/theme.rs) · [text.rs](../crates/dd-gui/src/text.rs) · [settings-personalization-plan.md](./settings-personalization-plan.md) · [icons-typography-plan.md](./icons-typography-plan.md) · [`cmdpal-ui-mockups.html`](./archive/cmdpal-ui-mockups.html)（设计稿权威） · [INDEX.md](./INDEX.md)
 
 ---

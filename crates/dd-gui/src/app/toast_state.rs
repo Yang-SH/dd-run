@@ -76,6 +76,8 @@ pub(crate) struct ConfirmDialog {
     pub(crate) is_critical: bool,
     /// 确认后重发 `invoke` 所需的原始请求。
     pub(crate) pending: PendingConfirm,
+    /// A-6/A-05：打开前持有焦点的控件（关闭后归还；目标消失则回落搜索框）。
+    pub(crate) focus_return: Option<egui::Id>,
 }
 
 impl PaletteApp {

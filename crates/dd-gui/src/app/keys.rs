@@ -276,6 +276,126 @@ mod tests {
         assert!(app.hotkeys.hotkey_pending.is_none());
     }
 
+    /// A-4（X-3）：Root 页 Tab 仍移动列表选中（既有语义零变化），并点亮
+    /// 列表键盘焦点环标记。
+    #[test]
+    fn root_tab_still_moves_selection() {
+        let mut app = crate::test_support::make_app();
+        let items = (0..3)
+            .map(|i| {
+                crate::test_support::item_with(
+                    "com.example.a",
+                    dd_protocol::model::CommandRef::Page {
+                        page_id: format!("sub{i}"),
+                    },
+                )
+            })
+            .collect();
+        *app.view.stack.root_mut() = PageState::root(items);
+        app.view.stack.current_mut().list.set_selected(0);
+        assert!(!app.window.keyboard_nav_visible);
+        let ctx = crate::test_support::ctx();
+        press_key(&ctx, egui::Key::Tab);
+        app.handle_keys(&ctx);
+        assert_eq!(
+            app.view.stack.current().list.selected_index(),
+            Some(1),
+            "Root Tab 应移动选中"
+        );
+        assert!(app.window.keyboard_nav_visible, "键盘导航应标记焦点环可见");
+        assert!(!key_in_queue(&ctx, egui::Key::Tab), "Root Tab 应被列表消费");
+    }
+
+    /// A-4（X-3）：设置页 Tab 不被 `handle_keys` 消费，留给 egui 焦点系统。
+    #[test]
+    fn settings_tab_not_consumed() {
+        let mut app = crate::test_support::make_app();
+        app.open_settings();
+        assert!(app.view.stack.current().is_settings);
+        let ctx = crate::test_support::ctx();
+        press_key(&ctx, egui::Key::Tab);
+        app.handle_keys(&ctx);
+        assert!(
+            key_in_queue(&ctx, egui::Key::Tab),
+            "设置页 Tab 必须留给 egui 焦点导航"
+        );
+    }
+
+    /// A-4：根页 `↓` 只移动列表选中、不抢搜索框焦点（键盘焦点环另行绘制）。
+    #[test]
+    fn root_arrow_keeps_search_focus() {
+        let mut app = crate::test_support::make_app();
+        let items = (0..3)
+            .map(|i| {
+                crate::test_support::item_with(
+                    "com.example.a",
+                    dd_protocol::model::CommandRef::Page {
+                        page_id: format!("sub{i}"),
+                    },
+                )
+            })
+            .collect();
+        *app.view.stack.root_mut() = PageState::root(items);
+        let ctx = crate::test_support::ctx();
+        let search_id = egui::Id::new(crate::ui::panel::QUERY_BOX_ID_STR);
+        ctx.memory_mut(|m| m.request_focus(search_id));
+        press_key(&ctx, egui::Key::ArrowDown);
+        app.handle_keys(&ctx);
+        assert_eq!(
+            ctx.memory(|m| m.focused()),
+            Some(search_id),
+            "↓ 后搜索框仍须持有输入焦点"
+        );
+        assert!(app.window.keyboard_nav_visible);
+    }
+
+    /// A-6/A-05：结束热键捕获时把打开前焦点转存为待归还目标，供
+    /// `draw_panel` 在下一帧 `request_focus`。
+    #[test]
+    fn end_hotkey_capture_returns_focus_target() {
+        let mut app = crate::test_support::make_app();
+        app.hotkeys.hotkey_capturing = true;
+        app.hotkeys.capture_focus_init = true;
+        let opener = egui::Id::new("settings-change-hotkey-btn");
+        app.hotkeys.capture_focus_return = Some(opener);
+        app.end_hotkey_capture();
+        assert!(!app.hotkeys.hotkey_capturing);
+        assert_eq!(
+            app.hotkeys.focus_restore,
+            Some(opener),
+            "焦点目标应转存待归还"
+        );
+        assert!(app.hotkeys.capture_focus_return.is_none());
+        assert!(!app.hotkeys.capture_focus_init, "下次捕获重新初始化");
+    }
+
+    fn press_key(ctx: &egui::Context, key: egui::Key) {
+        ctx.input_mut(|i| {
+            i.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+        });
+    }
+
+    fn key_in_queue(ctx: &egui::Context, key: egui::Key) -> bool {
+        ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key {
+                        key: k,
+                        pressed: true,
+                        ..
+                    } if *k == key
+                )
+            })
+        })
+    }
+
     #[test]
     fn p1_16_fallback_shift_escape_is_ignored() {
         let mut app = crate::test_support::make_app();

@@ -68,15 +68,22 @@ pub(crate) fn keys_width(ui: &egui::Ui, lang: Lang) -> f32 {
 /// 真机 2026-09-12 修订：`Response::hovered()` 在本应用上不生效（列表行
 /// 同款几何判定 [`Ui::rect_contains_pointer`] 已验证有效——两者同为 egui
 /// hover 链路，唯独后者工作），悬停/按下态改用几何判定。
+/// A-13：`label` = 可见名称（悬停/聚焦 tooltip，空串 = 无名称）。
 pub(crate) fn draw_icon_button(
     ui: &mut egui::Ui,
     p: &theme::Palette,
     size: f32,
     glyph: char,
     shrink: f32,
+    label: &str,
 ) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::click());
-    let hovered_now = ui.rect_contains_pointer(rect);
+    // A-08：有可见名称才建节点（A-13 口径同源）。
+    if !label.is_empty() {
+        crate::ui::focus::a11y_label(&resp, egui::WidgetType::Button, label);
+    }
+    // A-4：模态/禁用经 `hover_ok` 阻断。
+    let hovered_now = crate::ui::focus::hover_ok(ui, rect);
     if hovered_now {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -107,6 +114,13 @@ pub(crate) fn draw_icon_button(
         egui::FontId::proportional(theme::GEAR_FONT),
         fg,
     );
+    // A-4/A-01：焦点环（图标按钮的键盘入口走快捷键：齿轮 Ctrl+, / 返回 Esc）。
+    if resp.has_focus() {
+        crate::ui::focus::paint_focus_ring(ui.painter(), rect, egui::CornerRadius::same(4), p);
+    }
+    if !label.is_empty() {
+        show_fluent_tooltip(ui, &resp, label);
+    }
     resp.clicked()
 }
 
@@ -116,16 +130,83 @@ pub(crate) fn draw_icon_button(
 ///
 /// glyph 经图标字体渲染（`SegoeIcons.ttf` → `segmdl2.ttf` 已在字体回退链，
 /// 与列表行图标同链路）；键盘可达经 `Ctrl+,` 快捷键（批次 4.0 决策）。
-pub(crate) fn draw_settings_gear(ui: &mut egui::Ui, p: &theme::Palette) -> bool {
-    draw_icon_button(ui, p, theme::GEAR_SIZE, theme::GEAR_GLYPH, 0.0)
+///
+/// A-13：`label` = 可见名称（悬停/聚焦 tooltip），由调用方传已翻译文案。
+pub(crate) fn draw_settings_gear(ui: &mut egui::Ui, p: &theme::Palette, label: &str) -> bool {
+    draw_icon_button(ui, p, theme::GEAR_SIZE, theme::GEAR_GLYPH, 0.0, label)
 }
 
-/// 设置页顶行返回按钮（设计稿 §07.1 line 1121 + §08.1）：28×28 热区、
-/// ChevronLeft `\u{E72B}` 16px、hover 底内缩 2（视觉 24）。与
-/// [`draw_settings_gear`] 同链路（统一悬停语言与 token 取色）。
-/// 返回是否被点击。
-pub(crate) fn draw_back_btn(ui: &mut egui::Ui, p: &theme::Palette) -> bool {
-    draw_icon_button(ui, p, 28.0, '\u{E72B}', 2.0)
+/// 设置页顶行返回按钮（G-11/I-01）：32×32 热区、ChevronLeft `\u{E72B}`
+/// 20px 图标、hover 底内缩 2。与 [`draw_settings_gear`] 同链路。
+/// A-13：`label` = 可见名称。返回是否被点击。
+pub(crate) fn draw_back_btn(ui: &mut egui::Ui, p: &theme::Palette, label: &str) -> bool {
+    draw_icon_button(ui, p, theme::BACK_SIZE, '\u{E72B}', 2.0, label)
+}
+
+/// 按最大像素宽截断文本并补 `…`（G-05：菜单超 300 时的标签截断）。
+/// 逐字累加测量，菜单项数量级下开销可忽略；空文本原样返回。
+pub(crate) fn truncate_to_width(
+    ui: &egui::Ui,
+    text: &str,
+    font: egui::FontId,
+    max_w: f32,
+) -> String {
+    if text_width(ui, text, font.clone()) <= max_w {
+        return text.to_owned();
+    }
+    let ell = "…";
+    let ell_w = text_width(ui, ell, font.clone());
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut candidate = out.clone();
+        candidate.push(ch);
+        if text_width(ui, &candidate, font.clone()) + ell_w > max_w {
+            break;
+        }
+        out = candidate;
+    }
+    out.push('…');
+    out
+}
+
+/// S-05：Fluent Tooltip——r4 + 透明描边 + shadow8 + padding 11/11/6/4、
+/// 最大宽 240、12/16 文本。**不改全局 style**（menu_margin / window_corner_radius
+/// / popup_shadow 保持原样），避免波及其他 popup。
+///
+/// 触发条件：几何悬停（`rect_contains_pointer`，本应用 `hovered()` 链路已知
+/// 失效）或键盘焦点（A-12：标签类控件的键盘 tooltip）。
+pub(crate) fn show_fluent_tooltip(ui: &mut egui::Ui, resp: &egui::Response, text: &str) {
+    use egui::containers::{Popup, PopupKind};
+    let show = ui.rect_contains_pointer(resp.rect) || resp.has_focus();
+    if !show {
+        return;
+    }
+    let p = theme::Palette::of(ui.visuals().dark_mode);
+    Popup::from_response(resp)
+        .kind(PopupKind::Tooltip)
+        .gap(4.0)
+        .frame(
+            egui::Frame::new()
+                .fill(p.panel)
+                .stroke(egui::Stroke::NONE)
+                .corner_radius(egui::CornerRadius::same(4))
+                .shadow(theme::toast_shadow(ui.visuals().dark_mode))
+                .inner_margin(egui::Margin {
+                    left: 11,
+                    right: 11,
+                    top: 6,
+                    bottom: 4,
+                }),
+        )
+        .show(|ui| {
+            ui.set_max_width(240.0);
+            ui.label(
+                egui::RichText::new(text)
+                    .font(egui::FontId::proportional(12.0))
+                    .line_height(Some(16.0))
+                    .color(p.text),
+            );
+        });
 }
 
 // ── 现有页脚键位区 ────────────────────────────────────────────────
@@ -180,7 +261,7 @@ pub(crate) fn paint_keys_at(ui: &mut egui::Ui, lang: Lang, origin: egui::Pos2, p
 pub(crate) fn paint_keycap(ui: &mut egui::Ui, rect: egui::Rect, cap: &str, p: &theme::Palette) {
     let r = rect.shrink(0.5); // 给 1px 描边留位置
     ui.painter()
-        .rect_filled(r, egui::CornerRadius::same(theme::KEYCAP_RADIUS), p.card);
+        .rect_filled(r, egui::CornerRadius::same(theme::KEYCAP_RADIUS), p.panel);
     ui.painter().rect_stroke(
         r,
         egui::CornerRadius::same(theme::KEYCAP_RADIUS),

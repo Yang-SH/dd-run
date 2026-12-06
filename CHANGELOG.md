@@ -4,6 +4,52 @@
 
 ## [Unreleased]
 
+### A-08 / A-09 AccessKit 语义与 Toast live-region（2026-12-06）
+
+- **依赖**：启用 `eframe/accesskit`（依赖树 181→184：`accesskit_consumer` / `accesskit_windows` / `accesskit_winit`，均为 AccessKit 官方 MIT OR Apache-2.0；评审见 `docs/fluent2-a08-a09-accesskit-review.md`）。
+- **A-08 角色/名称/状态**：新增 `ui::focus::a11y_label` / `a11y_selected` 助手，为 13 类自绘控件补 `WidgetInfo`——结果行（`标题，类别` + 选中态）、设置导航、图标按钮、标准按钮三档、主题单选卡、密度/圆角 pill、复选框、下拉触发与选项、确认框按钮、右键菜单项；`draw_switch_fn` 与滑杆链路新增 `label` 入参，11 个开关与 4 个滑杆调用点接入行标题（滑杆附 `value`）。
+- **A-09 Toast live-region**：Toast 内建固定 id 节点，`Role::Alert` + `Live`（Error=Assertive，其余 Polite）+ 显式 `label`，消息变化即可播报，不依赖焦点。
+- **验证**：新增 `a11y_tests` 4 条语义树断言（CheckBox+`Toggled`、Button+label、Alert+`Live::Assertive`，`Harness::new_ui` 无 GPU）；`dd-gui --lib` **461 passed / 0 failed / 18 ignored**、clippy 零告警、fmt 零差异。
+- **真机 UIA**：结果行=Button（选中行 Toggle=On）、导航=Button（TogglePattern 可激活）、开关=CheckBox（6 项名称与状态正确）、滑杆=Slider（`不透明度` value=40）、下拉=ComboBox、设置按钮 InvokePattern 可打开。
+- **体积**：同源码仅切 feature 的 release A/B，`dd-run.exe` 9,384,960 → 9,710,592 B（+318 KiB / 约 0.31 MiB）。
+- **平台覆盖**：Linux / macOS 分别由 CI `build / test (linux, O6 gate)`、`build / test (macos, O6 gate)` 的 workspace 全目标构建编译（`accesskit_unix` / `accesskit_macos`）。
+- **遗留**：Narrator 人工听测未做（UIA 树已自动化覆盖）。
+
+### A-06 高对比度主题（2026-12-05 起，2026-12-06 收口）
+
+- **系统检测与配色**：新增 `platform/contrast.rs`，启动时经 `SPI_GETHIGHCONTRAST` 判定、`GetSysColor` 读取 `Window / WindowText / Highlight / HighlightText / ButtonFace / GrayText`（自带等价 `HIGHCONTRASTW` 布局，不扩大 windows-sys 特性面）；`Palette::high_contrast()` 用系统色重映射面板/卡片/输入底、全部文本层级、描边、焦点环、hover/选中面与 chip，success/danger 按窗口底亮度继承亮/暗基准板；`Palette::of` 在 HC 下忽略亮暗偏好。
+- **配套**：新增 `Palette::on_accent()`（常规白 / HC `highlightText`），接入确认框与热键框主按钮、开关拇指、复选框勾；Toast 在 HC 下补 1px `windowText` 描边（阴影不可见时保持层级可辨）。
+- **运行期热刷新**：HC 方案槽位改为可写（`RwLock`），`app::ui` 以 1Hz 轻量轮询（1 次 `SPI_GETHIGHCONTRAST` + 6 次 `GetSysColor`）检测系统开关切换，仅状态变化时重写全局并立即重绘；隐藏期不排程，显示首帧补检——不再需要重启。
+- **验证**：HC 黑/白两套代表色 × 正文/次级文本/描边/指示条/焦点环/选中行/禁用文本 WCAG 断言（正文 ≥7:1、描边 ≥4.5:1、图形 ≥3:1、highlight 对 ≥4.5:1）；方案可热替换/清除单测；`dd-gui --lib` **457 passed / 0 failed / 18 ignored**、fmt 零差异、clippy 零告警。**收口（2026-12-06）**：新增线程本地 HC 覆盖 `theme::with_test_high_contrast` 与两张 HC 金图（`high_contrast_root` / `high_contrast_settings`，本机自比通过）；真机开关走查通过——系统 HC 开启后主面板黑底白字/青色高亮可读，关闭后同一进程 ≤1 s 回到常规主题，系统 HC 设置（flags `0x7E`）已原样恢复。
+
+### Fluent 2 界面整改 C 批（P3，2026-12-05）
+
+- **几何收尾**：行/键帽圆角统一 r4（键帽 padding 5）；Toast 固定宽 292、右下 24px、r4/padding 12/bottom-end；确认框与热键框 padding 24、外宽 ≤552；导航项 40；空态图标 48 + 顶部 32、Loading 顶部 24；设置内容左右内缩 24、卡距 12；右键菜单宽 138–300（padding 6 / gap 4），超宽标签按可用宽截断并补「…」（快捷键优先保位）；搜索聚焦线改为输入框底边通栏 2px、随底部 r4，仅保留 50ms 透明度过渡。
+- **细节与小控件**：缺失图标占位改 20px 圆角方框描边（`text4`）；radio 圆点 16/内点 10；搜索图标 20、busy spinner 16；Loading Spinner 24px/2px/1.5s、弧长 30°–255° 呼吸、文案 14/20；徽标描边透明；输入/下拉/按钮默认底 `panel`、hover `row_hover`（设置 textbox 与搜索 URL 框同源）；滚动条静默 0 / 悬停 3 / 拖拽 6 的 overlay 语义。
+- **动效与交互语义**：新增 `theme::anim_bool` / `theme::entrance` / `theme::entrance_offset` 与全局动画开关（每帧按「界面动效设置 ∧ 系统减少动画」写入），菜单/确认框/热键框/Toast 入场 200ms 淡入 + 8px 滑入（缺席帧播种，动画关闭时直出）；按钮/开关/导航/radio/pill 的 hover 与选中用 100/200ms 颜色与位置插值；设置页可点控件统一手型光标（几何 hover 判定）；备份路径/引擎模板/扩展来源/命令目标等截断标签可 Tab 聚焦并显示完整 tooltip；齿轮/返回补可见名称 tooltip（`ui.tooltip.settings` / `ui.tooltip.back`）；设置页在 `ScrollArea` 之外新增只读 Banner（`set.readonly.banner`，四栏常显）。
+- **登记不做**：filled 图标（I-02）、Win10 MDL2 回落（I-04）、Emoji 兜底（I-06）、冷启动字体闪烁（I-07）、双层阴影（F-03）、卡片默认阴影（F-06）、Toast 动作/堆叠（S-17 余项）、Fluent ColorPicker（S-19）。
+- **验证**：`cargo test -p dd-gui --lib` **452 passed / 0 failed / 16 ignored**、`cargo clippy -p dd-gui --all-targets -- -D warnings` 零告警、`cargo fmt --all` 零差异；`cargo test --workspace` 仅 `dd-host --test roundtrip_builtins::builtin_top_level_commands_non_empty` 在本机 3s 超时（与 dd-gui 无依赖关系，单跑可复现，登记环境级 flaky）。金图：§7.2 六张新图（`settings_general` / `settings_search` / `settings_extensions` / `confirm_critical` / `toast_error` / `loading_dark`）已补夹具并本机逐张自比通过；既有 10 张待 CI snapshot job 正典重生成。
+
+### Fluent 2 界面整改 B 批（P2，2026-12-05）
+
+- **排印**：卡头/字段标签/标题/Toast/对话框统一语义 600 与 Fluent 行高（12/16、14/20）；导航选中 600；无 11/13px 残留。
+- **控件尺寸**：设置页控件统一 32px（下拉 popup 选项 32/14/r4/padding 8，选中 `row_hover` + 勾选图标）；标准按钮 32/14/600、最小宽 96，预算与绘制同源（`fluent_button_width`）；滑杆 medium 档 32/4/20，拇指与已选轨 `accent_compound`、未选轨 `stroke_accessible`；齿轮 32/20、返回键 32/20。
+- **小控件**：自绘 Fluent 复选框（16×16/r2/品牌填充/白勾/焦点环/Space 激活）；开关拇指 18；导航图标 20/文字距 16/指示条 4×20；设置卡片 r4 + `border_strong`；新增 Fluent tooltip（r4/shadow8/最大宽 240/12-16）并接入列表行；片段表单改自绘 32px textbox + 84px 多行变体。
+- **阴影与动效**：菜单/下拉阴影升 shadow16、Toast 降 shadow8（含单测）；搜索框聚焦底边动画 0.12s → 0.05s；新增 `system_animations_enabled()`（`SPI_GETCLIENTAREAANIMATION`），系统「减少动画」或界面动效关闭时骨架静态且停止 30fps 轮询。
+- **配套**：Toast 改 `panel` 底无描边、r4；占位符统一 `text4`（搜索框/设置输入框）；右键菜单标签 `text2`、hover/焦点图标 `accent_stroke`、几何 hover 判定；卡片描边改 stroke1；无材质时搜索框不透明；菜单/卡头/齿轮/返回图标 16 → 20、下拉箭头 10 → 20。
+- **验证**：`cargo test -p dd-gui --lib` **450 passed / 0 failed**、`cargo clippy -p dd-gui --all-targets -- -D warnings` 零告警、`cargo fmt --all` 零差异；`cargo test --workspace` 仅 `dd-host` 内置扩展 roundtrip 在并发 spawn 下偶发 `ERROR_PIPE_BUSY`（单跑/复跑 5/5 全绿，环境级 flaky）。金图与 CI snapshot job 正典待重生成。
+
+### 文件搜索本地索引回落（2026-12-04）
+
+- **新增无 Everything 时的本地索引**：`dd-ext-search` sidecar 内新增只读、范围受限、可落盘缓存的本地索引，仅在 `everything-ipc` 与 `es.exe` 都不可用时接管文件搜索；Everything 可用时行为与排序不变。默认覆盖桌面 / 文档 / 下载，深度 4，条目上限 30,000，缓存 60 分钟。
+- **截断提示**：达到条目上限时，文件结果末尾追加 `files.index_truncated` 提示项（不计入 30 条结果上限）；点击弹 Toast 提示用 `DDRUN_INDEX_MAX_ENTRIES` 调大后重启。根页内联文件分组会静默过滤该提示项。
+- **配置**：新增 `DDRUN_INDEX_ROOTS` / `DDRUN_INDEX_DEPTH` / `DDRUN_INDEX_MAX_ENTRIES` / `DDRUN_INDEX_REFRESH_MINUTES` / `DDRUN_INDEX_EXCLUDE` 与 `DDRUN_DISABLE_LOCAL_INDEX=1`（`DD_EXT_CFG_INDEX_*` 为宿主预留等价通道）；sidecar 启动时读取，修改后重启 dd-run 生效。禁用不自动删除缓存；缓存位于 `%APPDATA%\dd-run\cache\file-index\index.bin`。
+- **边界**：不做拼音、全盘索引 / NTFS MFT、内容搜索、Everything 语法、父目录路径匹配、实时目录监视、设置页 UI、网络 / UNC 根；零协议、清单与依赖改动。
+- **边车回收/重启后的自动刷新**：缓存命中时主动发一次 `items_changed(files.results)`；即使首个查询因加载竞态先返回 `Building`，页面也会在缓存就绪后自动重拉，无需用户重新输入。新增回归测试 `state_cache_hit_notifies_page_once`。
+- **越界修改时间防护**：本地索引缓存中的 `modified` 若超出可表示时间范围（如 `i64::MAX`）或为负，详情时间按未知留空，不再触发 `SystemTime + Duration` 溢出 panic；新增回归 `file_entry_from_hit_handles_out_of_range_mtime`。
+- **工具口径**：`tools/cli-integration.mjs` 的 search-conformance 与 `tools/search_acceptance.py fault` 注入 `DDRUN_DISABLE_LOCAL_INDEX=1`，保持既有「无 Everything → 空页 / guide」观察口径。
+- **验证**：Rust **919/0/16**（新增 `search_index::` 73 条、bin 146、3 条 ignored 性能测试）、fmt/Clippy/docscan 全绿；sidecar `dd-ext-search.exe` 868,352 → 1,039,872 B（+171,520 B），超 64 KB 体积门，维护者接受为例外并另立项优化。
+
 ### 面板唤起行为调整（2026-12-02）
 
 - **移除 N21 位置记忆**：删除设置页「唤起位置」卡与 `panel_pos_mode` / `panel_last_pos` / `panel_last_pos_physical` 配置；每次用户唤起一律在光标所在屏重新居中。旧配置中的三个键被忽略，并在下一次保存时自然丢弃（不进入 `unknown` 回写）。

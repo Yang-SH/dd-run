@@ -344,6 +344,8 @@ impl PaletteApp {
         log::debug!("[dd-gui] 打开设置页（PageStack 推页）");
         self.draft.settings_category = SettingsCategory::default();
         self.view.stack.push(PageState::settings());
+        // A-5（A-02）：进入设置页首帧聚焦当前栏目导航项。
+        self.window.settings_focus_pending = true;
     }
 
     /// 设置页改选主题（批次 4.0）：立即生效 + 持久化（best-effort）。

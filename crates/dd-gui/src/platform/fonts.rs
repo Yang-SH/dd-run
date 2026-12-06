@@ -50,10 +50,10 @@ pub fn trim_working_set() {}
 /// 已知取舍（记档）：若用户在字体就绪前（约 2.5s 内）唤起面板，CJK 文本
 /// 短暂显示方块后自动恢复（字体热替换为原子操作，无半新半旧帧）。
 pub fn setup_cjk_fonts(ctx: &egui::Context) {
-    // B1 语义字重：先**同步**注册 semibold 族（映射到 egui 默认 Proportional
-    // 链）——字体后台热替换（~2.5s）完成前，首帧若引用未知族 egui 无法回退。
-    // 2026-09-13 真机反馈「不用加粗字体」撤销加粗：该族自此恒指 regular 字形
-    // （seguisb/msyhbd 停载，见 load_cjk_font_definitions 末尾注册）。
+    // B1 语义字重：先**同步**注册 semibold 族（映射 egui 默认 Proportional）
+    // 作为占位，避免首帧引用未知族；SEMIBOLD_READY=false 期间 semibold() 仍
+    // 回落 proportional，不引用该占位空族。后台字体栈就绪后该族被重建为
+    // bold 链（seguisb/msyhbd）并置 ready（A-2，2026-12-05）。
     let mut fonts = egui::FontDefinitions::default();
     let prop = fonts
         .families
@@ -75,6 +75,9 @@ pub fn setup_cjk_fonts(ctx: &egui::Context) {
             match load_cjk_font_definitions() {
                 Some(fonts) => {
                     ctx.set_fonts(fonts);
+                    // 真实 600 族已随本次 set_fonts 注册完成；此前的
+                    // semibold() 一律回落 proportional（首帧安全）。
+                    crate::theme::mark_semibold_ready();
                     ctx.request_repaint();
                     log::debug!(
                         "[dd-gui] CJK 字体后台加载完成（{} ms），已热替换；首帧为默认字体",
@@ -145,6 +148,10 @@ fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
         r"C:\Windows\Fonts\SegoeIcons.ttf", // Win11（Segoe Fluent Icons）
         r"C:\Windows\Fonts\segmdl2.ttf",    // Win10 回退（Segoe MDL2 Assets）
     ];
+    // 真实 600（2026-12-05）：Latin semibold + CJK bold。仅注册进 semibold
+    // 命名族，不进 Proportional/Monospace 主链（正文仍 regular）。
+    let latin_semibold = r"C:\Windows\Fonts\seguisb.ttf";
+    let cjk_bold = r"C:\Windows\Fonts\msyhbd.ttc";
 
     let mut fonts = egui::FontDefinitions::default();
     let mut any_loaded = false;
@@ -194,27 +201,54 @@ fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
             "[dd-gui] 未找到 {sym_candidate}（符号字体）；M3 桩态 ◌ 等符号可能仍显示为方块"
         );
     }
-    // Segoe UI 拉丁/符号扩展后援（v4.12 真机修复）：U+A78B 等 msyh/seguisym
-    // 缺失的拉丁修饰符码位落到这里（见函数 doc 注释的取证记录）。零 PUA
-    // 码位，插在图标字体之前无抢字形风险；缺文件（< Vista）仅记日志。
-    let latin_candidate = r"C:\Windows\Fonts\segoeui.ttf";
-    if let Some(data) = load_font_file(latin_candidate) {
+    // T-09：拉丁 regular 优先 SegUIVar.ttf（variable），segoeui.ttf 紧随兜底。
+    // epaint 0.36 不暴露 variable 字重轴（Semibold 仍用静态 seguisb.ttf）；
+    // 缺 SegUIVar 的机器自动落到 segoeui，缺文件仅记日志、族首不 panic。
+    // U+A78B 等拉丁修饰符由族首（seguisym 缺失时）命中，缺字形逐字回退下一项。
+    let latin_candidates = [
+        (r"C:\Windows\Fonts\SegUIVar.ttf", "segui-var"),
+        (r"C:\Windows\Fonts\segoeui.ttf", "segoe"),
+    ];
+    let mut latin_loaded = false;
+    for (path, key) in latin_candidates {
+        if let Some(data) = load_font_file(path) {
+            fonts
+                .font_data
+                .insert(key.to_owned(), std::sync::Arc::new(data));
+            // 载入顺序仅决定 font_data 注册；最终族序由下方 F3 重排统一确定。
+            fonts
+                .families
+                .entry(egui::FontFamily::Proportional)
+                .or_default()
+                .push(key.to_owned());
+            fonts
+                .families
+                .entry(egui::FontFamily::Monospace)
+                .or_default()
+                .push(key.to_owned());
+            latin_loaded = true;
+            log::info!("[dd-gui] 已加载拉丁字体（{key}）：{path}");
+        }
+    }
+    if !latin_loaded {
+        log::debug!("[dd-gui] 未找到 SegUIVar/segoeui（Latin 回退默认字形）");
+    }
+    // 真实 600 字体：只注册 font_data，族绑定在下方 semibold 区统一处理。
+    if let Some(data) = load_font_file(latin_semibold) {
         fonts
             .font_data
-            .insert("segoe".to_owned(), std::sync::Arc::new(data));
-        // 载入顺序仅决定 font_data 注册；最终族序由下方 F3 重排统一确定
-        // （segoe 置顶 = 拉丁主字，图标字体仍居末位不抢 PUA 码位）。
+            .insert("segoe-sb".to_owned(), std::sync::Arc::new(data));
+        log::info!("[dd-gui] 已加载 semibold 拉丁字体：{latin_semibold}");
+    } else {
+        log::debug!("[dd-gui] 未找到 {latin_semibold}（Latin semibold 回退 regular）");
+    }
+    if let Some(data) = load_font_file(cjk_bold) {
         fonts
-            .families
-            .entry(egui::FontFamily::Proportional)
-            .or_default()
-            .push("segoe".to_owned());
-        fonts
-            .families
-            .entry(egui::FontFamily::Monospace)
-            .or_default()
-            .push("segoe".to_owned());
-        log::info!("[dd-gui] 已加载拉丁后援字体：{latin_candidate}");
+            .font_data
+            .insert("cjk-bold".to_owned(), std::sync::Arc::new(data));
+        log::info!("[dd-gui] 已加载 semibold CJK 字体：{cjk_bold}");
+    } else {
+        log::debug!("[dd-gui] 未找到 {cjk_bold}（CJK semibold 回退 regular）");
     }
     if let Some(path) = icon_candidates
         .into_iter()
@@ -254,9 +288,10 @@ fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
     // emoji → NotoEmoji（相对 sym 次序不变）；◌ → seguisym；PUA → 图标字体。
     // U+A78B（AMD 显示名）由族首 segoe 直接命中（v4.12 修复语义不变）。
     // 缺文件成员剔除：retain 按 font_data 实际注册过滤，降级安全。
-    // semibold 族（见下方注册）同样指向本链——2026-09-13 撤销加粗后恒为
-    // regular 字形，regular/semibold 名义族共用一套字形，无混排问题。
+    // semibold 族由下方独立注册（优先 segoe-sb/cjk-bold，缺文件回退本链）；
+    // regular 与 semibold 分属两套字形，语义字重可真实加粗。
     let mut prop_order: Vec<String> = [
+        "segui-var",
         "segoe",
         "NotoEmoji-Regular",
         "emoji-icon-font",
@@ -272,18 +307,25 @@ fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
         .families
         .insert(egui::FontFamily::Proportional, prop_order);
 
-    // B1 语义字重（2026-09-13 真机反馈「不用加粗字体」撤销）：seguisb.ttf /
-    // msyhbd.ttc **不再加载**——theme::semibold 已回落 regular 字形，加粗面
-    // 零引用（少两份 mmap 读盘 + 解析，热替换更快）。族名保留注册并指向
-    // regular 链：热替换会整体重建 FontDefinitions，不注册则该族在替换后
-    // 消失；显式兜底，防任何历史 FontId 引用未知族。
+    // 真实 600（2026-12-05 用户决策，覆盖 2026-09-13「不用加粗字体」）：
+    // semibold 族优先 bold 文件，缺文件时回退 regular 链——族必须非空，
+    // 否则 egui 引用空族会渲染异常；缺 bold 时仅退化字重，不影响可读性。
+    let mut sb_order: Vec<String> = [
+        "segoe-sb",
+        "cjk-bold",
+        "segui-var",
+        "segoe",
+        "cjk",
+        "sym",
+        "icons",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    sb_order.retain(|k| fonts.font_data.contains_key(k.as_str()));
     fonts.families.insert(
         egui::FontFamily::Name(crate::theme::SEMIBOLD_FAMILY.into()),
-        fonts
-            .families
-            .get(&egui::FontFamily::Proportional)
-            .cloned()
-            .unwrap_or_default(),
+        sb_order,
     );
 
     if !any_loaded {
@@ -332,9 +374,9 @@ fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
         }
     }
 
-    // semibold 语义族（B1 撤销加粗后恒指 regular 链）：与 Windows 侧同款
-    // 显式注册——热替换会整体重建 FontDefinitions，不注册则引用该族的
-    // 文本在替换后无字形；显式兜底，防任何历史 FontId 引用未知族。
+    // semibold 语义族：非 Windows 无系统 bold 候选，回退 regular 链；ready 后
+    // 仅命名族包装 regular（不改变字重），避免未知族 panic。热替换会整体
+    // 重建 FontDefinitions，必须显式注册。
     fonts.families.insert(
         egui::FontFamily::Name(crate::theme::SEMIBOLD_FAMILY.into()),
         fonts
@@ -463,6 +505,27 @@ fn register_font(
     }
 }
 
+/// 测试字体上下文：注册 semibold 别名（默认 Proportional），避免命名族未绑定
+/// 时 panic。`ready = true` 同时置 `SEMIBOLD_READY`，让 semibold() 使用命名族
+/// （snapshot 金图用）；普通单测传 false，保持 semibold() = regular 的旧行为。
+#[cfg(test)]
+pub(crate) fn install_test_fonts(ctx: &egui::Context, ready: bool) {
+    let mut fonts = egui::FontDefinitions::default();
+    let prop = fonts
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+    fonts.families.insert(
+        egui::FontFamily::Name(crate::theme::SEMIBOLD_FAMILY.into()),
+        prop,
+    );
+    ctx.set_fonts(fonts);
+    if ready {
+        crate::theme::mark_semibold_ready();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,6 +550,54 @@ mod tests {
                 .get(&egui::FontFamily::Proportional)
                 .is_none_or(|v| v.is_empty()),
             "Proportional 族为空"
+        );
+    }
+
+    /// A-2（T-01）：Windows 上 semibold 族必须绑定真实 bold 文件（seguisb /
+    /// msyhbd）；首成员不是 regular `segoe`/`cjk`。族不得为空（空族会渲染异常）。
+    #[cfg(windows)]
+    #[test]
+    fn semibold_family_binds_bold_files() {
+        let fonts = load_cjk_font_definitions().expect("Windows 系统字体栈应可加载");
+        let family = fonts
+            .families
+            .get(&egui::FontFamily::Name(
+                crate::theme::SEMIBOLD_FAMILY.into(),
+            ))
+            .expect("semibold 族必须注册");
+        assert!(!family.is_empty(), "semibold 族不得为空");
+        assert!(
+            matches!(
+                family.first().map(String::as_str),
+                Some("segoe-sb") | Some("cjk-bold")
+            ),
+            "semibold 族首成员应为 segoe-sb/cjk-bold，实际 {family:?}"
+        );
+        assert!(
+            fonts.font_data.contains_key("segoe-sb") || fonts.font_data.contains_key("cjk-bold"),
+            "至少应加载一个 bold 字体文件"
+        );
+    }
+
+    /// T-09：Latin regular 优先级——存在 SegUIVar.ttf 时族首为 `segui-var`，
+    /// 否则回落 `segoe`（segoeui）；两者都缺时族序由后续 CJK 成员兜底。
+    #[cfg(windows)]
+    #[test]
+    fn latin_regular_prefers_segui_var_when_present() {
+        let fonts = load_cjk_font_definitions().expect("Windows 系统字体栈应可加载");
+        let prop = fonts
+            .families
+            .get(&egui::FontFamily::Proportional)
+            .expect("Proportional 族必须注册");
+        let first = prop.first().map(String::as_str);
+        if std::path::Path::new(r"C:\Windows\Fonts\SegUIVar.ttf").is_file() {
+            assert_eq!(first, Some("segui-var"), "SegUIVar 存在时应居首");
+        } else {
+            assert_eq!(first, Some("segoe"), "无 SegUIVar 时回落 segoeui");
+        }
+        assert!(
+            fonts.font_data.contains_key("segui-var") || fonts.font_data.contains_key("segoe"),
+            "至少应加载一个 Latin regular 字体"
         );
     }
 }

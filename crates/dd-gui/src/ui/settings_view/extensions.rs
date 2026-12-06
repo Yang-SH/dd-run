@@ -39,12 +39,12 @@ impl PaletteApp {
             card.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let (icon_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
                 ui.painter().text(
                     icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
                     egui::Align2::CENTER_CENTER,
                     '\u{E74E}',
-                    egui::FontId::proportional(16.0),
+                    egui::FontId::proportional(CARD_ICON),
                     p.text2,
                 );
                 ui.add_space(12.0);
@@ -59,6 +59,7 @@ impl PaletteApp {
                         egui::Label::new(
                             egui::RichText::new(crate::text::t(lang, "set.ext.desc"))
                                 .size(12.0)
+                                .line_height(Some(16.0))
                                 .color(p.text3),
                         )
                         .wrap(),
@@ -70,8 +71,9 @@ impl PaletteApp {
             if ledger_corrupt {
                 card.label(
                     egui::RichText::new(crate::text::t(lang, "set.ext.ledger_corrupt"))
-                        .size(11.0)
-                        .color(p.danger),
+                        .size(12.0)
+                        .line_height(Some(16.0))
+                        .color(p.danger_text),
                 );
                 card.add_space(4.0);
             }
@@ -81,8 +83,9 @@ impl PaletteApp {
                         crate::text::t(lang, "set.ext.pending_summary")
                             .replace("{n}", &pending.to_string()),
                     )
-                    .size(11.0)
-                    .color(p.accent),
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.accent_stroke),
                 );
                 card.add_space(4.0);
             }
@@ -95,10 +98,15 @@ impl PaletteApp {
                     .replace("{path}", path)
                     .replace("{reason}", reason);
                 let resp = card.add(
-                    egui::Label::new(egui::RichText::new(line).size(11.0).color(p.danger))
-                        .truncate(),
+                    egui::Label::new(
+                        egui::RichText::new(line)
+                            .size(12.0)
+                            .line_height(Some(16.0))
+                            .color(p.danger_text),
+                    )
+                    .truncate(),
                 );
-                if card.rect_contains_pointer(resp.rect) {
+                if crate::ui::focus::hover_ok(card, resp.rect) {
                     resp.show_tooltip_text(format!("{path}\n{reason}"));
                 }
                 card.add_space(4.0);
@@ -107,6 +115,7 @@ impl PaletteApp {
                 card.label(
                     egui::RichText::new(crate::text::t(lang, "set.ext.empty"))
                         .size(12.0)
+                        .line_height(Some(16.0))
                         .color(p.text3),
                 );
             }
@@ -150,12 +159,12 @@ impl PaletteApp {
                         // 名称独占一行（v4.8：版本不再拼在名称后）
                         ui.label(egui::RichText::new(&row.name).size(14.0).color(p.text));
                         ui.add_space(2.0);
-                        // 第二行 = 版本 · id（monospace mini，text-3）
+                        // 第二行 = 版本 · id（T-11：12/16 proportional，text-3）
                         ui.label(
                             egui::RichText::new(format!("v{} · {}", row.version, row.id))
-                                .size(10.0)
-                                .color(p.text3)
-                                .monospace(),
+                                .size(12.0)
+                                .line_height(Some(16.0))
+                                .color(p.text3),
                         );
                         // S-05 第三行 = 来源标签 + 信任状态（仅未获信任时显色强调）。
                         // 这是用户判断「这是不是官方的」与「为什么它没生效」的唯一出口。
@@ -167,10 +176,14 @@ impl PaletteApp {
                                 egui::Label::new(
                                     egui::RichText::new(origin).size(10.0).color(p.text3),
                                 )
-                                .truncate(),
+                                .truncate()
+                                // A-12：来源标签可 Tab 聚焦，聚焦时同样出完整路径。
+                                .sense(egui::Sense::focusable_noninteractive()),
                             );
                             // 来源 tooltip：两条路径（清单 + exe），支持复制定位
-                            if ui.rect_contains_pointer(origin_resp.rect) {
+                            if crate::ui::focus::hover_ok(ui, origin_resp.rect)
+                                || origin_resp.has_focus()
+                            {
                                 let detail = if row.origin == ExtOrigin::Builtin {
                                     crate::text::t(lang, "set.ext.builtin_note").to_string()
                                 } else {
@@ -188,7 +201,11 @@ impl PaletteApp {
                                 ui.label(
                                     egui::RichText::new(crate::text::t(lang, row.trust_key()))
                                         .size(10.0)
-                                        .color(if is_pending { p.accent } else { p.danger }),
+                                        .color(if is_pending {
+                                            p.accent_stroke
+                                        } else {
+                                            p.danger_text
+                                        }),
                                 );
                             }
                         });
@@ -201,8 +218,9 @@ impl PaletteApp {
                                         lang,
                                         "set.ext.shadow_warn",
                                     ))
-                                    .size(11.0)
-                                    .color(p.danger),
+                                    .size(12.0)
+                                    .line_height(Some(16.0))
+                                    .color(p.danger_text),
                                 )
                                 .truncate(),
                             );
@@ -216,8 +234,9 @@ impl PaletteApp {
                                         lang,
                                         "set.ext.tamper_warn",
                                     ))
-                                    .size(11.0)
-                                    .color(p.danger),
+                                    .size(12.0)
+                                    .line_height(Some(16.0))
+                                    .color(p.danger_text),
                                 )
                                 .truncate(),
                             );
@@ -229,8 +248,9 @@ impl PaletteApp {
                             ui.add(
                                 egui::Label::new(
                                     egui::RichText::new(crate::text::t(lang, "set.ext.sig_warn"))
-                                        .size(11.0)
-                                        .color(p.danger),
+                                        .size(12.0)
+                                        .line_height(Some(16.0))
+                                        .color(p.danger_text),
                                 )
                                 .truncate(),
                             );
@@ -240,23 +260,26 @@ impl PaletteApp {
                             ui.add_space(2.0);
                             let reason_resp = ui.add(
                                 egui::Label::new(
-                                    egui::RichText::new(reason).size(11.0).color(p.danger),
+                                    egui::RichText::new(reason)
+                                        .size(12.0)
+                                        .line_height(Some(16.0))
+                                        .color(p.danger_text),
                                 )
                                 .truncate(),
                             );
                             // B7 修订：tooltip 几何判定（on_hover_text 链路失效）
-                            if ui.rect_contains_pointer(reason_resp.rect) {
+                            if crate::ui::focus::hover_ok(ui, reason_resp.rect) {
                                 reason_resp.show_tooltip_text(reason.clone());
                             }
                         }
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        clicked = draw_switch_fn(ui, row.enabled, p);
+                        clicked = draw_switch_fn(ui, row.enabled, &row.name, p);
                         // S-05：未获信任 → 行内「允许 / 阻止」（Fluent 小按钮，贴开关左侧）。
                         // 「已阻止」时按钮为「允许」（撤销路径），与「待批准」同文案，
                         // 语义由左侧状态标签区分。
                         if row.needs_approval() {
-                            ui.add_space(8.0);
+                            ui.add_space(theme::SETTINGS_CARD_GAP);
                             if fluent_button_small(ui, crate::text::t(lang, "set.ext.block"), p) {
                                 block_clicked = true;
                             }
@@ -268,14 +291,14 @@ impl PaletteApp {
                         // §11 用户手动重试：熔断（连续崩溃 Failed）的扩展显示「重试」
                         // 按钮（Fluent 小按钮，贴开关左侧）→ 解除熔断并重聚合（见循环外）。
                         if row.failed_reason.is_some() {
-                            ui.add_space(8.0);
+                            ui.add_space(theme::SETTINGS_CARD_GAP);
                             if fluent_button_small(ui, crate::text::t(lang, "set.ext.retry"), p) {
                                 retry_clicked = true;
                             }
                         }
                         // N2：内置 apps 行「设置」小按钮（展开/收起用户屏蔽名单编辑器）。
                         if row.id == "com.ddrun.apps" {
-                            ui.add_space(8.0);
+                            ui.add_space(theme::SETTINGS_CARD_GAP);
                             if fluent_button_small(ui, crate::text::t(lang, "set.ext.configure"), p)
                             {
                                 apps_cfg_clicked = true;
@@ -302,19 +325,21 @@ impl PaletteApp {
                 let font12 = egui::FontId::proportional(12.0);
                 card.add_space(4.0);
                 card.horizontal(|ui| {
-                    ui.add_space(28.0);
+                    ui.add_space(CARD_ICON + 12.0);
                     ui.label(
                         egui::RichText::new(crate::text::t(lang, "set.apps.blocklist.name"))
-                            .size(13.0)
+                            .size(12.0)
+                            .line_height(Some(16.0))
                             .color(p.text),
                     );
                 });
                 card.horizontal(|ui| {
-                    ui.add_space(28.0);
+                    ui.add_space(CARD_ICON + 12.0);
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(crate::text::t(lang, "set.apps.blocklist.desc"))
-                                .size(11.0)
+                                .size(12.0)
+                                .line_height(Some(16.0))
                                 .color(p.text3),
                         )
                         .wrap(),
@@ -326,7 +351,7 @@ impl PaletteApp {
                         egui::vec2(card.available_width(), 32.0),
                         egui::Sense::hover(),
                     );
-                    let hovered_now = card.rect_contains_pointer(row_rect);
+                    let hovered_now = crate::ui::focus::hover_ok(card, row_rect);
                     if hovered_now {
                         card.painter().rect_filled(
                             row_rect,
@@ -340,10 +365,11 @@ impl PaletteApp {
                             .layout(egui::Layout::left_to_right(egui::Align::Center)),
                     );
                     row_ui.spacing_mut().item_spacing.x = 0.0;
-                    row_ui.add_space(28.0);
+                    row_ui.add_space(CARD_ICON + 12.0);
                     row_ui.label(
                         egui::RichText::new(frag)
                             .size(12.0)
+                            .line_height(Some(16.0))
                             .color(p.text)
                             .monospace(),
                     );
@@ -361,17 +387,17 @@ impl PaletteApp {
                         }
                     });
                     if hovered_now {
+                        // 行内已持有 painter/子 ui 借用，S-05 helper 需 &mut Ui → 此处
+                        // 保留 egui 原生 tooltip；列表行（row.rs）已走 Fluent 外观。
                         row_resp.show_tooltip_text(frag.clone());
                     }
                 }
                 card.add_space(4.0);
                 card.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.add_space(28.0);
+                    ui.add_space(CARD_ICON + 12.0);
                     let add_label = crate::text::t(lang, "set.custom.add");
-                    let btn_w =
-                        text_width(ui, add_label, egui::FontId::proportional(CONTROL_FONT_PT))
-                            + 24.0;
+                    let btn_w = fluent_button_width(ui, add_label, CONTROL_H);
                     let w = (ui.available_width() - btn_w - 8.0).max(160.0);
                     draw_fluent_textbox(
                         ui,

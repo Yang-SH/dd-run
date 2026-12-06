@@ -22,12 +22,12 @@ impl PaletteApp {
             card.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let (icon_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
                 ui.painter().text(
                     icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
                     egui::Align2::CENTER_CENTER,
                     '\u{E790}',
-                    egui::FontId::proportional(16.0),
+                    egui::FontId::proportional(CARD_ICON),
                     p.text2,
                 );
                 ui.add_space(12.0); // gap 12（§08 CSS setting-row gap）
@@ -41,6 +41,7 @@ impl PaletteApp {
                         egui::Label::new(
                             egui::RichText::new(crate::text::t(lang, "set.theme.desc"))
                                 .size(12.0)
+                                .line_height(Some(16.0))
                                 .color(p.text3),
                         )
                         .wrap(),
@@ -135,12 +136,12 @@ impl PaletteApp {
             card.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let (icon_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
                 ui.painter().text(
                     icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
                     egui::Align2::CENTER_CENTER,
                     '\u{E771}',
-                    egui::FontId::proportional(16.0),
+                    egui::FontId::proportional(CARD_ICON),
                     p.text2,
                 );
                 ui.add_space(12.0);
@@ -158,6 +159,7 @@ impl PaletteApp {
                             // M1：描述键由注册表派生（`Backdrop::desc_key`）
                             egui::RichText::new(crate::text::t(lang, material.desc_key()))
                                 .size(12.0)
+                                .line_height(Some(16.0))
                                 .color(p.text3),
                         )
                         .wrap(),
@@ -169,6 +171,7 @@ impl PaletteApp {
                 card.label(
                     egui::RichText::new(crate::text::t(lang, "set.bgimg.active_hint"))
                         .size(12.0)
+                        .line_height(Some(16.0))
                         .color(p.text3),
                 );
                 card.add_space(2.0);
@@ -177,13 +180,15 @@ impl PaletteApp {
             card.add_space(8.0);
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.material.name"))
-                    .size(14.0)
+                    .font(crate::theme::semibold(14.0))
+                    .line_height(Some(20.0))
                     .color(p.text),
             );
             card.add_space(2.0);
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.material.desc"))
                     .size(12.0)
+                    .line_height(Some(16.0))
                     .color(p.text3),
             );
             card.add_space(6.0);
@@ -217,13 +222,15 @@ impl PaletteApp {
             card.add_space(8.0);
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.color.name"))
-                    .size(14.0)
+                    .font(crate::theme::semibold(14.0))
+                    .line_height(Some(20.0))
                     .color(p.text),
             );
             card.add_space(2.0);
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.color.desc"))
                     .size(12.0)
+                    .line_height(Some(16.0))
                     .color(p.text3),
             );
             card.add_space(6.0);
@@ -259,9 +266,10 @@ impl PaletteApp {
                     ui.label(
                         egui::RichText::new(crate::text::t(lang, "set.color.custom_color"))
                             .size(12.0)
+                            .line_height(Some(16.0))
                             .color(p.text3),
                     );
-                    ui.add_space(8.0);
+                    ui.add_space(theme::SETTINGS_CARD_GAP);
                     ui.add_enabled_ui(material_active && !bg_set, |ui| {
                         if ui.color_edit_button_srgb(&mut color_tmp).changed() {
                             color_changed = true;
@@ -272,6 +280,7 @@ impl PaletteApp {
                 card.label(
                     egui::RichText::new(crate::text::t(lang, "set.color.intensity"))
                         .size(12.0)
+                        .line_height(Some(16.0))
                         .color(p.text3),
                 );
                 card.add_space(6.0);
@@ -283,6 +292,7 @@ impl PaletteApp {
                             ui,
                             material_active && !bg_set,
                             &mut intensity_tmp,
+                            crate::text::t(lang, "set.color.intensity"),
                             p,
                         )
                     })
@@ -304,7 +314,8 @@ impl PaletteApp {
             card.add_space(8.0);
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.opacity.name"))
-                    .size(14.0)
+                    .font(crate::theme::semibold(14.0))
+                    .line_height(Some(20.0))
                     .color(p.text),
             );
             card.add_space(2.0);
@@ -312,13 +323,19 @@ impl PaletteApp {
                 egui::Label::new(
                     egui::RichText::new(crate::text::t(lang, "set.opacity.desc"))
                         .size(12.0)
+                        .line_height(Some(16.0))
                         .color(p.text3),
                 )
                 .wrap(),
             );
             card.add_space(6.0);
-            let (slider_changed, slider_released) =
-                draw_slider_row_with_pct(card, material_active && !bg_set, &mut opacity_tmp, p);
+            let (slider_changed, slider_released) = draw_slider_row_with_pct(
+                card,
+                material_active && !bg_set,
+                &mut opacity_tmp,
+                crate::text::t(lang, "set.opacity.name"),
+                p,
+            );
             if slider_changed {
                 opacity_changed = true;
             }
@@ -329,13 +346,15 @@ impl PaletteApp {
             card.add_space(8.0);
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.corner.name"))
-                    .size(14.0)
+                    .font(crate::theme::semibold(14.0))
+                    .line_height(Some(20.0))
                     .color(p.text),
             );
             card.add_space(2.0);
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.corner.desc"))
                     .size(12.0)
+                    .line_height(Some(16.0))
                     .color(p.text3),
             );
             card.add_space(6.0);
@@ -371,13 +390,15 @@ impl PaletteApp {
             card.add_space(8.0);
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.border.name"))
-                    .size(14.0)
+                    .font(crate::theme::semibold(14.0))
+                    .line_height(Some(20.0))
                     .color(p.text),
             );
             card.add_space(2.0);
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.border.desc"))
                     .size(12.0)
+                    .line_height(Some(16.0))
                     .color(p.text3),
             );
             card.add_space(6.0);
@@ -479,12 +500,12 @@ impl PaletteApp {
             card.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let (icon_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
                 ui.painter().text(
                     icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上
                     egui::Align2::CENTER_CENTER,
                     '\u{E91B}',
-                    egui::FontId::proportional(16.0),
+                    egui::FontId::proportional(CARD_ICON),
                     p.text2,
                 );
                 ui.add_space(12.0);
@@ -498,6 +519,7 @@ impl PaletteApp {
                         egui::Label::new(
                             egui::RichText::new(crate::text::t(lang, "set.bgimg.desc"))
                                 .size(12.0)
+                                .line_height(Some(16.0))
                                 .color(p.text3),
                         )
                         .wrap(),
@@ -508,7 +530,8 @@ impl PaletteApp {
             card.add_space(8.0);
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.bgimg.path"))
-                    .size(14.0)
+                    .font(crate::theme::semibold(14.0))
+                    .line_height(Some(20.0))
                     .color(p.text),
             );
             card.add_space(6.0);
@@ -540,7 +563,12 @@ impl PaletteApp {
             });
             if let Some(err) = &self.draft.bg_err {
                 card.horizontal(|ui| {
-                    ui.label(egui::RichText::new(err.clone()).size(12.0).color(p.danger));
+                    ui.label(
+                        egui::RichText::new(err.clone())
+                            .size(12.0)
+                            .line_height(Some(16.0))
+                            .color(p.danger_text),
+                    );
                 });
             }
             if decode_failed {
@@ -548,7 +576,8 @@ impl PaletteApp {
                     ui.label(
                         egui::RichText::new(crate::text::t(lang, "set.bgimg.err_decode"))
                             .size(12.0)
-                            .color(p.danger),
+                            .line_height(Some(16.0))
+                            .color(p.danger_text),
                     );
                 });
             }
@@ -556,7 +585,8 @@ impl PaletteApp {
             card.add_space(8.0);
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.bgimg.fit"))
-                    .size(14.0)
+                    .font(crate::theme::semibold(14.0))
+                    .line_height(Some(20.0))
                     .color(p.text),
             );
             card.add_space(6.0);
@@ -589,7 +619,8 @@ impl PaletteApp {
             card.add_space(8.0);
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.bgimg.opacity"))
-                    .size(14.0)
+                    .font(crate::theme::semibold(14.0))
+                    .line_height(Some(20.0))
                     .color(p.text),
             );
             card.add_space(2.0);
@@ -597,6 +628,7 @@ impl PaletteApp {
                 egui::Label::new(
                     egui::RichText::new(crate::text::t(lang, "set.bgimg.opacity.desc"))
                         .size(12.0)
+                        .line_height(Some(16.0))
                         .color(p.text3),
                 )
                 .wrap(),
@@ -604,7 +636,13 @@ impl PaletteApp {
             card.add_space(6.0);
             let (changed, released) = card
                 .push_id("bgimg_opacity", |ui| {
-                    draw_slider_row_with_pct(ui, bg_set, &mut opacity_tmp, p)
+                    draw_slider_row_with_pct(
+                        ui,
+                        bg_set,
+                        &mut opacity_tmp,
+                        crate::text::t(lang, "set.bgimg.opacity"),
+                        p,
+                    )
                 })
                 .inner;
             opacity_changed = changed;
@@ -613,7 +651,8 @@ impl PaletteApp {
             card.add_space(8.0);
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.bgimg.tint"))
-                    .size(14.0)
+                    .font(crate::theme::semibold(14.0))
+                    .line_height(Some(20.0))
                     .color(p.text),
             );
             card.add_space(2.0);
@@ -621,6 +660,7 @@ impl PaletteApp {
                 egui::Label::new(
                     egui::RichText::new(crate::text::t(lang, "set.bgimg.tint.desc"))
                         .size(12.0)
+                        .line_height(Some(16.0))
                         .color(p.text3),
                 )
                 .wrap(),
@@ -628,7 +668,13 @@ impl PaletteApp {
             card.add_space(6.0);
             let (changed, released) = card
                 .push_id("bgimg_tint", |ui| {
-                    draw_slider_row_with_pct(ui, bg_set, &mut tint_tmp, p)
+                    draw_slider_row_with_pct(
+                        ui,
+                        bg_set,
+                        &mut tint_tmp,
+                        crate::text::t(lang, "set.bgimg.tint"),
+                        p,
+                    )
                 })
                 .inner;
             tint_changed = changed;
@@ -685,12 +731,12 @@ impl PaletteApp {
             card.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let (icon_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
                 ui.painter().text(
                     icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
                     egui::Align2::CENTER_CENTER,
                     '\u{E8FD}', // BulletedList（Segoe MDL2/Fluent，列表语义）
-                    egui::FontId::proportional(16.0),
+                    egui::FontId::proportional(CARD_ICON),
                     p.text2,
                 );
                 ui.add_space(12.0);
@@ -707,6 +753,7 @@ impl PaletteApp {
                         egui::Label::new(
                             egui::RichText::new(crate::text::t(lang, "set.density.desc"))
                                 .size(12.0)
+                                .line_height(Some(16.0))
                                 .color(p.text3),
                         )
                         .wrap(),
@@ -785,22 +832,19 @@ impl PaletteApp {
             card.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let (icon_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
                 ui.painter().text(
                     icon_rect.center() + egui::vec2(0.0, 1.0),
                     egui::Align2::CENTER_CENTER,
                     '\u{E777}', // Refresh
-                    egui::FontId::proportional(16.0),
+                    egui::FontId::proportional(CARD_ICON),
                     p.text2,
                 );
                 ui.add_space(12.0);
-                // 右侧按钮按 fluent_button 同口径预算宽（文字 + 2×12 padding、
-                // 36 下限），左列 allocate_ui 锁宽——长描述在左列范围内换行，
-                // 不再占满整行把按钮顶到右缘叠画在首行行尾（同语言卡 v4.15
-                // 修法；armed 文案「确认重置」与「恢复默认」同宽，预算恒成立）。
-                let btn_w =
-                    (text_width(ui, btn_label, egui::FontId::proportional(CONTROL_FONT_PT)) + 24.0)
-                        .max(36.0);
+                // 右侧按钮按 fluent_button 同口径预算宽（B-2：文本 + 2×12
+                // padding、最小 96；与绘制同源防溢出），左列 allocate_ui 锁宽——
+                // 长描述在左列范围内换行，不再占满整行把按钮顶到右缘叠画。
+                let btn_w = fluent_button_width(ui, btn_label, CONTROL_H);
                 let left_w = (ui.available_width() - btn_w - 16.0).max(160.0);
                 ui.allocate_ui(egui::vec2(left_w, 36.0), |ui| {
                     ui.vertical(|ui| {
@@ -816,6 +860,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.reset.desc"))
                                     .size(12.0)
+                                    .line_height(Some(16.0))
                                     .color(p.text3),
                             )
                             .wrap(),

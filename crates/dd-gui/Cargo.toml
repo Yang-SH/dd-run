@@ -37,7 +37,11 @@ chrono = "0.4"
 # `FontDefinitions::default()` 在无该特性时返回空集，platform.rs 以其作基底
 # 的叠加逻辑不受影响。副作用：用户数据（书签/结果标题）中的 emoji 不再有
 # NotoEmoji 兜底，属接受的取舍（真机走查腿复核）。
-eframe = { version = "0.36", default-features = false, features = ["glow", "x11", "wayland"] } # x11/wayland：Linux 后端（O6 首批，Windows/macOS 目标无作用）
+# A-08（2026-12-06）：启用 accesskit —— AccessKit 组织官方 crate（MIT/Apache-2.0），
+# 依赖增量仅 accesskit_windows / accesskit_winit / accesskit_consumer（评审见
+# docs/fluent2-a08-a09-accesskit-review.md）；egui-winit 侧集成已就绪，应用侧
+# 只需为自绘控件补 WidgetInfo（本次已铺）。
+eframe = { version = "0.36", default-features = false, features = ["glow", "x11", "wayland", "accesskit"] } # x11/wayland：Linux 后端（O6 首批，Windows/macOS 目标无作用）
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_UI_Input_KeyboardAndMouse",

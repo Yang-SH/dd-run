@@ -174,5 +174,9 @@ pub(crate) fn make_app_with(hotkey_rx: mpsc::Receiver<crate::hotkey::HotkeyEvent
 
 /// headless egui Context（无窗口/渲染后端，仅供 request_repaint 等无副作用调用）。
 pub(crate) fn ctx() -> egui::Context {
-    egui::Context::default()
+    let ctx = egui::Context::default();
+    // T-01：注册 semibold 别名，避免测试用命名族时未绑定 panic；普通单测
+    // 不置 ready，保持 semibold() = regular，避免跨测试全局状态污染。
+    crate::platform::install_test_fonts(&ctx, false);
+    ctx
 }

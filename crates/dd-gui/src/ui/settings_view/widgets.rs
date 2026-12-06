@@ -6,23 +6,26 @@
 use super::*;
 
 pub(crate) fn draw_ext_chip(ui: &mut egui::Ui, text: &str, p: &theme::Palette) -> egui::Rect {
-    let text_w = text_width(ui, text, egui::FontId::monospace(10.0));
+    // T-11：徽标去 monospace，10/14 语义 600（painter 单行，行高不适用）。
+    let chip_font = theme::semibold(10.0);
+    let text_w = text_width(ui, text, chip_font.clone());
     let w = text_w + 16.0;
     let h = 16.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
     ui.painter()
         .rect_filled(rect, egui::CornerRadius::same(8), p.chip_bg);
+    // S-12：Fluent Badge 描边透明（只靠 chip 底分层）。
     ui.painter().rect_stroke(
         rect,
         egui::CornerRadius::same(8),
-        egui::Stroke::new(1.0, p.border),
+        egui::Stroke::NONE,
         egui::StrokeKind::Inside,
     );
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         text,
-        egui::FontId::monospace(10.0),
+        chip_font,
         p.text3,
     );
     rect
@@ -37,8 +40,8 @@ pub(crate) fn draw_version_chip(
     draw_ext_chip(ui, &format!("v{version}"), p)
 }
 
-/// 设置页卡片容器（Fluent 9 Card，§08.1 "卡片" 规格）：
-/// card 底 + 1px `--border` 描边 + radius-xl(8) + padding 12px。
+/// 设置页卡片容器（Fluent 2 Card，§2.4）：card 底 + 1px `border_strong` 描边
+/// + 圆角 4 + padding 12（S-09：8/stroke2 → 4/stroke_strong）。
 ///
 /// `body` 在卡内绘制内容；调用方需自己管理各 section 的间距。
 pub(crate) fn draw_settings_card_frame(
@@ -51,8 +54,8 @@ pub(crate) fn draw_settings_card_frame(
         // 玻璃卡（材质生效时，2026-09-13 真机反馈）：材质从卡面透出；
         // 回退路径 = 实色 card（theme::card_fill 内部裁决）。
         .fill(theme::card_fill(ui.visuals().dark_mode, glass_card))
-        .stroke(egui::Stroke::new(1.0, p.border))
-        .corner_radius(egui::CornerRadius::same(8))
+        .stroke(egui::Stroke::new(1.0, p.border_strong))
+        .corner_radius(egui::CornerRadius::same(4))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
             ui.vertical(|ui| {
@@ -181,19 +184,31 @@ pub(crate) fn draw_radio_card(
     //（B6③：缩略图 16→34，卡体随之增高）
     let h = 96.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    // A-08：主题单选卡 → RadioButton + 名称 + 选中态。
+    crate::ui::focus::a11y_selected(
+        &resp,
+        egui::WidgetType::RadioButton,
+        selected,
+        &format!("{label}，{sub}"),
+    );
     let radius = egui::CornerRadius::same(8);
 
     // 底色：未选 = input_fill；选中 = accent 软色
+    // F-08：未选 hover 叠色用 0.10s 插值（input_fill → control_hover）。
+    let hovered_now = crate::ui::focus::hover_ok(ui, rect);
+    point_cursor(ui, hovered_now);
+    let ht = theme::anim_bool(
+        ui.ctx(),
+        ui.id()
+            .with(("radio", rect.min.x as i32, rect.min.y as i32)),
+        !selected && hovered_now,
+        theme::FASTER,
+    );
     if selected {
         ui.painter().rect_filled(rect, radius, accent_soft(dark, p));
     } else {
-        ui.painter().rect_filled(rect, radius, p.input_fill);
-    }
-    // hover（未选）：叠加 control_hover 暗示可点（B7 修订：几何判定 +
-    // 亮色可辨灰阶）
-    if !selected && ui.rect_contains_pointer(rect) {
         ui.painter()
-            .rect_filled(rect.shrink(1.0), radius, p.control_hover);
+            .rect_filled(rect, radius, theme::mix(p.input_fill, p.control_hover, ht));
     }
     // 边框（B2：2px 选中边框为线状小元素，走 accent_stroke）
     let stroke = if selected {
@@ -204,28 +219,26 @@ pub(crate) fn draw_radio_card(
     ui.painter()
         .rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
 
-    // 圆点 12×12（CSS `.rc-dot`：1.5px 描边）：rect 内部 padding 12 →
-    // 圆心 (rect.left+12+6, rect.top+12+6)。选中态（CSS
-    // `.radio-card.sel .rc-dot`）= accent 环 + 3.5px accent 实心内点。
+    // 圆点（S-02：外径 16 / 内点 10）：圆心不变，半径 6 → 8、内点 3.5 → 5。
     let dot_cx = rect.left() + 18.0;
     let dot_cy = rect.top() + 18.0;
     if selected {
         ui.painter().circle_stroke(
             egui::pos2(dot_cx, dot_cy),
-            6.0,
+            8.0,
             egui::Stroke::new(1.5, p.accent_stroke),
         );
         ui.painter()
-            .circle_filled(egui::pos2(dot_cx, dot_cy), 3.5, p.accent_stroke);
+            .circle_filled(egui::pos2(dot_cx, dot_cy), 5.0, p.accent_stroke);
     } else {
         ui.painter().circle_stroke(
             egui::pos2(dot_cx, dot_cy),
-            6.0,
+            8.0,
             egui::Stroke::new(1.5, p.border_strong),
         );
     }
     // 名称（v4.9：12 → 14 body，text 色）
-    let name_x = dot_cx + 12.0; // 圆点右 6 + 文字前内 padding 6
+    let name_x = dot_cx + 14.0; // 圆点右缘 8 + 文字前内 padding 6
     let name_y = rect.top() + 12.0;
     ui.painter().text(
         egui::pos2(name_x, name_y),
@@ -248,7 +261,11 @@ pub(crate) fn draw_radio_card(
         egui::vec2(rect.width() - 24.0, 34.0),
     );
     draw_theme_thumb(ui, thumb, thumb_rect, p);
-    resp.clicked()
+    // A-4/A-01：焦点环 + Space/Enter 选中。
+    if resp.has_focus() {
+        crate::ui::focus::paint_focus_ring(ui.painter(), rect, radius, p);
+    }
+    resp.clicked() || crate::ui::focus::keyboard_activated(ui, &resp)
 }
 
 /// 密度三选 pill（F2）：radio-card 的无缩略图变体——选中 = accent_soft 底 +
@@ -265,17 +282,32 @@ pub(crate) fn draw_density_pill(
 ) -> bool {
     let h = 32.0;
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    // A-08：pill → RadioButton + 名称 + 选中态。
+    crate::ui::focus::a11y_selected(&resp, egui::WidgetType::RadioButton, selected, label);
     let radius = egui::CornerRadius::same(6);
-    if selected && !dim {
-        ui.painter().rect_filled(rect, radius, accent_soft(dark, p));
-    } else {
-        ui.painter().rect_filled(rect, radius, p.input_fill);
-        // 禁用态（dim，如边框行在材质关闭时）不做 hover 反馈
-        if ui.rect_contains_pointer(rect) && ui.is_enabled() {
-            ui.painter()
-                .rect_filled(rect.shrink(1.0), radius, p.control_hover);
-        }
-    }
+    // F-08：选中 0.20s、hover 0.10s 插值（禁用态 dim 直出底色）。
+    let hovered = !dim && crate::ui::focus::hover_ok(ui, rect);
+    point_cursor(ui, hovered);
+    let sel_t = theme::anim_bool(
+        ui.ctx(),
+        ui.id()
+            .with(("pill-sel", label, rect.min.x as i32, rect.min.y as i32)),
+        selected && !dim,
+        theme::NORMAL,
+    );
+    let ho_t = theme::anim_bool(
+        ui.ctx(),
+        ui.id()
+            .with(("pill-hover", label, rect.min.x as i32, rect.min.y as i32)),
+        hovered,
+        theme::FASTER,
+    );
+    let base = theme::mix(p.input_fill, accent_soft(dark, p), sel_t);
+    ui.painter().rect_filled(
+        rect,
+        radius,
+        theme::mix(base, p.control_hover, ho_t * (1.0 - sel_t)),
+    );
     // 边框同 radio-card：选中 2px 走 accent_stroke（B2 线状小元素口径）；
     // 禁用态去 accent（结构性提示改用 border_strong 描边 + text2 标签）
     let stroke = if dim {
@@ -305,7 +337,11 @@ pub(crate) fn draw_density_pill(
         egui::FontId::proportional(12.0),
         label_color,
     );
-    resp.clicked()
+    // A-4/A-01：焦点环 + Space/Enter 选中（dim 禁用态不响应键盘）。
+    if !dim && resp.has_focus() {
+        crate::ui::focus::paint_focus_ring(ui.painter(), rect, radius, p);
+    }
+    resp.clicked() || (!dim && crate::ui::focus::keyboard_activated(ui, &resp))
 }
 
 /// 滑杆行（v4.20，2026-09-29）：自绘滑杆 + 同行右缘百分比。滑杆占满除
@@ -315,6 +351,7 @@ pub(super) fn draw_slider_row_with_pct(
     ui: &mut egui::Ui,
     enabled: bool,
     value: &mut u8,
+    label: &str,
     p: &theme::Palette,
 ) -> (bool, bool) {
     let mut out = (false, false);
@@ -322,11 +359,12 @@ pub(super) fn draw_slider_row_with_pct(
         ui.spacing_mut().item_spacing.x = 8.0;
         let pct_w = text_width(ui, "100%", egui::FontId::proportional(12.0));
         let slider_w = (ui.available_width() - pct_w - 8.0).max(120.0);
-        out = draw_opacity_slider(ui, enabled, value, slider_w, p);
+        out = draw_opacity_slider(ui, enabled, value, slider_w, label, p);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
                 egui::RichText::new(format!("{}%", *value))
                     .size(12.0)
+                    .line_height(Some(16.0))
                     .color(if enabled { p.text2 } else { p.text3 }),
             );
         });
@@ -346,12 +384,18 @@ fn draw_opacity_slider(
     enabled: bool,
     value: &mut u8,
     width: f32,
+    label: &str,
     p: &theme::Palette,
 ) -> (bool, bool) {
-    let height = 20.0;
+    let height = 32.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let id = ui.id().with("opacity_slider");
     let resp = ui.interact(rect, id, egui::Sense::click_and_drag());
+    // A-08：滑杆 → Slider + 行名 + 当前百分比（UIA 读得到位置与可调范围）。
+    resp.widget_info(|| egui::WidgetInfo {
+        value: Some(f64::from(*value)),
+        ..egui::WidgetInfo::labeled(egui::WidgetType::Slider, enabled, label)
+    });
     let mut changed = false;
     let mut released = false;
     if enabled {
@@ -366,15 +410,63 @@ fn draw_opacity_slider(
         }
         released = resp.drag_stopped() || resp.clicked();
     }
-    // 轨：4px 圆角 2，垂直居中
+    // A-5/A-03：键盘步进——←/→ ±1、PgUp/PgDn ±10、Home/End 0/100。键盘
+    // 没有「松手」事件，每次值变化同时置 changed + released（立即生效并落盘）；
+    // 指针拖拽语义不变（拖动 changed、松手 released）。
+    if enabled && resp.has_focus() {
+        ui.ctx().memory_mut(|m| {
+            m.set_focus_lock_filter(
+                resp.id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
+        let mut pressed = None;
+        ui.input_mut(|i| {
+            for key in [
+                egui::Key::ArrowLeft,
+                egui::Key::ArrowRight,
+                egui::Key::PageUp,
+                egui::Key::PageDown,
+                egui::Key::Home,
+                egui::Key::End,
+            ] {
+                if i.consume_key(egui::Modifiers::NONE, key) {
+                    pressed = Some(key);
+                    break;
+                }
+            }
+        });
+        if let Some(key) = pressed {
+            if let Some(v) = slider_key_step(*value, key) {
+                if v != *value {
+                    *value = v;
+                    changed = true;
+                    released = true; // 每次键盘步进立即落盘（无松手事件）
+                }
+            }
+        }
+    }
+    // 轨：4px 圆角 2，垂直居中（S-14 medium 档：行 32 / 轨 4 / 拇指 20）
     let rail_y = rect.center().y;
     let rail = egui::Rect::from_min_max(
         egui::pos2(rect.left(), rail_y - 2.0),
         egui::pos2(rect.right(), rail_y + 2.0),
     );
     let rail_radius = egui::CornerRadius::same(2);
-    ui.painter().rect_filled(rail, rail_radius, p.border);
-    // 已选段：accent_stroke（B2 小面积强调口径）
+    // 未选轨：可辨识描边 token（对卡片 ≥3:1）；禁用态回落弱描边
+    ui.painter().rect_filled(
+        rail,
+        rail_radius,
+        if enabled {
+            p.stroke_accessible
+        } else {
+            p.border
+        },
+    );
+    // 已选段：compound 品牌底（S-14 与开关/复选框同源）
     let t = f32::from((*value).min(100)) / 100.0;
     let fill_right = rect.left() + rect.width() * t;
     if fill_right - rail.left() > 2.0 {
@@ -382,29 +474,23 @@ fn draw_opacity_slider(
             egui::Rect::from_min_max(rail.min, egui::pos2(fill_right, rail.max.y)),
             rail_radius,
             if enabled {
-                p.accent_stroke
+                p.accent_compound
             } else {
                 p.border_strong
             },
         );
     }
-    // 钮：16px 白底 + border-strong 描边（悬停/拖动加粗）；禁用置灰
+    // 钮：20px 无描边；拇指色 = compound（禁用置灰）
     let thumb_center = egui::pos2(
-        fill_right.clamp(rail.left() + 8.0, rail.right() - 8.0),
+        fill_right.clamp(rail.left() + 10.0, rail.right() - 10.0),
         rail_y,
     );
-    let active = enabled && (resp.hovered() || resp.dragged());
-    let thumb_fill = if enabled {
-        egui::Color32::WHITE
-    } else {
-        p.border
-    };
-    let thumb_stroke = egui::Stroke::new(
-        if active { 2.0 } else { 1.0 },
-        if enabled { p.border_strong } else { p.border },
-    );
-    ui.painter().circle_filled(thumb_center, 8.0, thumb_fill);
-    ui.painter().circle_stroke(thumb_center, 8.0, thumb_stroke);
+    let thumb_fill = if enabled { p.accent_compound } else { p.border };
+    ui.painter().circle_filled(thumb_center, 10.0, thumb_fill);
+    // A-4/A-01：焦点环（数值键步进见上方 A-5/A-03 块）。
+    if enabled && resp.has_focus() {
+        crate::ui::focus::paint_focus_ring(ui.painter(), rect, egui::CornerRadius::same(4), p);
+    }
     (changed, released)
 }
 
@@ -419,72 +505,190 @@ pub(super) fn slider_value(left: f32, width: f32, x: f32) -> u8 {
         .floor() as u8
 }
 
-/// 功能态 ToggleSwitch（§08.1 v4.7「材质开关」行；v4.9 放大到 Fluent 规格
-/// 40×20、滑块 16）：开 = accent 填充底 + 白滑块居右；关 = input_fill 底 +
-/// 1px border-strong 描边 + text-2 滑块居左。B7 悬停：开 = accent_hover 底、
-/// 关 = row_hover 底（命令语义控件，光标保持默认箭头）。返回是否被点击。
-pub(crate) fn draw_switch_fn(ui: &mut egui::Ui, on: bool, p: &theme::Palette) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(40.0, 20.0), egui::Sense::click());
-    // B7 真机修订（2026-09-12）：hovered() 不生效，几何判定同列表行。
-    let hovered_now = ui.rect_contains_pointer(rect);
-    let radius = egui::CornerRadius::same(10);
-    let knob_cx = if on {
-        rect.right() - 2.0 - 8.0
-    } else {
-        rect.left() + 2.0 + 8.0
+/// 滑杆键盘步进（A-5/A-03；纯函数供单测）：←/→ ∓1、PgUp/PgDn ±10、
+/// Home/End 0/100；结果钳制 0–100。其他键返回 None。
+pub(super) fn slider_key_step(value: u8, key: egui::Key) -> Option<u8> {
+    let v = i32::from(value);
+    let next = match key {
+        egui::Key::ArrowLeft => v - 1,
+        egui::Key::ArrowRight => v + 1,
+        egui::Key::PageUp => v + 10,
+        egui::Key::PageDown => v - 10,
+        egui::Key::Home => 0,
+        egui::Key::End => 100,
+        _ => return None,
     };
-    if on {
-        let fill = if hovered_now {
-            p.accent_hover
-        } else {
-            p.accent
-        };
-        ui.painter().rect_filled(rect, radius, fill);
-        ui.painter().circle_filled(
-            egui::pos2(knob_cx, rect.center().y),
-            8.0,
-            egui::Color32::WHITE,
-        );
-    } else {
-        let fill = if hovered_now {
-            p.control_hover
-        } else {
-            p.input_fill
-        };
-        ui.painter().rect_filled(rect, radius, fill);
-        // 关态悬停：描边转 accent_stroke（input_fill 与 control_hover 同为
-        // 浅灰、仅靠填充不可辨，描边变化提供明确反馈）
+    Some(next.clamp(0, 100) as u8)
+}
+
+/// A-10：可点控件在几何 hover 时统一 `PointingHand`。
+/// `Response::hovered()` 在本应用失效（B7 结论），故由调用方传入几何判定结果。
+pub(super) fn point_cursor(ui: &egui::Ui, active: bool) {
+    if active {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+}
+
+/// 功能态 ToggleSwitch（S-03 Fluent medium）：40×20 轨、18px 拇指（r9、边距 1）；
+/// 开 = `accent_compound` 底 + hover `accent_hover` + 白拇指居右；
+/// 关 = `input_fill` 底 + 1px `stroke_accessible` 描边 + 同色拇指居左。
+/// 返回是否被点击。
+pub(crate) fn draw_switch_fn(ui: &mut egui::Ui, on: bool, label: &str, p: &theme::Palette) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(40.0, 20.0), egui::Sense::click());
+    // A-08：开关对 AccessKit 暴露为 CheckBox + 行名 + 开/关态（名称由调用
+    // 方传入行标题——自绘开关本身不带文字，A-13 只认控件可读名称）。
+    crate::ui::focus::a11y_selected(&resp, egui::WidgetType::Checkbox, on, label);
+    // B7 真机修订（2026-09-12）：hovered() 不生效，几何判定同列表行。
+    // A-4：模态/禁用经 `hover_ok` 阻断。
+    let hovered_now = crate::ui::focus::hover_ok(ui, rect);
+    point_cursor(ui, hovered_now);
+    let radius = egui::CornerRadius::same(10);
+    // F-08：开/关与 hover 两维 0.10s 插值（轨道色 + 拇指位置同步）。
+    let id = ui
+        .id()
+        .with(("switch", rect.min.x as i32, rect.min.y as i32));
+    let t = theme::anim_bool(ui.ctx(), id.with("on"), on, theme::FASTER);
+    let ht = theme::anim_bool(ui.ctx(), id.with("hover"), hovered_now, theme::FASTER);
+    let off_fill = theme::mix(p.input_fill, p.control_hover, ht);
+    let on_fill = theme::mix(p.accent_compound, p.accent_hover, ht);
+    ui.painter()
+        .rect_filled(rect, radius, theme::mix(off_fill, on_fill, t));
+    let off_cx = rect.left() + 1.0 + 9.0;
+    let on_cx = rect.right() - 1.0 - 9.0;
+    let knob_cx = off_cx + (on_cx - off_cx) * t;
+    // 关态描边（C-04）：随 on 进度淡出，避免开态残留灰边。
+    if t < 0.999 {
+        let stroke_color =
+            theme::mix(p.stroke_accessible, p.accent_stroke, ht).gamma_multiply(1.0 - t);
         ui.painter().rect_stroke(
             rect,
             radius,
+            egui::Stroke::new(1.0, stroke_color),
+            egui::StrokeKind::Inside,
+        );
+    }
+    ui.painter().circle_filled(
+        egui::pos2(knob_cx, rect.center().y),
+        9.0,
+        theme::mix(p.stroke_accessible, p.on_accent(), t),
+    );
+    // A-4/A-01：焦点环 + Space/Enter 切换。
+    if resp.has_focus() {
+        crate::ui::focus::paint_focus_ring(ui.painter(), rect, radius, p);
+    }
+    resp.clicked() || crate::ui::focus::keyboard_activated(ui, &resp)
+}
+
+/// S-01：自绘 Fluent 复选框（16×16、r2、1px `stroke_accessible`；
+/// 选中 = `accent_compound` 填充 + 白色勾；标签 body1 14/20；整行最小命中
+/// 24px，空格/回车可切换）。返回是否发生切换。
+pub(crate) fn draw_checkbox(
+    ui: &mut egui::Ui,
+    checked: &mut bool,
+    label: &str,
+    p: &theme::Palette,
+) -> bool {
+    let font = egui::FontId::proportional(14.0);
+    let text_w = text_width(ui, label, font.clone());
+    let h = 24.0;
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(16.0 + 8.0 + text_w, h), egui::Sense::click());
+    // A-08：复选框 → CheckBox + 标签 + 勾选态。
+    crate::ui::focus::a11y_selected(&resp, egui::WidgetType::Checkbox, *checked, label);
+    let box_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), rect.center().y - 8.0),
+        egui::vec2(16.0, 16.0),
+    );
+    let radius = egui::CornerRadius::same(2);
+    let hovered = crate::ui::focus::hover_ok(ui, rect);
+    point_cursor(ui, hovered);
+    if *checked {
+        ui.painter()
+            .rect_filled(box_rect, radius, p.accent_compound);
+        // 勾：三段折线（12px 视觉勾，盒内留 2px 边距；常规白 / HC highlightText）
+        let s = box_rect.width();
+        let pts = [
+            egui::pos2(box_rect.left() + s * 0.24, box_rect.top() + s * 0.52),
+            egui::pos2(box_rect.left() + s * 0.43, box_rect.top() + s * 0.70),
+            egui::pos2(box_rect.left() + s * 0.76, box_rect.top() + s * 0.32),
+        ];
+        ui.painter().add(egui::Shape::line(
+            pts.to_vec(),
+            egui::Stroke::new(2.0, p.on_accent()),
+        ));
+    } else {
+        ui.painter().rect_stroke(
+            box_rect,
+            radius,
             egui::Stroke::new(
                 1.0,
-                if hovered_now {
+                if hovered {
                     p.accent_stroke
                 } else {
-                    p.border_strong
+                    p.stroke_accessible
                 },
             ),
             egui::StrokeKind::Inside,
         );
-        ui.painter()
-            .circle_filled(egui::pos2(knob_cx, rect.center().y), 8.0, p.text2);
     }
-    resp.clicked()
+    ui.painter().text(
+        egui::pos2(box_rect.right() + 8.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        p.text,
+    );
+    if resp.has_focus() {
+        crate::ui::focus::paint_focus_ring(ui.painter(), rect, egui::CornerRadius::same(4), p);
+    }
+    if resp.clicked() || crate::ui::focus::keyboard_activated(ui, &resp) {
+        *checked = !*checked;
+        return true;
+    }
+    false
 }
 
-/// Fluent 2 标准次级按钮（v4.9，真机 2026-09-06 反馈"恢复默认/更改不像按钮"）：
-/// 高 28（D42 compact 档，原 32）/ 文字 12（D42 控件档，原 14 body）/ 左右
-/// padding 12 / 圆角 4（radius-m）/ 1px
-/// `--border-strong` 描边 / card 底；hover = bg1Hover、按下 = bg1Pressed
-/// （Fluent 控件态三段）。返回是否被点击。
+/// Fluent 2 标准次级按钮（B-2：高 32 / 字 14/20·600 / padding 12 / 最小宽 96 /
+/// 圆角 4 / 1px `border_strong` 描边 / card 底；hover = control_hover、
+/// pressed = 底色 gamma 0.8）。返回是否被点击。
 pub(crate) fn fluent_button(ui: &mut egui::Ui, text: &str, p: &theme::Palette) -> bool {
-    fluent_button_sized(ui, text, p, CONTROL_H, CONTROL_FONT_PT, 12.0)
+    fluent_button_sized(
+        ui,
+        text,
+        p,
+        CONTROL_H,
+        CONTROL_FONT_PT,
+        12.0,
+        p.text,
+        p.border_strong,
+    )
+}
+
+/// 按钮宽预算（B-2）：标准按钮 = 文本宽 + 2×12，最小 96；小按钮 =
+/// 文本宽 + 2×8，最小 32。调用方排版按钮区时统一走此函数，避免手写
+/// `text_width + 24` 与实际绘制宽度漂移。
+pub(crate) fn fluent_button_width(ui: &egui::Ui, text: &str, h: f32) -> f32 {
+    let strong = h >= CONTROL_H;
+    let font_size = if strong { CONTROL_FONT_PT } else { 12.0 };
+    let font = if strong {
+        theme::semibold(font_size)
+    } else {
+        egui::FontId::proportional(font_size)
+    };
+    let pad_x = if strong { 12.0 } else { 8.0 };
+    let min_w = if strong { 96.0 } else { 32.0 };
+    (text_width(ui, text, font) + 2.0 * pad_x).max(min_w)
 }
 
 /// Fluent 2 小按钮（列表行内动作，如引擎「删除」）：高 24 / 文字 12 / padding 8。
 pub(crate) fn fluent_button_small(ui: &mut egui::Ui, text: &str, p: &theme::Palette) -> bool {
-    fluent_button_sized(ui, text, p, 24.0, 12.0, 8.0)
+    fluent_button_sized(ui, text, p, 24.0, 12.0, 8.0, p.text, p.border_strong)
+}
+
+/// C-05：危险次级按钮——**不填充**，文字 `danger_text` + 描边 `danger_bg`
+/// （搜索历史「清空」等破坏性但非主操作的动作）。
+pub(crate) fn fluent_button_danger(ui: &mut egui::Ui, text: &str, p: &theme::Palette) -> bool {
+    fluent_button_sized(ui, text, p, 24.0, 12.0, 8.0, p.danger_text, p.danger_bg)
 }
 
 /// Fluent 2 单行文本框（N1 自定义命令卡；自绘口径同搜索引擎卡「添加自定义
@@ -503,8 +707,14 @@ pub(crate) fn draw_fluent_textbox(
     let edit_id = egui::Id::new(id);
     let focused = ui.ctx().memory(|m| m.has_focus(edit_id));
     let radius = egui::CornerRadius::same(4);
-    // 背景与描边先画（TextEdit 文字绘制在其上层）
-    ui.painter().rect_filled(box_rect, radius, p.card);
+    // 背景与描边先画（TextEdit 文字绘制在其上层）。
+    // S-15：默认底 `panel`、hover 底 `row_hover`（与搜索 URL 输入框同源）。
+    let hovered = crate::ui::focus::hover_ok(ui, box_rect);
+    ui.painter().rect_filled(
+        box_rect,
+        radius,
+        if hovered { p.row_hover } else { p.panel },
+    );
     ui.painter().rect_stroke(
         box_rect,
         radius,
@@ -531,11 +741,64 @@ pub(crate) fn draw_fluent_textbox(
             .text_color(p.text)
             .vertical_align(egui::Align::Center)
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)))
-            .hint_text(hint),
+            .hint_text(egui::RichText::new(hint).color(p.text4)),
+    );
+}
+
+/// S-18：多行 Fluent 文本框（片段正文）——3×20 行高 + 12×2 padding ≈ 84px，
+/// 外观与 [`draw_fluent_textbox`] 完全同源（card 底 / 1px border-strong /
+/// 圆角 4 / 聚焦底边 2px accent）。`width` 为外框总宽。
+pub(crate) fn draw_fluent_textbox_multiline(
+    ui: &mut egui::Ui,
+    width: f32,
+    id: &str,
+    buf: &mut String,
+    hint: &str,
+    p: &theme::Palette,
+) {
+    const BOX_H: f32 = 84.0;
+    let (box_rect, _) = ui.allocate_exact_size(egui::vec2(width, BOX_H), egui::Sense::hover());
+    let edit_id = egui::Id::new(id);
+    let focused = ui.ctx().memory(|m| m.has_focus(edit_id));
+    let radius = egui::CornerRadius::same(4);
+    // S-15：默认底 `panel`、hover 底 `row_hover`。
+    let hovered = crate::ui::focus::hover_ok(ui, box_rect);
+    ui.painter().rect_filled(
+        box_rect,
+        radius,
+        if hovered { p.row_hover } else { p.panel },
+    );
+    ui.painter().rect_stroke(
+        box_rect,
+        radius,
+        egui::Stroke::new(1.0, p.border_strong),
+        egui::StrokeKind::Inside,
+    );
+    if focused {
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(box_rect.left() + 1.0, box_rect.bottom() - 3.0),
+                egui::pos2(box_rect.right() - 1.0, box_rect.bottom() - 1.0),
+            ),
+            egui::CornerRadius::same(1),
+            p.accent_stroke,
+        );
+    }
+    ui.put(
+        box_rect,
+        egui::TextEdit::multiline(buf)
+            .id(edit_id)
+            .desired_width(width - 24.0)
+            .desired_rows(3)
+            .font(egui::FontId::proportional(CONTROL_FONT_PT))
+            .text_color(p.text)
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 12)))
+            .hint_text(egui::RichText::new(hint).color(p.text4)),
     );
 }
 
 /// [`fluent_button`] / [`fluent_button_small`] 共用绘制核心。
+#[allow(clippy::too_many_arguments)]
 fn fluent_button_sized(
     ui: &mut egui::Ui,
     text: &str,
@@ -543,25 +806,44 @@ fn fluent_button_sized(
     h: f32,
     font_size: f32,
     pad_x: f32,
+    text_color: egui::Color32,
+    stroke_color: egui::Color32,
 ) -> bool {
-    let font = egui::FontId::proportional(font_size);
-    let w = (text_width(ui, text, font.clone()) + 2.0 * pad_x).max(h + 8.0);
+    // B-2：标准按钮语义 600、小按钮 400；宽度统一走 `fluent_button_width`
+    // （标准档最小 96、小档最小 32），与调用方预算同源。
+    let strong = h >= CONTROL_H;
+    let font = if strong {
+        theme::semibold(font_size)
+    } else {
+        egui::FontId::proportional(font_size)
+    };
+    let w = fluent_button_width(ui, text, h).max(text_width(ui, text, font.clone()) + 2.0 * pad_x);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    // A-08：按钮文字即名称（标准/次级/危险三档同源）。
+    crate::ui::focus::a11y_label(&resp, egui::WidgetType::Button, text);
     let radius = egui::CornerRadius::same(4);
     // B7 修订：几何判定 + control_hover（亮色 row_hover 与 card 底不可辨）
-    let hovered_now = ui.rect_contains_pointer(rect);
+    // A-4：模态/禁用经 `hover_ok` 阻断。pressed = 底色 gamma 0.8（§2.4）。
+    let hovered_now = crate::ui::focus::hover_ok(ui, rect);
+    point_cursor(ui, hovered_now);
+    // F-08：hover 底 0.10s 插值（pressed 仍直出 gamma 0.8）。
+    let t = theme::anim_bool(
+        ui.ctx(),
+        ui.id()
+            .with(("fluent-btn", text, rect.min.x as i32, rect.min.y as i32)),
+        hovered_now,
+        theme::FASTER,
+    );
     let fill = if hovered_now && resp.is_pointer_button_down_on() {
-        p.row_pressed
-    } else if hovered_now {
-        p.control_hover
+        p.card.gamma_multiply(0.8)
     } else {
-        p.card
+        theme::mix(p.card, p.control_hover, t)
     };
     ui.painter().rect_filled(rect, radius, fill);
     ui.painter().rect_stroke(
         rect,
         radius,
-        egui::Stroke::new(1.0, p.border_strong),
+        egui::Stroke::new(1.0, stroke_color),
         egui::StrokeKind::Inside,
     );
     ui.painter().text(
@@ -569,9 +851,13 @@ fn fluent_button_sized(
         egui::Align2::CENTER_CENTER,
         text,
         font,
-        p.text,
+        text_color,
     );
-    resp.clicked()
+    // A-4/A-01：焦点环 + Space/Enter 激活。
+    if resp.has_focus() {
+        crate::ui::focus::paint_focus_ring(ui.painter(), rect, radius, p);
+    }
+    resp.clicked() || crate::ui::focus::keyboard_activated(ui, &resp)
 }
 
 /// 设置页大号键帽（v4.9：热键组合展示专用）——monospace 12 / 24px 高 / 左右
@@ -602,11 +888,12 @@ pub(super) fn held_modifier_labels() -> Vec<&'static str> {
 }
 
 pub(super) fn draw_keycap(ui: &mut egui::Ui, cap: &str, p: &theme::Palette) {
-    let font = egui::FontId::monospace(12.0);
-    let w = text_width(ui, cap, font.clone()) + 16.0;
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 24.0), egui::Sense::hover());
-    let radius = egui::CornerRadius::same(4);
-    ui.painter().rect_filled(rect, radius, p.chip_bg);
+    // S-13：键帽 r4 / padding 5 / bg1 + stroke1 / 12-16（不再 monospace）。
+    let font = egui::FontId::proportional(12.0);
+    let w = text_width(ui, cap, font.clone()) + 2.0 * theme::KEYCAP_PAD_X + 2.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, theme::KEYCAP_H), egui::Sense::hover());
+    let radius = egui::CornerRadius::same(theme::KEYCAP_RADIUS);
+    ui.painter().rect_filled(rect, radius, p.panel);
     ui.painter().rect_stroke(
         rect,
         radius,
@@ -654,8 +941,8 @@ pub(super) fn dropdown_width(ui: &egui::Ui, labels: &[&str]) -> f32 {
 ///
 /// 真机 2026-09-06 二轮反馈：popup 被「套在一个框里」——根因 egui `Popup`
 /// 默认自带 `Frame::popup(ui.style())`（自带底色/描边/阴影），内层再画一个
-/// Frame = 双层框。改用 `Popup::frame(...)` 覆盖为 Fluent 配方（card 底 +
-/// 1px border-strong + 圆角 4 + shadow8 `theme::menu_shadow`），选项行直接
+/// Frame = 双层框。改用 `Popup::frame(...)` 覆盖为 Fluent 配方（`panel` 底 +
+/// 1px border-strong + 圆角 4 + shadow16 `theme::menu_shadow`），选项行直接
 /// 平铺不再嵌 Frame。
 ///
 /// 实现注：egui 0.36 `Memory::toggle_popup`/`is_popup_open`/`close_popup` 全
@@ -678,9 +965,16 @@ pub(super) fn draw_fluent_dropdown(
 
     // ── 按钮：rect_filled + 描边 + 文字 + ▼ ──
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, h), egui::Sense::click());
+    // A-08：下拉触发 → ComboBox + 当前值。
+    crate::ui::focus::a11y_label(
+        &resp,
+        egui::WidgetType::ComboBox,
+        labels.get(selected).copied().unwrap_or(""),
+    );
     let radius = egui::CornerRadius::same(4);
-    // B7 修订：几何判定 + control_hover
-    let hovered_now = ui.rect_contains_pointer(rect);
+    // B7 修订：几何判定 + control_hover；A-4：模态/禁用经 `hover_ok` 阻断。
+    let hovered_now = crate::ui::focus::hover_ok(ui, rect);
+    point_cursor(ui, hovered_now && enabled);
     let (fill, text_color, arrow_color) = if !enabled {
         (p.card, p.text3, p.text3)
     } else if hovered_now && resp.is_pointer_button_down_on() {
@@ -706,14 +1000,19 @@ pub(super) fn draw_fluent_dropdown(
         text_color,
     );
     // ▼ 字符：右侧 12px padding，Segoe Fluent Icons E70D ChevronDown。
+    // I-03：箭头 10 → 20（与控件图标同档）。
     ui.painter().text(
         egui::pos2(rect.right() - 12.0, rect.center().y),
         egui::Align2::RIGHT_CENTER,
         '\u{E70D}',
-        egui::FontId::proportional(10.0),
+        egui::FontId::proportional(20.0),
         arrow_color,
     );
 
+    // A-4/A-01：焦点环（禁用态不画）。
+    if enabled && resp.has_focus() {
+        crate::ui::focus::paint_focus_ring(ui.painter(), rect, radius, p);
+    }
     if !enabled {
         return None;
     }
@@ -722,16 +1021,20 @@ pub(super) fn draw_fluent_dropdown(
     // ── CloseOnClickOutside 让外部点击（除按钮外）自动收起 ──
     let popup_id = Popup::default_response_id(&resp);
     let ctx = ui.ctx().clone();
+    // A-4：Space/Enter 展开/收起（选项选择仍以指针为主，登记）。
+    if crate::ui::focus::keyboard_activated(ui, &resp) {
+        Popup::toggle_id(&ctx, popup_id);
+    }
     let mut picked = None;
     Popup::from_toggle_button_response(&resp)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .gap(4.0)
         .width(width)
         .frame(
-            // Fluent 菜单层配方（与右键菜单同源）：card 底 + 1px border-strong
-            // + 圆角 4 + shadow8。覆盖 egui 默认 Frame::popup，避免双层框。
+            // Fluent 菜单层配方（S-04：popup 底 `panel` + 1px border-strong
+            // + 圆角 4 + shadow16）。覆盖 egui 默认 Frame::popup，避免双层框。
             egui::Frame::new()
-                .fill(p.card)
+                .fill(p.panel)
                 .stroke(egui::Stroke::new(1.0, p.border_strong))
                 .corner_radius(egui::CornerRadius::same(4))
                 .inner_margin(egui::Margin::same(4))
@@ -745,22 +1048,41 @@ pub(super) fn draw_fluent_dropdown(
                 let is_sel = i == selected;
                 let (item_rect, item_resp) =
                     ui.allocate_exact_size(egui::vec2(item_w, POPUP_ITEM_H), egui::Sense::click());
+                // A-08：选项 → Button + 选中态。
+                crate::ui::focus::a11y_selected(
+                    &item_resp,
+                    egui::WidgetType::Button,
+                    is_sel,
+                    label,
+                );
+                // S-04：选中 = row_hover 底；hover = control_hover；行圆角 4。
+                let hovered = ui.rect_contains_pointer(item_rect);
                 let item_fill = if is_sel {
-                    p.row_selected
-                } else if ui.rect_contains_pointer(item_rect) {
+                    p.row_hover
+                } else if hovered {
                     p.control_hover
                 } else {
                     egui::Color32::TRANSPARENT
                 };
                 ui.painter()
-                    .rect_filled(item_rect, egui::CornerRadius::same(2), item_fill);
+                    .rect_filled(item_rect, egui::CornerRadius::same(4), item_fill);
                 ui.painter().text(
-                    egui::pos2(item_rect.left() + 10.0, item_rect.center().y),
+                    egui::pos2(item_rect.left() + 8.0, item_rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     *label,
                     font.clone(),
                     p.text,
                 );
+                // 选中勾：右侧预留 24px 勾选区（长标签不压勾）。
+                if is_sel {
+                    ui.painter().text(
+                        egui::pos2(item_rect.right() - 8.0, item_rect.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        '\u{E73E}',
+                        egui::FontId::proportional(16.0),
+                        p.text,
+                    );
+                }
                 if item_resp.clicked() {
                     picked = Some(i);
                     // CloseOnClickOutside 不响应选项内点击 → 显式 close

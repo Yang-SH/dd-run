@@ -1,10 +1,12 @@
 //! 批次 C（refactor-structure-2026-10-21.md §4.3）：几何 / 排印 / 页脚键帽 / 设置按钮 token 与 `ListMetrics`。
 //! 自 `theme.rs` 原块（16–130 行）逐字节搬入、零逻辑改动；
 //! 外部路径经 `theme.rs` 的 `pub use` 桥保持不变。
+use std::sync::atomic::{AtomicBool, Ordering};
+
 /// 面板逻辑尺寸外的行/搜索栏几何常量（与设计稿 v4 00.1/05 note 对齐：
 /// D8 全 Fluent 控件高——搜索栏 40 / 行 40 / 页脚 32）。
 pub const ROW_H: f32 = 40.0; // 行高（D8；44→40，一屏 9 行）
-pub const ROW_RADIUS: u8 = 6; // 行圆角（CSS `.row` border-radius 6px = radius-l）
+pub const ROW_RADIUS: u8 = 4; // 行圆角（G-04：6 → 4，与 Fluent card/menu 行同档）
 pub const ACCENT_BAR_W: f32 = 3.0; // 选中左侧指示条宽（CSS 3px）
 pub const SEARCHBAR_H: f32 = 40.0; // 搜索栏高（Fluent Input large = 40，D17 filled-darker）
 pub const SEARCHBAR_RADIUS: u8 = 4; // 搜索框圆角（radius-m，filled-darker 无边框）
@@ -78,41 +80,250 @@ pub const FOOTER_FONT: f32 = 12.0; // caption1（05.1 base200）
 pub const FOOTER_GAP: f32 = 16.0; // `.panel-footer` gap（v4.10 D35：12→16，对齐截图组距）
 pub const KEYCAP_FONT: f32 = 12.0; // v4.10 D35：proportional 12（原 mono mini 10）
 pub const KEYCAP_H: f32 = 20.0; // 键帽盒高（12/18 文本行 + 上下描边 → 页脚 8+20+8=36）
-pub const KEYCAP_PAD_X: f32 = 8.0; // v4.10 D35：6→8（对齐截图）
+pub const KEYCAP_PAD_X: f32 = 5.0; // G-12/S-13：8 → 5（Tag extra-small 口径）
 pub const KEYCAP_GAP: f32 = 4.0; // 同组键帽之间的间隙（v4.10 D35：2→4）
-/// 键帽圆角（v4.10 D35：radius-md 4 → 5，对齐截图）。
-pub const KEYCAP_RADIUS: u8 = 5;
+/// 键帽圆角（G-12/S-13：5 → 4，radius-m）。
+pub const KEYCAP_RADIUS: u8 = 4;
 /// 说明文本与键帽间距（v4.10 D35：4→6；组内顺序 = 说明在前、键帽在后）。
 pub const KEYCAP_DESC_GAP: f32 = 6.0;
 pub const DOT_SIZE: f32 = 6.0; // `.dot` 6×6
 pub const DOT_GAP: f32 = 5.0; // `.dot` margin-right 5px
 
-// ── B1 语义字重：已撤销（2026-09-13 真机反馈「不用加粗字体」）────────────
-/// 语义字重族名（**保留注册**：platform.rs 将其映射到 regular Proportional
-/// 链，防历史 FontId 引用未知族；seguisb/msyhbd 加粗字体文件已停载）。
+// ── B1 语义字重：恢复真实 600（2026-12-05 用户决策，覆盖 2026-09-13
+// 「不用加粗字体」；正文/描述仍 400）────────────────────────────────────
+/// 语义字重族名（platform.rs 将其绑定到 `seguisb` / `msyhbd` 等 bold 文件）。
 pub const SEMIBOLD_FAMILY: &str = "semibold";
 
-/// 标题字重 `FontId`（原 B1 semibold）：分组标题 / 行名 / 空态标题 / 设置卡头
-/// 等。2026-09-13 真机反馈「不用加粗字体」——**回落 regular 字形**；函数与
-/// 全部调用点保留（语义层不撤），将来若恢复字重只改此一处。
+/// 真实 600 字体是否已就绪（后台字体热替换成功后置 true）。
+///
+/// O5-a 之后 `FontDefinitions::default()` 可能为空，`setup_cjk_fonts` 同步段
+/// 注册的 semibold 别名也可能为空集；首帧/加载失败必须回落 proportional，
+/// 否则引用空命名族会渲染异常。
+static SEMIBOLD_READY: AtomicBool = AtomicBool::new(false);
+
+/// A-07/F-08：本帧是否允许界面动效（设置开关 ∧ 系统「减少动画」）。
+/// 由 `PaletteApp::update` 每帧写入，绘制层经 [`ui_animations_enabled`] 读取，
+/// 避免把 animations 参数穿透到每个自绘控件。
+static UI_ANIMATIONS: AtomicBool = AtomicBool::new(true);
+
+/// 设置本帧动画开关（`update` 开头调用）。
+pub(crate) fn set_ui_animations(on: bool) {
+    UI_ANIMATIONS.store(on, Ordering::Relaxed);
+}
+
+/// 本帧是否播放界面动效。
+pub fn ui_animations_enabled() -> bool {
+    UI_ANIMATIONS.load(Ordering::Relaxed)
+}
+
+/// 后台字体栈安装成功后调用（`platform::fonts` 热替换完成点）。
+pub(crate) fn mark_semibold_ready() {
+    SEMIBOLD_READY.store(true, Ordering::Release);
+}
+
+/// 标题字重 `FontId`：分组标题 / 行名 / 空态标题 / 设置卡头等。
+/// 字体未就绪时回落 regular（首帧安全）；就绪后使用真实 600 族。
 pub fn semibold(size: f32) -> eframe::egui::FontId {
-    eframe::egui::FontId::proportional(size)
+    if SEMIBOLD_READY.load(Ordering::Acquire) {
+        eframe::egui::FontId::new(size, eframe::egui::FontFamily::Name(SEMIBOLD_FAMILY.into()))
+    } else {
+        eframe::egui::FontId::proportional(size)
+    }
 }
 
-/// 标题富文本：[`semibold`] + 0.05em 额外字距。字距为排印规格保留（引入时
-/// 为缓解雅黑 Bold 小字号的「压缩」观感；字重撤销后 CJK 无内建 tracking，
-/// 补呼吸感的作用不变）。painter 直绘不走此函数（painter.text 不支持
-/// 字距，见 settings_view 页标题的 LayoutJob 用法）。
+/// Fluent 2 行高 ramp（T-08）：10/14、12/16、14/20、16/22、20/28、24/32、
+/// 28/36、32/40；非 ramp 字号按四舍五入就近落到档位（18→28、22→32、
+/// 26→36、>28→40）。
+pub fn line_height_for(size: f32) -> f32 {
+    match size.round() as u32 {
+        0..=10 => 14.0,
+        11..=12 => 16.0,
+        13..=14 => 20.0,
+        15..=16 => 22.0,
+        17..=20 => 28.0,
+        21..=24 => 32.0,
+        25..=28 => 36.0,
+        _ => 40.0,
+    }
+}
+
+/// 是否含 CJK（汉字 + 全角标点）：字距仅对 CJK 生效，拉丁标题保持 0 tracking。
+pub fn has_cjk(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c as u32, 0x3000..=0x303F | 0x4E00..=0x9FFF))
+}
+
+/// 标题富文本：[`semibold`] + Fluent 行高；仅 CJK 额外加 0.05em 字距
+/// （T-10：拉丁标题不加 tracking）。painter 直绘不走此函数（painter.text
+/// 不支持字距，见 settings_view 页标题的 LayoutJob 用法）。
 pub fn semibold_title(text: impl Into<String>, size: f32) -> eframe::egui::RichText {
-    eframe::egui::RichText::new(text)
+    let text = text.into();
+    let mut rich = eframe::egui::RichText::new(text.clone())
         .font(semibold(size))
-        .extra_letter_spacing(size * 0.05)
+        .line_height(Some(line_height_for(size)));
+    if has_cjk(&text) {
+        rich = rich.extra_letter_spacing(size * 0.05);
+    }
+    rich
 }
 
-// ── 设置按钮（设计稿 §6.1，批次 4.0）─────────────────────────────────────
-/// 齿轮热区边长：24×24 px（视觉 16px + 8px 可点击扩展）。
-pub const GEAR_SIZE: f32 = 24.0;
-/// 齿轮视觉字号 16px（§6.1 规格）。
-pub const GEAR_FONT: f32 = 16.0;
+/// Fluent 2 排印 ramp helper（§2.2 / T-02~T-08）：统一「字号 + 行高 + 字重」，
+/// 供可换行文本直接使用（`strong = true` 走语义 600）。
+fn ramp(text: impl Into<String>, size: f32, strong: bool) -> eframe::egui::RichText {
+    let font = if strong {
+        semibold(size)
+    } else {
+        eframe::egui::FontId::proportional(size)
+    };
+    eframe::egui::RichText::new(text)
+        .font(font)
+        .line_height(Some(line_height_for(size)))
+}
+
+/// caption2：10/14 · 400（徽标 / 来源等最小字级）。
+pub fn caption2(text: impl Into<String>) -> eframe::egui::RichText {
+    ramp(text, 10.0, false)
+}
+/// caption1：12/16 · 400（描述 / 辅助说明）。
+pub fn caption1(text: impl Into<String>) -> eframe::egui::RichText {
+    ramp(text, 12.0, false)
+}
+/// caption1Strong：12/16 · 600（分组标题等）。
+pub fn caption1_strong(text: impl Into<String>) -> eframe::egui::RichText {
+    ramp(text, 12.0, true)
+}
+/// body1：14/20 · 400（正文）。
+pub fn body1(text: impl Into<String>) -> eframe::egui::RichText {
+    ramp(text, 14.0, false)
+}
+/// body1Strong：14/20 · 600（卡头 / 字段标签 / 行名）。
+pub fn body1_strong(text: impl Into<String>) -> eframe::egui::RichText {
+    ramp(text, 14.0, true)
+}
+/// body2：16/22 · 400。
+pub fn body2(text: impl Into<String>) -> eframe::egui::RichText {
+    ramp(text, 16.0, false)
+}
+/// subtitle2：16/22 · 600。
+pub fn subtitle2(text: impl Into<String>) -> eframe::egui::RichText {
+    ramp(text, 16.0, true)
+}
+/// subtitle1：20/28 · 600（对话框标题 / 页面标题）。
+pub fn subtitle1(text: impl Into<String>) -> eframe::egui::RichText {
+    ramp(text, 20.0, true)
+}
+
+// ── 设置按钮（设计稿 §6.1，批次 4.0；B-2/G-11 放大到 Fluent medium）──
+/// 齿轮热区边长：32×32 px（视觉 glyph 20 + 可点击扩展）。
+pub const GEAR_SIZE: f32 = 32.0;
+/// 齿轮视觉字号 20px（G-11/I-01）。
+pub const GEAR_FONT: f32 = 20.0;
+/// 设置页/嵌套页返回键热区边长（G-11：28 → 32，图标 16 → 20）。
+pub const BACK_SIZE: f32 = 32.0;
+/// 焦点环外圈宽度（A-3/A-01；§2.3 可断言常量）。
+pub const FOCUS_RING_W: f32 = 2.0;
+
+// ── C 批几何常量（§2.3，绘制层唯一定义处）────────────────────────────────
+/// Toast 宽度（G-10：292 固定，不再 250–420 自适应）。
+pub const TOAST_W: f32 = 292.0;
+/// Toast bottom-end 距面板边距（G-08/G-10：24，4px ramp）。
+pub const TOAST_MARGIN: f32 = 24.0;
+/// Dialog 外宽上限（G-06：≤600；内容 380–552）。
+pub const DIALOG_MAX_W: f32 = 600.0;
+/// 空态图标边长（G-09：32 → 48）。
+pub const EMPTY_ICON: f32 = 48.0;
+/// 空态距容器顶部（G-08：34 → 32）。
+pub const EMPTY_TOP: f32 = 32.0;
+/// 加载态距容器顶部（G-08：24）。
+pub const LOADING_TOP: f32 = 24.0;
+/// 设置内容左右边距（S-10：12 → 24）。
+pub const SETTINGS_PAD_X: f32 = 24.0;
+/// 设置卡片间距（S-10：8 → 12）。
+pub const SETTINGS_CARD_GAP: f32 = 12.0;
+/// Spinner 直径 / 线宽 / 周期（S-11：24 / 2 / 1.5s）。
+pub const SPINNER_SIZE: f32 = 24.0;
+pub const SPINNER_STROKE: f32 = 2.0;
+pub const SPINNER_PERIOD: f32 = 1.5;
+
+// ── 动效时长（F-05：交互过渡三档；Spinner/骨架为独立节奏）──────────────
+/// 极快档：聚焦底边、即时反馈。
+pub const ULTRA_FAST: f32 = 0.05;
+/// 快档：hover / 选中 / 开关等状态过渡。
+pub const FASTER: f32 = 0.10;
+/// 常规档：浮层进场（F-04）、较大区域状态切换。
+pub const NORMAL: f32 = 0.20;
 /// 齿轮 glyph（Segoe Fluent/MDL2 "Settings" U+E713）。
 pub const GEAR_GLYPH: char = '\u{E713}';
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::RichText;
+
+    /// T-08：Fluent 行高 ramp（10/14、12/16、14/20、16/22、20/28、24/32、
+    /// 28/36、32/40）；非 ramp 字号就近落档。
+    #[test]
+    fn type_line_heights_follow_fluent_ramp() {
+        for (size, expected) in [
+            (10.0, 14.0),
+            (12.0, 16.0),
+            (14.0, 20.0),
+            (16.0, 22.0),
+            (20.0, 28.0),
+            (24.0, 32.0),
+            (28.0, 36.0),
+            (32.0, 40.0),
+        ] {
+            assert_eq!(line_height_for(size), expected, "size={size}");
+        }
+        assert_eq!(line_height_for(18.0), 28.0, "非 ramp 18 → 20 档行高");
+    }
+
+    /// T-10：0.05em 字距仅对 CJK（含全角标点）生效；拉丁标题保持 0 tracking。
+    /// T-08：标题始终带 Fluent 行高。
+    #[test]
+    fn semibold_title_tracks_only_cjk_and_sets_line_height() {
+        let latin = semibold_title("Open Settings", 14.0);
+        let expected_latin = RichText::new("Open Settings")
+            .font(semibold(14.0))
+            .line_height(Some(20.0));
+        assert_eq!(latin, expected_latin, "拉丁标题不加字距");
+
+        let cjk = semibold_title("设置", 14.0);
+        let expected_cjk = RichText::new("设置")
+            .font(semibold(14.0))
+            .line_height(Some(20.0))
+            .extra_letter_spacing(14.0 * 0.05);
+        assert_eq!(cjk, expected_cjk, "CJK 标题加 0.05em 字距");
+
+        let punct = semibold_title("设置、外观", 12.0);
+        let expected_punct = RichText::new("设置、外观")
+            .font(semibold(12.0))
+            .line_height(Some(16.0))
+            .extra_letter_spacing(12.0 * 0.05);
+        assert_eq!(punct, expected_punct, "全角标点按 CJK 处理");
+    }
+
+    /// §2.2 / B-1：排印 ramp helper 输出（字号 / 行高 / 字重）。
+    #[test]
+    fn type_ramp_line_heights() {
+        let regular = |size: f32, lh: f32| {
+            RichText::new("x")
+                .font(eframe::egui::FontId::proportional(size))
+                .line_height(Some(lh))
+        };
+        let strong = |size: f32, lh: f32| {
+            RichText::new("x")
+                .font(semibold(size))
+                .line_height(Some(lh))
+        };
+        assert_eq!(caption2("x"), regular(10.0, 14.0));
+        assert_eq!(caption1("x"), regular(12.0, 16.0));
+        assert_eq!(caption1_strong("x"), strong(12.0, 16.0));
+        assert_eq!(body1("x"), regular(14.0, 20.0));
+        assert_eq!(body1_strong("x"), strong(14.0, 20.0));
+        assert_eq!(body2("x"), regular(16.0, 22.0));
+        assert_eq!(subtitle2("x"), strong(16.0, 22.0));
+        assert_eq!(subtitle1("x"), strong(20.0, 28.0));
+    }
+}

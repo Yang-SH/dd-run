@@ -29,6 +29,9 @@ pub(crate) fn draw_item_row(
     fills: theme::RowFills,
     m: theme::ListMetrics,
     highlight: &[usize],
+    // A-4/A-01：键盘导航可见时，选中行绘制焦点环（只绘制、不 request_focus，
+    // 否则会抢走搜索框输入焦点）。
+    focus_ring: bool,
 ) -> egui::Response {
     let p = theme::Palette::of(ui.visuals().dark_mode);
 
@@ -166,11 +169,13 @@ pub(crate) fn draw_item_row(
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.add_sized(
                                 egui::vec2(trail_w, m.title_pt + 2.0),
-                                egui::Label::new(
-                                    egui::RichText::new(disp)
-                                        .size(m.cat_pt)
-                                        .color(if invalid_direct { p.danger } else { p.text3 }),
-                                )
+                                egui::Label::new(egui::RichText::new(disp).size(m.cat_pt).color(
+                                    if invalid_direct {
+                                        p.danger_text
+                                    } else {
+                                        p.text3
+                                    },
+                                ))
                                 .truncate(),
                             );
                         });
@@ -200,6 +205,15 @@ pub(crate) fn draw_item_row(
             p.accent_stroke, // B2：线状小元素用 accent_stroke（暗色 brand[100]）
         );
     }
+    // A-4/A-01：键盘移动选中后的焦点环（不取 egui 焦点）。
+    if selected && focus_ring {
+        crate::ui::focus::paint_focus_ring(
+            ui.painter(),
+            frame_resp.rect,
+            theme::ROW_RADIUS.into(),
+            &p,
+        );
+    }
 
     let hit_resp = ui
         .interact(
@@ -210,6 +224,12 @@ pub(crate) fn draw_item_row(
         // 行不是文本输入区：Label 悬停默认 I 形（Text）光标，整行改回箭头
         //（真机反馈 2026-09-12）。
         .on_hover_cursor(egui::CursorIcon::Default);
+    // A-08：整行对 AccessKit 暴露为可选中按钮（名称 = 标题 + 类别）。
+    let a11y_label = match item.result_category.as_deref() {
+        Some(cat) if !cat.is_empty() => format!("{}，{}", item.title, cat),
+        _ => item.title.clone(),
+    };
+    crate::ui::focus::a11y_selected(&hit_resp, egui::WidgetType::Button, selected, &a11y_label);
     // B5：信息不丢——整行 hover tooltip。标题被截断时给全文；副标题
     // （应用 = exe/lnk 路径）行内已不渲染，在此展示。两者都没有则不挂。
     // B7 修订：tooltip 改几何判定（on_hover_text 依赖的 hovered() 链路失效）。
@@ -228,8 +248,10 @@ pub(crate) fn draw_item_row(
     if tip.is_empty() {
         hit_resp
     } else {
-        if ui.rect_contains_pointer(frame_resp.rect) {
-            hit_resp.show_tooltip_text(tip);
+        // A-6/A-05：模态/捕获期间（ui 禁用、hover_enabled=false）不弹行 tooltip。
+        // S-05：统一 Fluent tooltip 外观（r4 / shadow8 / 最大宽 240 / 12-16）。
+        if hover_enabled && crate::ui::focus::hover_ok(ui, frame_resp.rect) {
+            crate::ui::widgets::show_fluent_tooltip(ui, &hit_resp, &tip);
         }
         hit_resp
     }

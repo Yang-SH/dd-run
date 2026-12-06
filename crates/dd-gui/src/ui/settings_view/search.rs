@@ -43,6 +43,8 @@ impl PaletteApp {
                         ui.label(
                             egui::RichText::new(crate::text::t(lang, "set.search.apps.name"))
                                 .size(14.0)
+                                .line_height(Some(20.0))
+                                .font(crate::theme::semibold(14.0))
                                 .color(p.text),
                         );
                         // D42/K1：行名→描述统一 +2（原 +4，注释「材质卡口径」系错
@@ -52,6 +54,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.search.apps.desc"))
                                     .size(12.0)
+                                    .line_height(Some(16.0))
                                     .color(p.text3),
                             )
                             .wrap(),
@@ -59,7 +62,12 @@ impl PaletteApp {
                     });
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    apps_toggled = draw_switch_fn(ui, apps_on, p);
+                    apps_toggled = draw_switch_fn(
+                        ui,
+                        apps_on,
+                        crate::text::t(lang, "set.search.apps.name"),
+                        p,
+                    );
                 });
             });
             // ── 行 2：Steam 游戏（2026-10-07，排版同行 1——同 16px 槽位 +
@@ -76,6 +84,8 @@ impl PaletteApp {
                         ui.label(
                             egui::RichText::new(crate::text::t(lang, "set.search.steam.name"))
                                 .size(14.0)
+                                .line_height(Some(20.0))
+                                .font(crate::theme::semibold(14.0))
                                 .color(p.text),
                         );
                         ui.add_space(2.0);
@@ -83,6 +93,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.search.steam.desc"))
                                     .size(12.0)
+                                    .line_height(Some(16.0))
                                     .color(p.text3),
                             )
                             .wrap(),
@@ -90,7 +101,12 @@ impl PaletteApp {
                     });
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    steam_toggled = draw_switch_fn(ui, steam_on, p);
+                    steam_toggled = draw_switch_fn(
+                        ui,
+                        steam_on,
+                        crate::text::t(lang, "set.search.steam.name"),
+                        p,
+                    );
                 });
             });
             // ── 行 3：根页内联文件搜索（2026-12-03）──
@@ -109,6 +125,8 @@ impl PaletteApp {
                                 "set.search.inline_files.name",
                             ))
                             .size(14.0)
+                            .line_height(Some(20.0))
+                            .font(crate::theme::semibold(14.0))
                             .color(p.text),
                         );
                         ui.add_space(2.0);
@@ -119,6 +137,7 @@ impl PaletteApp {
                                     "set.search.inline_files.desc",
                                 ))
                                 .size(12.0)
+                                .line_height(Some(16.0))
                                 .color(p.text3),
                             )
                             .wrap(),
@@ -126,7 +145,12 @@ impl PaletteApp {
                     });
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    inline_toggled = draw_switch_fn(ui, inline_on, p);
+                    inline_toggled = draw_switch_fn(
+                        ui,
+                        inline_on,
+                        crate::text::t(lang, "set.search.inline_files.name"),
+                        p,
+                    );
                 });
             });
         });
@@ -162,6 +186,8 @@ impl PaletteApp {
                         ui.label(
                             egui::RichText::new(crate::text::t(lang, "set.history.name"))
                                 .size(14.0)
+                                .line_height(Some(20.0))
+                                .font(crate::theme::semibold(14.0))
                                 .color(p.text),
                         );
                         ui.add_space(2.0);
@@ -169,6 +195,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.history.desc"))
                                     .size(12.0)
+                                    .line_height(Some(16.0))
                                     .color(p.text3),
                             )
                             .wrap(),
@@ -176,13 +203,15 @@ impl PaletteApp {
                     });
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    toggled = draw_switch_fn(ui, on, p);
+                    toggled = draw_switch_fn(ui, on, crate::text::t(lang, "set.history.name"), p);
                 });
             });
             card.add_space(8.0);
             card.horizontal(|ui| {
-                ui.add_space(28.0);
-                if fluent_button_small(ui, crate::text::t(lang, "set.history.clear"), p) {
+                ui.add_space(CARD_ICON + 12.0);
+                // C-05：破坏性动作走危险次级按钮（danger_text 文字 +
+                // danger_bg 描边，不填充）。
+                if fluent_button_danger(ui, crate::text::t(lang, "set.history.clear"), p) {
                     clear_clicked = true;
                 }
             });
@@ -231,12 +260,12 @@ impl PaletteApp {
             card.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let (icon_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
                 ui.painter().text(
                     icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移（Fluent glyph 重心偏上）
                     egui::Align2::CENTER_CENTER,
                     '\u{E765}', // KeyboardClassic
-                    egui::FontId::proportional(16.0),
+                    egui::FontId::proportional(CARD_ICON),
                     p.text2,
                 );
                 ui.add_space(12.0);
@@ -250,6 +279,7 @@ impl PaletteApp {
                         egui::Label::new(
                             egui::RichText::new(crate::text::t(lang, "set.keys.desc"))
                                 .size(12.0)
+                                .line_height(Some(16.0))
                                 .color(p.text3),
                         )
                         .wrap(),
@@ -266,6 +296,8 @@ impl PaletteApp {
                         ui.label(
                             egui::RichText::new(crate::text::t(lang, "set.esc.name"))
                                 .size(14.0)
+                                .line_height(Some(20.0))
+                                .font(crate::theme::semibold(14.0))
                                 .color(p.text),
                         );
                         // D42/K1：行名→描述 +2（与自启/语言卡统一口径）
@@ -274,6 +306,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.esc.desc"))
                                     .size(12.0)
+                                    .line_height(Some(16.0))
                                     .color(p.text3),
                             )
                             .wrap(),
@@ -298,6 +331,8 @@ impl PaletteApp {
                         ui.label(
                             egui::RichText::new(crate::text::t(lang, "set.backspace.name"))
                                 .size(14.0)
+                                .line_height(Some(20.0))
+                                .font(crate::theme::semibold(14.0))
                                 .color(p.text),
                         );
                         // D42/K1：行名→描述 +2（与自启/语言卡统一口径）
@@ -306,6 +341,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.backspace.desc"))
                                     .size(12.0)
+                                    .line_height(Some(16.0))
                                     .color(p.text3),
                             )
                             .wrap(),
@@ -313,7 +349,12 @@ impl PaletteApp {
                     });
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    backspace_toggled = draw_switch_fn(ui, backspace_on, p);
+                    backspace_toggled = draw_switch_fn(
+                        ui,
+                        backspace_on,
+                        crate::text::t(lang, "set.backspace.name"),
+                        p,
+                    );
                 });
             });
             // ── 行 3：单击激活（T7；左描述 + 右开关）──
@@ -326,6 +367,8 @@ impl PaletteApp {
                         ui.label(
                             egui::RichText::new(crate::text::t(lang, "set.click.name"))
                                 .size(14.0)
+                                .line_height(Some(20.0))
+                                .font(crate::theme::semibold(14.0))
                                 .color(p.text),
                         );
                         // D42/K1：行名→描述 +2（与自启/语言卡统一口径）
@@ -334,6 +377,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.click.desc"))
                                     .size(12.0)
+                                    .line_height(Some(16.0))
                                     .color(p.text3),
                             )
                             .wrap(),
@@ -341,7 +385,8 @@ impl PaletteApp {
                     });
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    click_toggled = draw_switch_fn(ui, click_on, p);
+                    click_toggled =
+                        draw_switch_fn(ui, click_on, crate::text::t(lang, "set.click.name"), p);
                 });
             });
             // ── 行 4：界面动效（T8；左描述 + 右开关）──
@@ -354,6 +399,8 @@ impl PaletteApp {
                         ui.label(
                             egui::RichText::new(crate::text::t(lang, "set.anim.name"))
                                 .size(14.0)
+                                .line_height(Some(20.0))
+                                .font(crate::theme::semibold(14.0))
                                 .color(p.text),
                         );
                         // D42/K1：行名→描述 +2（与自启/语言卡统一口径）
@@ -362,6 +409,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.anim.desc"))
                                     .size(12.0)
+                                    .line_height(Some(16.0))
                                     .color(p.text3),
                             )
                             .wrap(),
@@ -369,7 +417,8 @@ impl PaletteApp {
                     });
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    anim_toggled = draw_switch_fn(ui, anim_on, p);
+                    anim_toggled =
+                        draw_switch_fn(ui, anim_on, crate::text::t(lang, "set.anim.name"), p);
                 });
             });
         });
@@ -421,12 +470,12 @@ impl PaletteApp {
             card.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let (icon_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
                 ui.painter().text(
                     icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
                     egui::Align2::CENTER_CENTER,
                     '\u{E721}',
-                    egui::FontId::proportional(16.0),
+                    egui::FontId::proportional(CARD_ICON),
                     p.text2,
                 );
                 ui.add_space(12.0);
@@ -441,6 +490,7 @@ impl PaletteApp {
                         egui::Label::new(
                             egui::RichText::new(self.tr("set.search.desc"))
                                 .size(12.0)
+                                .line_height(Some(16.0))
                                 .color(p.text3),
                         )
                         .wrap(),
@@ -454,12 +504,12 @@ impl PaletteApp {
             // （hover 底画在文字下层），内容经 child Ui 定位——与列表行
             // allocate-first 同一惯用法。
             for e in &enabled {
-                let (row_rect, row_resp) = card.allocate_exact_size(
+                let (row_rect, _row_resp) = card.allocate_exact_size(
                     egui::vec2(card.available_width(), 32.0),
                     egui::Sense::hover(),
                 );
                 // B7 修订：几何判定 + control_hover（亮色 row_hover 与卡底不可辨）
-                let hovered_now = card.rect_contains_pointer(row_rect);
+                let hovered_now = crate::ui::focus::hover_ok(card, row_rect);
                 if hovered_now {
                     card.painter().rect_filled(
                         row_rect,
@@ -473,7 +523,7 @@ impl PaletteApp {
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 );
                 row_ui.spacing_mut().item_spacing.x = 0.0;
-                row_ui.add_space(28.0);
+                row_ui.add_space(CARD_ICON + 12.0);
                 row_ui.label(egui::RichText::new(&e.name).size(14.0).color(p.text));
                 row_ui.add_space(12.0);
                 // 删除按钮贴右：先按 fluent_button_small 同口径预算按钮宽
@@ -484,15 +534,18 @@ impl PaletteApp {
                 let font_mono = egui::FontId::monospace(12.0);
                 let tmpl_avail = (row_ui.available_width() - btn_w - 12.0).max(1.0);
                 let template_truncated = text_width(&row_ui, &e.template, font_mono) > tmpl_avail;
-                row_ui.add_sized(
+                let template_resp = row_ui.add_sized(
                     egui::vec2(tmpl_avail, 16.0),
                     egui::Label::new(
                         egui::RichText::new(&e.template)
                             .size(12.0)
+                            .line_height(Some(16.0))
                             .color(p.text3)
                             .monospace(),
                     )
-                    .truncate(),
+                    .truncate()
+                    // A-12：截断文本可 Tab 聚焦，聚焦时同样显示完整模板。
+                    .sense(egui::Sense::focusable_noninteractive()),
                 );
                 row_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(4.0);
@@ -501,16 +554,17 @@ impl PaletteApp {
                     }
                 });
                 // tooltip 同样转几何判定（on_hover_text 依赖的 hovered() 链路失效）
-                if template_truncated && hovered_now {
-                    row_resp.show_tooltip_text(e.template.clone());
+                if template_truncated && (hovered_now || template_resp.has_focus()) {
+                    template_resp.show_tooltip_text(e.template.clone());
                 }
             }
             if enabled.is_empty() {
                 card.horizontal(|ui| {
-                    ui.add_space(28.0);
+                    ui.add_space(CARD_ICON + 12.0);
                     ui.label(
                         egui::RichText::new(self.tr("set.search.none"))
                             .size(12.0)
+                            .line_height(Some(16.0))
                             .color(p.text3),
                     );
                 });
@@ -523,7 +577,7 @@ impl PaletteApp {
             // 规则上限，规格不冲突）──
             card.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.add_space(28.0);
+                ui.add_space(CARD_ICON + 12.0);
                 ui.set_min_height(CONTROL_H);
                 ui.label(
                     egui::RichText::new(self.tr("set.search.add_engine"))
@@ -557,11 +611,10 @@ impl PaletteApp {
             // 聚焦口径）。「添加」为标准 32px fluent_button，同线对齐。──
             card.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                ui.add_space(28.0);
+                ui.add_space(CARD_ICON + 12.0);
                 let add_label = self.tr("set.search.add");
                 let url_hint = self.tr("set.search.url_hint");
-                let btn_w =
-                    text_width(ui, add_label, egui::FontId::proportional(CONTROL_FONT_PT)) + 24.0;
+                let btn_w = fluent_button_width(ui, add_label, CONTROL_H);
                 let url_w = (ui.available_width() - btn_w - 8.0).max(160.0);
                 // 外框几何完全自管（allocate 精确 32 高），与按钮同高同线
                 let (box_rect, _) =
@@ -569,8 +622,14 @@ impl PaletteApp {
                 let url_edit_id = egui::Id::new("dd-engine-url");
                 let url_focused = ui.ctx().memory(|m| m.has_focus(url_edit_id));
                 let radius = egui::CornerRadius::same(4);
-                // 背景与描边先画（TextEdit 文字绘制在其上层）
-                ui.painter().rect_filled(box_rect, radius, p.card);
+                // 背景与描边先画（TextEdit 文字绘制在其上层）。
+                // S-15：默认底 `panel`、hover `row_hover`（与 draw_fluent_textbox 同源）。
+                let url_hovered = crate::ui::focus::hover_ok(ui, box_rect);
+                ui.painter().rect_filled(
+                    box_rect,
+                    radius,
+                    if url_hovered { p.row_hover } else { p.panel },
+                );
                 ui.painter().rect_stroke(
                     box_rect,
                     radius,
@@ -600,7 +659,7 @@ impl PaletteApp {
                         .text_color(p.text)
                         .vertical_align(egui::Align::Center)
                         .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)))
-                        .hint_text(url_hint),
+                        .hint_text(egui::RichText::new(url_hint).color(p.text4)),
                 );
                 if fluent_button(ui, add_label, p) {
                     add_custom_url = Some(self.draft.engine_url_buf.clone());
@@ -608,10 +667,15 @@ impl PaletteApp {
             });
             if let Some(err) = &self.draft.engine_add_err {
                 card.horizontal(|ui| {
-                    ui.add_space(28.0);
+                    ui.add_space(CARD_ICON + 12.0);
                     // B6①：报错文案走 Palette::danger（原裸色值 #C42B1C 违反
                     // 「绘制层不写裸色值」契约且不适配亮色主题）。
-                    ui.label(egui::RichText::new(err.clone()).size(12.0).color(p.danger));
+                    ui.label(
+                        egui::RichText::new(err.clone())
+                            .size(12.0)
+                            .line_height(Some(16.0))
+                            .color(p.danger_text),
+                    );
                 });
             }
         });

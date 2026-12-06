@@ -21,14 +21,21 @@ impl PaletteApp {
         // `consume_key`，其余情况一律留给输入框。此前在此无条件消费 Backspace，
         // 导致默认关（`backspace_go_back=false`）时输入框也收不到退格——
         // 文件搜索页无法删除已输入内容（B2 回归）。
+        // A-4（X-3）：设置页把导航键让给 egui 焦点系统——Tab/Shift+Tab 焦点
+        // 遍历、↑↓/Home/End/PgUp/PgDn 与 Space/Enter 由控件接管；Root 与嵌套
+        // 页路径完全不变。条件只读状态，可在消费前求值。
+        let settings_focus = self.view.stack.current().is_settings
+            && self.overlay.confirm.is_none()
+            && !self.hotkeys.hotkey_capturing
+            && self.overlay.ctx_menu.is_none();
         let (esc, down, up, enter, tab, shift_tab) = ctx.input_mut(|i| {
             (
                 i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
-                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-                i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-                i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
-                i.consume_key(egui::Modifiers::NONE, egui::Key::Tab),
-                i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab),
+                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::Tab),
+                !settings_focus && i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab),
             )
         });
         // R-22（2026-09-30）：IME 组词期回车守卫——组词中回车 = 「上屏」手势，
@@ -64,12 +71,13 @@ impl PaletteApp {
         // 搜索框聚焦时 Home/End 被列表消费（handle_keys 先于 TextEdit 处理
         // 输入）——单行输入框内光标跳行首/行尾让位列表导航，与 CmdPal 行为
         // 一致；未来若需保留编辑光标语义可改 Ctrl+Home/End，本轮不做。
+        // A-4（X-3）：设置页同样让出 Home/End/PgUp/PgDn（焦点内导航）。
         let (home, end, page_up, page_down) = ctx.input_mut(|i| {
             (
-                i.consume_key(egui::Modifiers::NONE, egui::Key::Home),
-                i.consume_key(egui::Modifiers::NONE, egui::Key::End),
-                i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp),
-                i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown),
+                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::Home),
+                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::End),
+                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp),
+                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown),
             )
         });
         // N14（2026-11-21）：`Ctrl+1..9` 直开可见列表第 N 行 + `Ctrl+Enter`
@@ -78,8 +86,9 @@ impl PaletteApp {
         // Ctrl+数字 不误触——数字上屏是 IME 常态）。键位冲突已取证：page_keys
         // 既有消费清单（Escape/↑↓/Enter/Tab/Shift+Tab/Ctrl+,/Ctrl+F/
         // Shift+F10/Home/End/PgUp/PgDn/Backspace）无 Ctrl+数字与 Ctrl+Enter。
-        let ctrl_enter = ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Enter));
-        let ctrl_digit: Option<u8> = (!ime_composing)
+        let ctrl_enter = !settings_focus
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Enter));
+        let ctrl_digit: Option<u8> = (!ime_composing && !settings_focus)
             .then(|| {
                 ctx.input_mut(|i| {
                     const DIGITS: [(egui::Key, u8); 9] = [
@@ -103,14 +112,17 @@ impl PaletteApp {
             })
             .flatten();
 
-        // 确认对话框活跃时：Enter=确认、Esc=取消，其余键不穿透到列表
+        // 确认对话框活跃时：Enter=确认、Esc=取消，其余键不穿透到列表。
+        // A-6/A-05：无论取消还是确认，关闭后都归还打开前的焦点。
         if self.overlay.confirm.is_some() {
             if esc {
-                self.overlay.confirm = None;
+                let dialog = self.overlay.confirm.take().expect("对话框存在");
+                crate::ui::confirm::restore_focus(ctx, dialog.focus_return);
             } else if enter {
                 let dialog = self.overlay.confirm.take().expect("对话框存在");
                 let params = dialog.pending.confirmed_params();
                 self.dispatch_invoke(&dialog.ext_id, params);
+                crate::ui::confirm::restore_focus(ctx, dialog.focus_return);
             }
             return;
         }
@@ -140,7 +152,7 @@ impl PaletteApp {
 
         // v4.4（D19）：Shift+F10 = 对选中行打开菜单。行矩形只在绘制期可得，
         // 这里仅置旗标，`draw_list` 绘制选中行后消费落位（锚定行底边左缘）。
-        if shift_f10 {
+        if shift_f10 && !settings_focus {
             self.overlay.want_ctx_menu_for_selected = true;
             ctx.request_repaint();
         }
@@ -174,7 +186,10 @@ impl PaletteApp {
         if self.draft.settings.backspace_go_back {
             let is_root = self.view.stack.current().page_id.is_none();
             let query_empty = self.view.stack.current().list.query().is_empty();
-            let go_back = !is_root
+            // A-4：设置页焦点可能落在文本框中——Backspace 归输入框删除，
+            // 不触发「退格返回」。
+            let go_back = !settings_focus
+                && !is_root
                 && query_empty
                 && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace));
             if go_back {
@@ -182,30 +197,52 @@ impl PaletteApp {
                 return;
             }
         }
+        // A-4（X-3）：设置页在确认框/右键菜单/热键捕获/Esc 分支之后直接返回，
+        // 不再落入列表 move_* / confirm_selected；Esc、Ctrl+,、Ctrl+F 语义不变。
+        if settings_focus {
+            if ctrl_comma {
+                self.open_settings(); // 已在设置页 → 幂等
+            }
+            if ctrl_f {
+                self.open_file_search_from_panel();
+            }
+            return;
+        }
+        // A-4：文本输入（搜索框键入）时隐藏列表键盘焦点环。
+        let typed = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_))));
+        if typed {
+            self.window.keyboard_nav_visible = false;
+        }
         if down || tab {
             self.view.stack.current_mut().list.move_down();
             self.window.scroll_follow = true; // 键盘选中：恢复滚动跟随
+            self.window.keyboard_nav_visible = true;
         }
         if up || shift_tab {
             self.view.stack.current_mut().list.move_up();
             self.window.scroll_follow = true;
+            self.window.keyboard_nav_visible = true;
         }
         // F7：Home/End/PgUp/PgDn 与 ↑↓ 同分支分发（scroll_follow 同步置位）
         if home {
             self.view.stack.current_mut().list.move_home();
             self.window.scroll_follow = true;
+            self.window.keyboard_nav_visible = true;
         }
         if end {
             self.view.stack.current_mut().list.move_end();
             self.window.scroll_follow = true;
+            self.window.keyboard_nav_visible = true;
         }
         if page_down {
             self.view.stack.current_mut().list.move_page_down();
             self.window.scroll_follow = true;
+            self.window.keyboard_nav_visible = true;
         }
         if page_up {
             self.view.stack.current_mut().list.move_page_up();
             self.window.scroll_follow = true;
+            self.window.keyboard_nav_visible = true;
         }
         if enter {
             // N12（2026-11-22）：文件搜索页目录行 Enter = 进入目录浏览（先于
@@ -228,6 +265,7 @@ impl PaletteApp {
             if in_bounds {
                 self.view.stack.current_mut().list.set_selected(idx);
                 self.window.scroll_follow = true;
+                self.window.keyboard_nav_visible = true; // A-4：键盘置选中 → 焦点环
                 self.confirm_selected(ctx);
             }
         }

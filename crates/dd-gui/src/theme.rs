@@ -25,18 +25,54 @@ pub use backdrop::{
     BackdropStyleConfig, RowFillProfile, RowFills, CARD_GLASS_ALPHA_DARK, CARD_GLASS_ALPHA_LIGHT,
     TINT_CAP_ACRYLIC, TINT_CAP_MICA,
 };
+#[cfg(test)]
+pub(crate) use palette::with_test_high_contrast;
 pub use palette::{
-    dialog_shadow, menu_shadow, overlay, toast_shadow, Palette, CTX_ANCHOR_OFFSET, CTX_ICON,
-    CTX_ITEM_GAP, CTX_ITEM_H, CTX_ITEM_PAD_X, CTX_MENU_MARGIN, CTX_MENU_MIN_W, CTX_MENU_PAD,
-    CTX_SEP_H, CTX_SEP_INSET,
+    contrast_ratio, dialog_shadow, high_contrast, menu_shadow, mix, overlay, set_high_contrast,
+    toast_shadow, HcColors, Palette, CTX_ANCHOR_OFFSET, CTX_ICON, CTX_ITEM_GAP, CTX_ITEM_H,
+    CTX_ITEM_PAD_X, CTX_MENU_MARGIN, CTX_MENU_MAX_W, CTX_MENU_MIN_W, CTX_MENU_PAD, CTX_SEP_H,
+    CTX_SEP_INSET,
 };
+pub(crate) use tokens::mark_semibold_ready;
+pub(crate) use tokens::set_ui_animations;
+pub use tokens::ui_animations_enabled;
 pub use tokens::{
-    semibold, semibold_title, ListMetrics, ACCENT_BAR_W, DOT_GAP, DOT_SIZE, FOOTER_FONT,
+    body1, body1_strong, body2, caption1, caption1_strong, caption2, has_cjk, line_height_for,
+    semibold, semibold_title, subtitle1, subtitle2, ListMetrics, ACCENT_BAR_W, BACK_SIZE,
+    DIALOG_MAX_W, DOT_GAP, DOT_SIZE, EMPTY_ICON, EMPTY_TOP, FASTER, FOCUS_RING_W, FOOTER_FONT,
     FOOTER_GAP, FOOTER_PAD_X, FOOTER_PAD_Y, GEAR_FONT, GEAR_GLYPH, GEAR_SIZE, KEYCAP_DESC_GAP,
     KEYCAP_FONT, KEYCAP_GAP, KEYCAP_H, KEYCAP_PAD_X, KEYCAP_RADIUS, LIST_CAT_PT, LIST_GLYPH_PT,
-    LIST_ICON_CELL, LIST_ICON_GAP, LIST_TITLE_PT, ROW_H, ROW_RADIUS, SEARCHBAR_H, SEARCHBAR_RADIUS,
-    SEMIBOLD_FAMILY,
+    LIST_ICON_CELL, LIST_ICON_GAP, LIST_TITLE_PT, LOADING_TOP, NORMAL, ROW_H, ROW_RADIUS,
+    SEARCHBAR_H, SEARCHBAR_RADIUS, SEMIBOLD_FAMILY, SETTINGS_CARD_GAP, SETTINGS_PAD_X,
+    SPINNER_PERIOD, SPINNER_SIZE, SPINNER_STROKE, TOAST_MARGIN, TOAST_W, ULTRA_FAST,
 };
+
+/// F-08：状态过渡进度（0→1）。动画关闭时直出目标值；开启时按 `dur` 插值。
+pub fn anim_bool(ctx: &eframe::egui::Context, id: eframe::egui::Id, on: bool, dur: f32) -> f32 {
+    if ui_animations_enabled() {
+        ctx.animate_bool_with_time(id, on, dur)
+    } else if on {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// F-04：浮层入场进度。浮层**缺席帧**必须先以 `false` 播种（egui 首次调用
+/// `animate_bool_with_time` 会直接返回目标值，不播种就没有 0→1 过程）。
+pub fn entrance(ctx: &eframe::egui::Context, id: eframe::egui::Id, present: bool) -> f32 {
+    if present {
+        anim_bool(ctx, id, true, NORMAL)
+    } else {
+        let _ = anim_bool(ctx, id, false, NORMAL);
+        0.0
+    }
+}
+
+/// F-04：入场滑入位移（8px → 0）。
+pub fn entrance_offset(t: f32) -> f32 {
+    (1.0 - t.clamp(0.0, 1.0)) * 8.0
+}
 pub use visuals::{apply, apply_panel_tint, theme_preference, tint_color, visuals, Colorization};
 #[cfg(test)]
 mod tests {
@@ -197,6 +233,90 @@ mod tests {
         assert_eq!(p.chip_bg, rgb(0xf5_f5_f5), "--chip-bg 亮 = bg3 grey[96]");
     }
 
+    /// §2.1 新增 token 的 parity 与 WCAG 对比度门槛（C-04/C-05/C-09/C-11）：
+    /// 中性描边 ≥3:1；危险文本/品牌文字/白字对危险底 ≥4.5:1。
+    #[test]
+    fn contrast_tokens_match_fluent_and_meet_wcag() {
+        fn channel(c: u8) -> f32 {
+            let c = f32::from(c) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        fn luminance(c: Color32) -> f32 {
+            0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+        }
+        fn contrast(a: Color32, b: Color32) -> f32 {
+            let (la, lb) = (luminance(a), luminance(b));
+            (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+        }
+
+        for dark in [true, false] {
+            let p = Palette::of(dark);
+            let name = if dark { "暗" } else { "亮" };
+            if dark {
+                assert_eq!(
+                    p.stroke_accessible,
+                    rgb(0xad_ad_ad),
+                    "{name} stroke_accessible"
+                );
+                assert_eq!(p.focus1, Color32::WHITE, "{name} focus1");
+                assert_eq!(p.focus2, Color32::BLACK, "{name} focus2");
+                assert_eq!(p.stencil1, rgb(0x57_57_57), "{name} stencil1");
+                assert_eq!(p.stencil2, rgb(0x33_33_33), "{name} stencil2");
+                assert_eq!(p.accent_compound, rgb(0x28_99_f5), "{name} accent_compound");
+                assert_eq!(p.danger_text, rgb(0xff_99_a4), "{name} danger_text");
+            } else {
+                assert_eq!(
+                    p.stroke_accessible,
+                    rgb(0x61_61_61),
+                    "{name} stroke_accessible"
+                );
+                assert_eq!(p.focus1, Color32::BLACK, "{name} focus1");
+                assert_eq!(p.focus2, Color32::WHITE, "{name} focus2");
+                assert_eq!(p.stencil1, rgb(0xe6_e6_e6), "{name} stencil1");
+                assert_eq!(p.stencil2, rgb(0xfa_fa_fa), "{name} stencil2");
+                assert_eq!(p.accent_compound, rgb(0x00_78_d4), "{name} accent_compound");
+                assert_eq!(p.danger_text, rgb(0xc5_0f_1f), "{name} danger_text");
+            }
+            assert_eq!(p.danger_bg, rgb(0xc5_0f_1f), "{name} danger_bg");
+            assert_eq!(p.danger_bg_hover, rgb(0xb1_0e_1c), "{name} danger_bg_hover");
+            assert_eq!(
+                p.danger_bg_pressed,
+                rgb(0x96_0b_12),
+                "{name} danger_bg_pressed"
+            );
+
+            assert!(
+                contrast(p.stroke_accessible, p.input_fill) >= 3.0,
+                "{name} 开关/复选框未选描边对输入底需 ≥3:1，实际 {:.2}",
+                contrast(p.stroke_accessible, p.input_fill)
+            );
+            assert!(
+                contrast(p.stroke_accessible, p.card) >= 3.0,
+                "{name} 开关/复选框未选描边对卡片需 ≥3:1，实际 {:.2}",
+                contrast(p.stroke_accessible, p.card)
+            );
+            assert!(
+                contrast(p.danger_text, p.card) >= 4.5,
+                "{name} 错误文本对卡片需 ≥4.5:1，实际 {:.2}",
+                contrast(p.danger_text, p.card)
+            );
+            assert!(
+                contrast(p.accent_stroke, p.card) >= 4.48,
+                "{name} 品牌文字对卡片需 ≥4.5:1（容差 0.02），实际 {:.2}",
+                contrast(p.accent_stroke, p.card)
+            );
+            assert!(
+                contrast(Color32::WHITE, p.danger_bg) >= 4.5,
+                "{name} 危险按钮白字需 ≥4.5:1，实际 {:.2}",
+                contrast(Color32::WHITE, p.danger_bg)
+            );
+        }
+    }
+
     /// 页脚底必须与面板底不同（设计稿 `--panel-2` ≠ `--panel`），
     /// 否则页脚与列表区糊成一片、失去底部区隔。
     #[test]
@@ -291,8 +411,15 @@ mod tests {
             assert_eq!(v.dark_mode, dark, "dark_mode 标志随主题");
             assert_eq!(v.panel_fill, p.panel, "panel_fill = --panel");
             assert_eq!(v.override_text_color, Some(p.text), "主文本 = --text");
-            assert_eq!(v.weak_text_color, Some(p.text2), "weak 文本 = --text-2");
-            assert_eq!(v.hyperlink_color, p.accent, "链接 = --accent");
+            assert_eq!(
+                v.weak_text_color,
+                Some(p.text4),
+                "weak 文本 = --text-4（C-06 占位符）"
+            );
+            assert_eq!(
+                v.hyperlink_color, p.accent_stroke,
+                "链接 = --accent-stroke（C-09：品牌底不作文字色）"
+            );
             assert_eq!(v.error_fg_color, p.danger, "错误色 = --danger");
             assert_eq!(
                 v.window_corner_radius,
@@ -485,9 +612,13 @@ mod tests {
         assert_ne!(Palette::dark().accent, Palette::light().accent);
     }
 
-    /// D10 阴影分级：Toast shadow16 的 key 层不透明度暗 28% / 亮 14%。
+    /// F-02 阴影分级：Toast shadow8——offset (0,4) blur 8，key 层不透明度
+    /// 暗 28% / 亮 14%（与官方 elevation 低层 ramp 一致）。
     #[test]
     fn toast_shadow_follows_elevation_opacities() {
+        let s = toast_shadow(true);
+        assert_eq!(s.offset, [0, 4]);
+        assert_eq!(s.blur, 8);
         assert_eq!(
             toast_shadow(true).color.a(),
             (0.28f32 * 255.0).round() as u8
@@ -527,13 +658,13 @@ mod tests {
         );
     }
 
-    /// v4.4（10B.1）：右键菜单 shadow8——offset (0,4) blur 8，key 层
-    /// 不透明度暗 28% / 亮 14%（与官方 elevation 低层 ramp 一致）。
+    /// F-01：菜单/下拉浮层 shadow16——offset (0,8) blur 16，key 层
+    /// 不透明度暗 28% / 亮 14%。
     #[test]
     fn menu_shadow_follows_elevation_opacities() {
         let s = menu_shadow(true);
-        assert_eq!(s.offset, [0, 4]);
-        assert_eq!(s.blur, 8);
+        assert_eq!(s.offset, [0, 8]);
+        assert_eq!(s.blur, 16);
         assert_eq!(s.color.a(), (0.28f32 * 255.0).round() as u8);
         assert_eq!(
             menu_shadow(false).color.a(),
@@ -541,19 +672,55 @@ mod tests {
         );
     }
 
-    /// v4.4（10B.1）几何常量：min-width 200 / 项高 32 / 容器 padding 4 /
-    /// 分隔线 1+4+4=9 / 面板内夹紧边距 8（D20）。
+    /// C-1（G-05）：菜单 min 138 / max 300 / 项 padding 6 / gap 4 / 图标 20。
     #[test]
     fn context_menu_geometry_matches_design_10b() {
-        assert_eq!(CTX_MENU_MIN_W, 200.0, "容器 min-width 200");
+        assert_eq!(CTX_MENU_MIN_W, 138.0, "容器 min-width 138");
+        assert_eq!(CTX_MENU_MAX_W, 300.0, "容器 max-width 300");
         assert_eq!(CTX_ITEM_H, 32.0, "菜单项高 32");
         assert_eq!(CTX_MENU_PAD, 4.0, "容器 padding 4");
-        assert_eq!(CTX_ITEM_PAD_X, 10.0, "菜单项 padding 0 10");
-        assert_eq!(CTX_ICON, 16.0, "图标 16px");
+        assert_eq!(CTX_ITEM_PAD_X, 6.0, "菜单项 padding 0 6");
+        assert_eq!(CTX_ITEM_GAP, 4.0, "图标-文字 gap 4");
+        assert_eq!(CTX_ICON, 20.0, "图标 20px（I-01）");
         assert_eq!(CTX_SEP_H, 9.0, "分隔线 = 1px + 上下 4px margin");
         assert_eq!(CTX_SEP_INSET, 8.0, "分隔线水平内缩 8");
         assert_eq!(CTX_MENU_MARGIN, 8.0, "面板内夹紧边距 8（D20）");
         assert_eq!(CTX_ANCHOR_OFFSET, 2.0, "指针锚点偏移 2,2（D20）");
+    }
+
+    /// C 批几何常量（§2.3）：行圆角 4 / Toast 292 / Dialog ≤600 /
+    /// 空态 48·32 / 加载 24 / 内容边距 24 / 卡距 12 / Spinner 24·2·1.5s /
+    /// 动效三档 0.05·0.10·0.20。
+    #[test]
+    fn fluent_c_geometry_constants() {
+        assert_eq!(ROW_RADIUS, 4, "行圆角 4（G-04）");
+        assert_eq!(TOAST_W, 292.0, "Toast 宽 292（G-10）");
+        assert_eq!(TOAST_MARGIN, 24.0, "Toast 距边 24（G-08）");
+        assert_eq!(DIALOG_MAX_W, 600.0, "Dialog 外宽上限 600（G-06）");
+        assert_eq!(EMPTY_ICON, 48.0, "空态图标 48（G-09）");
+        assert_eq!(EMPTY_TOP, 32.0, "空态顶部 32（G-08）");
+        assert_eq!(LOADING_TOP, 24.0, "加载顶部 24（G-08）");
+        assert_eq!(SETTINGS_PAD_X, 24.0, "设置内容边距 24（S-10）");
+        assert_eq!(SETTINGS_CARD_GAP, 12.0, "卡片间距 12（S-10）");
+        assert_eq!(SPINNER_SIZE, 24.0);
+        assert_eq!(SPINNER_STROKE, 2.0);
+        assert_eq!(SPINNER_PERIOD, 1.5);
+        assert_eq!(ULTRA_FAST, 0.05, "F-05 三档");
+        assert_eq!(FASTER, 0.10);
+        assert_eq!(NORMAL, 0.20);
+        assert_eq!(FOCUS_RING_W, 2.0, "焦点环外层 2px（A-01）");
+    }
+
+    /// F-08：颜色插值端点精确、t 截断。
+    #[test]
+    fn mix_interpolates_and_clamps() {
+        let a = eframe::egui::Color32::from_rgb(0, 0, 0);
+        let b = eframe::egui::Color32::from_rgb(200, 100, 50);
+        assert_eq!(mix(a, b, 0.0), a);
+        assert_eq!(mix(a, b, 1.0), b);
+        assert_eq!(mix(a, b, -1.0), a);
+        assert_eq!(mix(a, b, 2.0), b);
+        assert_eq!(mix(a, b, 0.5), eframe::egui::Color32::from_rgb(100, 50, 25));
     }
 
     /// 几何常量与设计稿一致（D8：搜索栏 40 / 行 40；v4.10 D35：页脚 36）。
@@ -568,9 +735,9 @@ mod tests {
         );
         assert_eq!(FOOTER_FONT, 12.0, "页脚字号 = caption1 base200");
         assert_eq!(KEYCAP_FONT, 12.0, "键帽字号 = caption1（v4.10 D35）");
-        assert_eq!(KEYCAP_RADIUS, 5, "键帽圆角 5（v4.10 D35）");
+        assert_eq!(KEYCAP_RADIUS, 4, "键帽圆角 4（G-12）");
         assert_eq!(KEYCAP_DESC_GAP, 6.0, "帽-文距 6（v4.10 D35）");
-        assert_eq!(KEYCAP_PAD_X, 8.0, "键帽左右 padding 8（v4.10 D35）");
+        assert_eq!(KEYCAP_PAD_X, 5.0, "键帽左右 padding 5（G-12/S-13）");
     }
 
     #[test]

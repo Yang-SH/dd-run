@@ -496,15 +496,34 @@ mod tests {
         assert_eq!(out[0].result_category.as_deref(), Some("文件"));
     }
 
-    /// 目录行 / 引导行 / 错误行不进入根页内联分组；全被过滤时无「查看更多」。
+    /// 目录行 / 引导行 / 错误行 / 本地索引截断提示不进入根页内联分组；
+    /// 全被过滤时无「查看更多」。
     #[test]
     fn inline_items_no_files_returns_empty() {
         let items = vec![
             file_cmd("files.open.1", "dir", r"C:\dir", true),
             file_cmd("files.hint", "hint", "", false),
             file_cmd("files.error", "err", "", false),
+            file_cmd("files.index_truncated", "limit", "", false),
         ];
         assert!(inline_items_from_result(&result(items), Lang::ZhCn).is_empty());
+    }
+
+    /// 本地索引截断提示项必须被内联文件分组静默过滤，只保留 `files.open.*`。
+    #[test]
+    fn inline_items_skips_index_truncated() {
+        let items = vec![
+            file_cmd("files.open.1", "a.txt", r"C:\a.txt", false),
+            file_cmd("files.index_truncated", "本地索引已达条目上限", "", false),
+            file_cmd("files.open.2", "b.txt", r"C:\b.txt", false),
+        ];
+        let out = inline_items_from_result(&result(items), Lang::ZhCn);
+        assert_eq!(out.len(), 3, "2 条文件 + 查看更多");
+        assert!(out[..2].iter().all(|it| it.id.starts_with("files.open.")));
+        assert!(
+            out.iter().all(|it| it.id != "files.index_truncated"),
+            "截断提示不得进入内联文件分组"
+        );
     }
 
     /// 去抖状态：查询变化重置代次与到期时刻；reset_scheduling 保留在途接收端。

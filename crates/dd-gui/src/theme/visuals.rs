@@ -144,10 +144,10 @@ pub fn visuals(dark: bool, panel_tint: Option<f32>, cz: Colorization) -> Visuals
     // 底色（= accent 蓝块）。新 visuals 专为中日韩输入设计；该 winit bug 仅影响
     // 韩文，中文（Microsoft Pinyin）正常。真机 2026-09-03 反馈：输入中文变蓝块。
     v.ime_composition.legacy_visuals = false;
-    v.hyperlink_color = p.accent;
+    v.hyperlink_color = p.accent_stroke; // C-09：品牌文字用 stroke1 而非大面积品牌底
     v.override_text_color = Some(p.text);
     v.weak_text_alpha = 1.0; // weak 色由 weak_text_color 显式接管，不叠加透明
-    v.weak_text_color = Some(p.text2);
+    v.weak_text_color = Some(p.text4); // C-06：占位符统一 text4
     v.error_fg_color = p.danger;
     v.window_corner_radius = CornerRadius::same(8);
     v.window_stroke = Stroke::new(1.0, p.border_strong);
@@ -162,10 +162,10 @@ pub fn visuals(dark: bool, panel_tint: Option<f32>, cz: Colorization) -> Visuals
 /// Style **都**带浓淡层注册，保证「跟随系统」在系统亮暗切换 re-resolve 后
 /// 一致性不丢失；`None` = 不透明面板（启动时材质成败未知，先按实色注册）。
 ///
-/// B3（v5.2 方案）：floating 滚动条 Fluent 化调参（两主题一致）——静默时
-/// 细条 4px 低透明，悬停展开到 8px 便于拖拽。字段口径按 egui 0.36.1
-/// `ScrollStyle`（style.rs:494）：把手颜色随 `foreground_color`（floating
-/// 默认高对比），不做任意取色。
+/// B3（v5.2 方案）：floating 滚动条 Fluent 化调参（两主题一致）——静默隐藏
+/// （handle 0），悬停 3px，拖拽/悬停把手展开到 6px（S-20）。字段口径按
+/// egui 0.36.1 `ScrollStyle`（style.rs:494）：把手颜色随 `foreground_color`
+/// （floating 默认高对比），不做任意取色。
 pub fn apply(ctx: &Context, pref: ThemePreference, panel_tint: Option<f32>, cz: Colorization) {
     ctx.set_visuals_of(Theme::Dark, visuals(true, panel_tint, cz));
     ctx.set_visuals_of(Theme::Light, visuals(false, panel_tint, cz));
@@ -174,9 +174,11 @@ pub fn apply(ctx: &Context, pref: ThemePreference, panel_tint: Option<f32>, cz: 
         // egui floating 默认：bar_width 10 / floating_width 2 / dormant handle 0.0
         // ——静默完全隐形、悬停展开偏宽。Fluent 口径：静默可见的 4px 细条
         // （handle 0.35），hover 展开到 8px（bar_width）并提亮到 0.6。
-        scroll.bar_width = 8.0;
-        scroll.floating_width = 4.0;
-        scroll.dormant_handle_opacity = 0.35;
+        // S-20：overlay 语义——静默不显示（handle 0）、悬停 3px、
+        // 拖拽/悬停把手展开到 6px（bar_width 为最大宽）。
+        scroll.bar_width = 6.0;
+        scroll.floating_width = 3.0;
+        scroll.dormant_handle_opacity = 0.0;
         scroll.active_handle_opacity = 0.6;
         scroll.interact_handle_opacity = 1.0;
     });
@@ -217,4 +219,23 @@ pub(super) fn glass(v: u32, a: u8) -> Color32 {
         (v & 0xff) as u8,
         a,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// S-20：滚动条 overlay 档位——静默 0 / 悬停 3 / 拖拽（最大）6。
+    #[test]
+    fn scrollbar_overlay_constants() {
+        let ctx = Context::default();
+        apply(&ctx, ThemePreference::Dark, None, Colorization::default());
+        let style = ctx.style_of(Theme::Dark);
+        let scroll = &style.spacing.scroll;
+        assert_eq!(scroll.dormant_handle_opacity, 0.0, "静默不可见");
+        assert_eq!(scroll.floating_width, 3.0, "悬停 3px");
+        assert_eq!(scroll.bar_width, 6.0, "拖拽/悬停展开 6px");
+        assert_eq!(scroll.active_handle_opacity, 0.6);
+        assert_eq!(scroll.interact_handle_opacity, 1.0);
+    }
 }

@@ -61,6 +61,15 @@ fn main() -> eframe::Result {
     // 弹「已在运行」提示后退出，见函数文档。
     enforce_single_instance();
 
+    // A-06：系统高对比度 —— 启动时检测一次并覆盖全部语义色板。
+    // 运行期切换由 `app::ui` 的 1Hz 轮询热刷新（见 `PaletteApp::update`），
+    // 此处只负责首帧之前的初值，无需重启。
+    let hc = dd_gui::platform::high_contrast_colors();
+    if let Some(colors) = hc {
+        log::info!("高对比度模式已启用：{:?}", colors);
+    }
+    dd_gui::theme::set_high_contrast(hc);
+
     // A2 冷启动计时起点：**进程进入 main 即开始**，覆盖 eframe 窗口创建 +
     // 聚合全过程（M6 批次 6.2 起 CJK 字体改为后台线程加载，不在主路径上——
     // 旧注释"覆盖字体加载 22MB"已随异步化失效，首帧用 egui 默认字体）。

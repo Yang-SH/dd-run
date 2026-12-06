@@ -269,6 +269,12 @@ pub(crate) struct HotkeyState {
     pub(crate) command_slot_keyword: String,
     /// N17：命令槽绑定行内错误（校验失败原因；成功绑定/取消时清除）。
     pub(crate) command_slot_err: Option<String>,
+    /// A-6/A-05：捕获对话框打开前持有焦点的控件（关闭后归还）。
+    pub(crate) capture_focus_return: Option<egui::Id>,
+    /// A-6/A-05：捕获对话框已做首帧焦点初始化（首帧把焦点交给「保存」）。
+    pub(crate) capture_focus_init: bool,
+    /// A-6/A-05：待归还焦点——`end_hotkey_capture` 置位、`draw_panel` 消费。
+    pub(crate) focus_restore: Option<egui::Id>,
 }
 
 /// N17：捕获目标——捕获模态共用，保存按目标路由（slot 0 走 seq 确认流、
@@ -508,6 +514,13 @@ pub(crate) struct WindowState {
     /// 鼠标 hover/点击驱动选中置 false——鼠标滑到边缘半可见行时若仍滚动，
     /// 内容会在静止的指针下移动、高亮与光标错位一格（"不跟手"）。
     pub(crate) scroll_follow: bool,
+    /// 键盘导航可见性（A-4/A-01）：键盘移动选中置 true、指针点选/文本输入
+    /// 清零；驱动列表选中行的焦点环绘制。**不 request_focus**——根页搜索框
+    /// 必须持续持有输入焦点，否则按一次 `↓` 后无法继续键入过滤。
+    pub(crate) keyboard_nav_visible: bool,
+    /// 设置页首次绘制时把焦点交给当前栏目导航项（A-5/A-02）。`open_settings`
+    /// 置位、`draw_settings` 首帧取走——避免每帧重复抢焦点。
+    pub(crate) settings_focus_pending: bool,
     /// 用户主动唤起复位后，列表下一次实际绘制时**立即**把滚动偏移清零。
     ///
     /// egui `ScrollArea` 状态按 widget Id 跨隐藏周期持久化；若仅靠选中项
@@ -591,6 +604,8 @@ pub struct PaletteApp {
     pub(crate) pool: ExtPool,
     /// 窗口状态（可见性 / 焦点 / 托盘 / 材质 / 尺寸记忆）。
     pub(crate) window: WindowState,
+    /// A-06：上次系统 HC 轮询的 egui 时间（秒）；1Hz 节流。
+    pub(crate) hc_poll_at: f64,
 }
 
 impl PaletteApp {
@@ -653,6 +668,9 @@ impl PaletteApp {
                 capture_target: CaptureTarget::Slot0,
                 command_slot_keyword: String::new(),
                 command_slot_err: None,
+                capture_focus_return: None,
+                capture_focus_init: false,
+                focus_restore: None,
             },
             draft: SettingsDraft {
                 settings_save_warned: false,
@@ -723,6 +741,8 @@ impl PaletteApp {
                 last_hovered_index: None,
                 last_pointer_pos: None,
                 scroll_follow: true, // 键盘是主输入：初始允许滚动跟随
+                keyboard_nav_visible: false,
+                settings_focus_pending: false,
                 scroll_reset_instant: false,
                 reset_on_show: true,
                 hwnd: None,
@@ -773,6 +793,7 @@ impl PaletteApp {
                 search_history: Vec::new(),
                 history_nav: None,
             },
+            hc_poll_at: 0.0,
         }
     }
 
@@ -958,6 +979,28 @@ impl eframe::App for PaletteApp {
         // 透明化；失败 → 回退不透明，后续帧不再重复调用）。
         let had_hwnd = self.window.hwnd.is_some();
         self.capture_hwnd(frame);
+        // A-07/C-3：本帧动画开关 = 设置开关 ∧ 系统「减少动画」。写入
+        // theme 全局供各自绘控件读取（避免逐控件透传参数）。
+        crate::theme::set_ui_animations(
+            self.draft.settings.ui_animations && crate::platform::system_animations_enabled(),
+        );
+        // A-06：系统 HC 运行期热刷新。主题切换没有 egui 事件入口，用 1Hz
+        // 轻量轮询（1 次 SPI + 6 次 GetSysColor）代替 Subclass WndProc；
+        // 仅在状态变化时写全局并立刻重绘。隐藏期不排程（无帧），下次
+        // 显示的首帧按 `now - hc_poll_at ≥ 1s` 自然补检。
+        let now = ui.input(|i| i.time);
+        if now - self.hc_poll_at >= 1.0 {
+            self.hc_poll_at = now;
+            let hc = crate::platform::high_contrast_colors();
+            if crate::theme::high_contrast() != hc {
+                crate::theme::set_high_contrast(hc);
+                ui.ctx().request_repaint();
+            }
+        }
+        if self.window.visible {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(1));
+        }
         if !had_hwnd && self.window.hwnd.is_some() {
             self.refresh_backdrop(ui.ctx());
         }

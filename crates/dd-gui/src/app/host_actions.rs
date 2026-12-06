@@ -470,6 +470,8 @@ impl PaletteApp {
                     confirm_label,
                     is_critical,
                     pending,
+                    // A-6/A-05：记录打开前的焦点，关闭后归还。
+                    focus_return: ctx.memory(|m| m.focused()),
                 });
             }
         }

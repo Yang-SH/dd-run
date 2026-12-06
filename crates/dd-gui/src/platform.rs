@@ -14,12 +14,19 @@ mod paths;
 mod shell;
 mod window;
 
+mod animation;
+mod contrast;
+
+pub use animation::system_animations_enabled;
 pub use autostart::set_autostart;
+pub use contrast::high_contrast_colors;
 pub use cursor::{MouseHideScope, CURSOR_IDLE_HIDE};
 pub use dwm::{
     apply_system_backdrop, apply_window_chrome, is_window_visible, set_immersive_dark,
     set_window_border, system_accent_color, SystemBackdrop,
 };
+#[cfg(test)]
+pub(crate) use fonts::install_test_fonts;
 pub use fonts::{setup_cjk_fonts, trim_working_set};
 pub use lang::system_ui_lang;
 

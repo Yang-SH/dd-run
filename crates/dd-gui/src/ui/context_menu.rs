@@ -18,6 +18,12 @@ impl PaletteApp {
     ///   再在面板内 8px 边距内夹紧，绝不溢出。尺寸绘制前经 `ctx.fonts` 确定性
     ///   预量（复用 [`text_width`]），同帧完成 clamp（无首帧闪烁）。
     pub(crate) fn draw_context_menu(&mut self, ctx: &egui::Context, ui: &egui::Ui) {
+        // F-04：入场 200ms 淡入 + 8px 下滑；缺席帧先播种 false。
+        let entrance = theme::entrance(
+            ctx,
+            egui::Id::new("ctx-menu-entrance"),
+            self.overlay.ctx_menu.is_some(),
+        );
         // D19：列表滚动/改选即关闭——滚动会使锚点与行的对应关系漂移。
         if self.overlay.ctx_menu.is_some() {
             let scrolled = ctx.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO);
@@ -51,8 +57,9 @@ impl PaletteApp {
                 content_w = content_w.max(w);
             }
         }
+        // G-05：min 138 / max 300；超上限时标签按可用宽截断（见绘制处）。
         let menu_w = (content_w + 2.0 * theme::CTX_ITEM_PAD_X + 2.0 * theme::CTX_MENU_PAD + 2.0)
-            .max(theme::CTX_MENU_MIN_W);
+            .clamp(theme::CTX_MENU_MIN_W, theme::CTX_MENU_MAX_W);
         let menu_h = 2.0 * theme::CTX_MENU_PAD
             + rows
                 .iter()
@@ -66,7 +73,7 @@ impl PaletteApp {
         // 仅夹紧——菜单贴指针右侧展开与 Windows 惯例一致）。
         let screen = ctx.viewport_rect();
         let mut x = anchor.x;
-        let mut y = anchor.y;
+        let mut y = anchor.y + theme::entrance_offset(entrance);
         if y + menu_h > screen.bottom() - theme::CTX_MENU_MARGIN {
             let flipped = anchor.y - menu_h - 2.0 * theme::CTX_ANCHOR_OFFSET;
             if flipped >= screen.top() + theme::CTX_MENU_MARGIN {
@@ -111,6 +118,7 @@ impl PaletteApp {
             .order(egui::Order::Tooltip)
             .fixed_pos(egui::pos2(x, y))
             .show(ctx, |ui| {
+                ui.set_opacity(entrance);
                 egui::Frame::default()
                     .fill(p.panel)
                     .stroke(egui::Stroke::new(1.0, p.border))
@@ -142,20 +150,31 @@ impl PaletteApp {
                                         egui::vec2(item_w, theme::CTX_ITEM_H),
                                         egui::Sense::click(),
                                     );
-                                    // hover 与键盘焦点同为 bg1Hover（10B.1）
-                                    if resp.hovered() || entry_i == focus {
+                                    // A-08：菜单项 → Button + 文案。
+                                    crate::ui::focus::a11y_label(
+                                        &resp,
+                                        egui::WidgetType::Button,
+                                        &e.label,
+                                    );
+                                    // C-07：hover 用几何判定（`Response::hovered()`
+                                    // 在本应用链路已知失效）；hover 与键盘焦点同为
+                                    // row_hover 底（10B.1）。
+                                    let hovered = ui.rect_contains_pointer(rect);
+                                    if hovered || entry_i == focus {
                                         ui.painter().rect_filled(
                                             rect,
                                             egui::CornerRadius::same(4),
                                             p.row_hover,
                                         );
                                     }
-                                    if resp.hovered() {
+                                    if hovered {
                                         hover_focus = Some(entry_i);
                                     }
                                     if resp.clicked() {
                                         activated = Some(entry_i);
                                     }
+                                    // C-07：hover/键盘焦点时图标转 accent_stroke，
+                                    // 形成「当前项」的双通道提示（底 + 图标）。
                                     ui.painter().text(
                                         egui::pos2(
                                             rect.min.x + theme::CTX_ITEM_PAD_X,
@@ -164,7 +183,35 @@ impl PaletteApp {
                                         egui::Align2::LEFT_CENTER,
                                         e.glyph,
                                         egui::FontId::proportional(theme::CTX_ICON),
-                                        p.text2,
+                                        if hovered || entry_i == focus {
+                                            p.accent_stroke
+                                        } else {
+                                            p.text2
+                                        },
+                                    );
+                                    // C-07：菜单标签 text → text2；G-05：超 300
+                                    // 时按可用宽截断并补省略号（快捷键优先保位）。
+                                    let shortcut_w = if e.shortcut.is_empty() {
+                                        0.0
+                                    } else {
+                                        theme::CTX_ITEM_GAP
+                                            + crate::ui::widgets::text_width(
+                                                ui,
+                                                e.shortcut,
+                                                font12.clone(),
+                                            )
+                                    };
+                                    let label_avail = (rect.width()
+                                        - 2.0 * theme::CTX_ITEM_PAD_X
+                                        - theme::CTX_ICON
+                                        - theme::CTX_ITEM_GAP
+                                        - shortcut_w)
+                                        .max(24.0);
+                                    let label = crate::ui::widgets::truncate_to_width(
+                                        ui,
+                                        &e.label,
+                                        font14.clone(),
+                                        label_avail,
                                     );
                                     ui.painter().text(
                                         egui::pos2(
@@ -175,9 +222,9 @@ impl PaletteApp {
                                             rect.center().y,
                                         ),
                                         egui::Align2::LEFT_CENTER,
-                                        &e.label,
+                                        &label,
                                         font14.clone(),
-                                        p.text,
+                                        p.text2,
                                     );
                                     if !e.shortcut.is_empty() {
                                         ui.painter().text(

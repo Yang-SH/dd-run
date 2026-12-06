@@ -71,6 +71,10 @@ pub(crate) mod test_support;
 #[cfg(test)]
 mod snapshot_tests;
 
+// A-08/A-09（2026-12-06）：AccessKit 语义树断言（无 GPU，kittest 树自检）。
+#[cfg(test)]
+mod a11y_tests;
+
 // B2②（dd-run-改进分析.md §3.3）：GUI 宿主侧现状注的 doc 契约锚点（仅测试编译）。
 #[cfg(test)]
 mod doc_contract_tests;

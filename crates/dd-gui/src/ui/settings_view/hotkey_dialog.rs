@@ -19,8 +19,11 @@ impl PaletteApp {
     /// ——设置只在确认成功后写入，失败行内报错、候选保留可重试。
     pub(super) fn draw_hotkey_capture_dialog(&mut self, ctx: &egui::Context, p: &theme::Palette) {
         if !self.hotkeys.hotkey_capturing {
+            // F-04：缺席帧播种入场进度，使下次打开从 0 起算。
+            let _ = theme::entrance(ctx, egui::Id::new("hotkey-dialog-entrance"), false);
             return;
         }
+        let entrance = theme::entrance(ctx, egui::Id::new("hotkey-dialog-entrance"), true);
         let lang = self.view.lang_effective;
         let dark = ctx.theme() == egui::Theme::Dark;
         let mut cancelled = false;
@@ -28,25 +31,36 @@ impl PaletteApp {
         let mut reset_clicked = false;
         let mut dialog_rect = egui::Rect::NOTHING;
 
+        // A-6/A-05：首帧记录打开前的焦点并把焦点交给「保存」。捕获期按键
+        // 优先作为候选热键（钩子独占），Tab 圈闭为尽力而为；id 稳定不随
+        // 「应用中」等动态文案变化。
+        if !self.hotkeys.capture_focus_init {
+            self.hotkeys.capture_focus_init = true;
+            self.hotkeys.capture_focus_return = ctx.memory(|m| m.focused());
+            ctx.memory_mut(|m| {
+                m.request_focus(crate::ui::confirm::dialog_button_id("save"));
+            });
+        }
+
         // ── 面板（Tooltip 层：高于遮罩 Foreground，按内容定高）──
         egui::Area::new(egui::Id::new("hotkey_capture_dialog"))
             .order(egui::Order::Tooltip)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .anchor(
+                egui::Align2::CENTER_CENTER,
+                [0.0, theme::entrance_offset(entrance)],
+            )
             .show(ctx, |ui| {
+                ui.set_opacity(entrance);
                 let frame = egui::Frame::default()
                     .fill(p.panel)
                     .stroke(egui::Stroke::new(1.0, p.border))
                     .corner_radius(8.0)
                     .shadow(theme::dialog_shadow(dark))
-                    .inner_margin(egui::Margin {
-                        left: 20,
-                        right: 20,
-                        top: 20,
-                        bottom: 16,
-                    })
+                    .inner_margin(egui::Margin::same(24))
                     .show(ui, |ui| {
-                        // 内容宽 380（窄屏 clamp 到可用宽度，同 confirm.rs）。
+                        // G-06：内容 380–552（外宽 ≤600），窄屏 clamp。
                         ui.set_min_width(380.0f32.min(ui.available_width()));
+                        ui.set_max_width(552.0);
                         // 标题 subtitle1 16·600 + 副题 caption 12 text3。
                         // N17：按捕获目标路由标题（命令槽 / slot 0）——副题仅
                         // slot 0 呈现（命令槽的说明在关键词选择行）。
@@ -62,7 +76,7 @@ impl PaletteApp {
                                         "set.hotkey.dialog_title"
                                     },
                                 ),
-                                16.0,
+                                20.0,
                             )
                             .color(p.text),
                         );
@@ -70,6 +84,7 @@ impl PaletteApp {
                             ui.label(
                                 egui::RichText::new(crate::text::t(lang, "set.hotkey.dialog_sub"))
                                     .size(12.0)
+                                    .line_height(Some(16.0))
                                     .color(p.text3),
                             );
                         }
@@ -95,6 +110,7 @@ impl PaletteApp {
                                                 ui.label(
                                                     egui::RichText::new("+")
                                                         .size(12.0)
+                                                        .line_height(Some(16.0))
                                                         .color(p.text3),
                                                 );
                                                 ui.add_space(4.0);
@@ -119,11 +135,12 @@ impl PaletteApp {
                                                 egui::RichText::new(crate::text::t(
                                                     lang, prompt_key,
                                                 ))
-                                                .size(13.0)
+                                                .size(12.0)
+                                                .line_height(Some(16.0))
                                                 .color(if self.hotkeys.capture_failed {
-                                                    p.danger
+                                                    p.danger_text
                                                 } else {
-                                                    p.accent
+                                                    p.accent_stroke
                                                 }),
                                             );
                                         } else {
@@ -133,6 +150,7 @@ impl PaletteApp {
                                                     ui.label(
                                                         egui::RichText::new("+")
                                                             .size(12.0)
+                                                            .line_height(Some(16.0))
                                                             .color(p.text3),
                                                     );
                                                     ui.add_space(4.0);
@@ -147,14 +165,16 @@ impl PaletteApp {
                         // 提示行 caption 11 text3 + 占用红行 + R-21 警示行。
                         ui.label(
                             egui::RichText::new(crate::text::t(lang, "set.hotkey.hint"))
-                                .size(11.0)
+                                .size(12.0)
+                                .line_height(Some(16.0))
                                 .color(p.text3),
                         );
                         if self.hotkeys.hotkey_apply_failed {
                             ui.label(
                                 egui::RichText::new(crate::text::t(lang, "set.hotkey.occupied"))
                                     .size(12.0)
-                                    .color(p.danger),
+                                    .line_height(Some(16.0))
+                                    .color(p.danger_text),
                             );
                         }
                         if let Some((mods, vk)) = self.hotkeys.hotkey_pending {
@@ -166,7 +186,8 @@ impl PaletteApp {
                                         "set.hotkey.warn_takeover",
                                     ))
                                     .size(12.0)
-                                    .color(p.accent),
+                                    .line_height(Some(16.0))
+                                    .color(p.accent_stroke),
                                 );
                             } else if Self::is_system_reserved_combo(mods, vk) {
                                 // R-21 保留组合：仍劝阻，danger 色与中性说明区分。
@@ -176,7 +197,8 @@ impl PaletteApp {
                                         "set.hotkey.warn_reserved",
                                     ))
                                     .size(12.0)
-                                    .color(p.danger),
+                                    .line_height(Some(16.0))
+                                    .color(p.danger_text),
                                 );
                             }
                         }
@@ -191,6 +213,7 @@ impl PaletteApp {
                                     "set.commandhotkey.keyword_label",
                                 ))
                                 .size(12.0)
+                                .line_height(Some(16.0))
                                 .color(p.text2),
                             );
                             let cmds = &self.draft.settings.custom_commands;
@@ -224,7 +247,12 @@ impl PaletteApp {
                                 }
                             }
                             if let Some(e) = &self.hotkeys.command_slot_err {
-                                ui.label(egui::RichText::new(e).size(12.0).color(p.danger));
+                                ui.label(
+                                    egui::RichText::new(e)
+                                        .size(12.0)
+                                        .line_height(Some(16.0))
+                                        .color(p.danger_text),
+                                );
                             }
                         }
                         ui.add_space(16.0);
@@ -232,7 +260,6 @@ impl PaletteApp {
                         let row_w = ui.available_width();
                         let (row, _) =
                             ui.allocate_exact_size(egui::vec2(row_w, 32.0), egui::Sense::hover());
-                        let btn_font = egui::FontId::proportional(14.0);
                         let applying = self.hotkeys.hotkey_confirm.is_some();
                         let save_text = if applying {
                             crate::text::t(lang, "set.hotkey.applying")
@@ -241,9 +268,10 @@ impl PaletteApp {
                         };
                         let reset_text = crate::text::t(lang, "set.hotkey.dialog_reset");
                         let cancel_text = crate::text::t(lang, "dialog.cancel");
-                        let save_w = text_width(ui, save_text, btn_font.clone()) + 24.0;
-                        let reset_w = text_width(ui, reset_text, btn_font.clone()) + 24.0;
-                        let cancel_w = text_width(ui, cancel_text, btn_font.clone()) + 24.0;
+                        // B-2：与按钮绘制同源预算（14/600 + 2×12，最小 96）
+                        let save_w = fluent_button_width(ui, save_text, 32.0);
+                        let reset_w = fluent_button_width(ui, reset_text, 32.0);
+                        let cancel_w = fluent_button_width(ui, cancel_text, 32.0);
                         // 自右向左排布：取消最右 → 重置居中 → 保存最左。
                         let cancel_rect = egui::Rect::from_min_size(
                             egui::pos2(row.right() - cancel_w, row.min.y),
@@ -272,33 +300,56 @@ impl PaletteApp {
                         // 保存 = accent 主按钮（禁用 = card 底 + text_disabled，
                         // 仍绘制但点击不生效——无候选 / 未改动 / 应用中）。
                         let (save_fill, save_tcol) = if save_enabled {
-                            (p.accent, egui::Color32::WHITE)
+                            // A-06：强调底前景随 HC 切换为 highlightText。
+                            (p.accent, p.on_accent())
                         } else {
                             (p.card, p.text_disabled)
                         };
+                        // A-4 平台例外：热键捕获期按键优先作为候选（钩子独占），
+                        // 按钮只做焦点环 + 鼠标，不做 Space/Enter 激活。
                         if crate::ui::confirm::draw_dialog_button(
                             ui,
                             save_rect,
+                            "save",
                             save_text,
                             save_fill,
                             save_tcol,
                             save_enabled,
+                            save_enabled,
+                            false,
+                            p.accent_hover,
+                            p.accent.gamma_multiply(0.8),
                         ) && save_enabled
                         {
                             save_clicked = true;
                         }
                         if crate::ui::confirm::draw_dialog_button(
-                            ui, reset_rect, reset_text, p.card, p.text, true,
+                            ui,
+                            reset_rect,
+                            "reset",
+                            reset_text,
+                            p.card,
+                            p.text,
+                            true,
+                            true,
+                            false,
+                            p.control_hover,
+                            p.row_pressed,
                         ) {
                             reset_clicked = true;
                         }
                         if crate::ui::confirm::draw_dialog_button(
                             ui,
                             cancel_rect,
+                            "cancel",
                             cancel_text,
                             p.card,
                             p.text,
                             true,
+                            true,
+                            false,
+                            p.control_hover,
+                            p.row_pressed,
                         ) {
                             cancelled = true;
                         }
@@ -313,8 +364,10 @@ impl PaletteApp {
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::LEFT_TOP, [0.0, 0.0])
             .show(ctx, |ui| {
+                // A-6/A-05：遮罩层即模态层；Sense::CLICK 非 focusable。
+                ctx.memory_mut(|m| m.set_modal_layer(ui.layer_id()));
                 ui.painter().rect_filled(screen, 0.0, theme::overlay(dark));
-                let (_, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                let (_, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::CLICK);
                 if resp.clicked() {
                     if let Some(pos) = resp.interact_pointer_pos() {
                         if !dialog_rect.contains(pos) {
