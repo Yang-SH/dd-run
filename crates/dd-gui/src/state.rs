@@ -347,8 +347,18 @@ impl PanelState {
         // 查询变化：旧内联文件结果不再具有权威性，立即丢弃（同帧生效，
         // 避免旧查询的文件行残留到新查询下）。
         self.truncate_inline_items();
+        // 2026-12-06 真机（走查发现⑧）：查询变化后列表按得分重排，旧的选中
+        // 下标会指向新列表里另一项——`↓` 到第 2 行再键入 `vlc`，过滤后高亮
+        // 停在 4 行里的第 3 行，此时 `Enter` 执行的是非最优匹配。**结果集真的
+        // 变了**就回到首条；只是空白增减（`""` → `"  "` 这类渲染完全相同）
+        // 则保持原选中，避免无谓跳动。
+        let prev_visible = std::mem::take(&mut self.visible);
         self.recompute_visible();
-        self.clamp_selection();
+        if self.visible == prev_visible {
+            self.clamp_selection();
+        } else {
+            self.reset_selection();
+        }
         truncated
     }
 
@@ -1501,16 +1511,47 @@ mod tests {
     }
 
     #[test]
-    fn query_change_clamps_selection() {
+    fn query_change_returns_selection_to_first_match() {
         let mut s = PanelState::new(sample_items());
         s.set_query("open");
         s.move_down(); // 选中第 2 个（Open File）
         assert_eq!(s.selected_index(), Some(1));
-        s.set_query("copy"); // 过滤后只剩 1 项 → 夹紧到 0
+        s.set_query("copy"); // 过滤后只剩 1 项 → 回到首条
         assert_eq!(s.selected_index(), Some(0));
         assert_eq!(s.confirm().map(|i| i.title.as_str()), Some("Copy Path"));
         s.set_query(""); // 清空查询 → 重新选中第一项
         assert_eq!(s.selected_index(), Some(0));
+    }
+
+    /// 2026-12-06 走查发现⑧：查询变化后旧下标仍落在新列表范围内（列表按
+    /// 得分重排，下标指向的已是另一项），旧实现只在越界时夹紧 → 高亮停在
+    /// 非首条、`Enter` 执行非最优匹配。查询一变即回首条。
+    #[test]
+    fn query_change_resets_selection_even_when_index_still_in_range() {
+        let titles = [
+            "VLC media player",
+            "VLC media player - reset preferences and cache files",
+            "VLC media player skinned",
+            "Visual Studio Code",
+        ];
+        let items: Vec<PanelItem> = titles.iter().map(|t| PanelItem::new(*t)).collect();
+        let mut s = PanelState::new(items);
+
+        s.set_query("vlc");
+        assert_eq!(s.selected_index(), Some(0), "键入后落在首条");
+        s.move_down();
+        s.move_down();
+        assert_eq!(s.selected_index(), Some(2));
+
+        // 再键入一个字符：列表仍够长，旧下标 2 依然合法 → 旧实现会保留第 3 行
+        s.set_query("vlc m");
+        assert!(s.visible_count() > 1, "前置：过滤后仍有多个候选");
+        assert_eq!(s.selected_index(), Some(0), "查询变化一律回到首条");
+        assert_eq!(
+            s.confirm().map(|i| i.title.as_str()),
+            Some("VLC media player"),
+            "`Enter` 执行的是最优匹配"
+        );
     }
 
     #[test]
