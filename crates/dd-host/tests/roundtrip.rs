@@ -130,6 +130,28 @@ fn load_sample(tmp: &TempDir) -> Option<LoadedExtension> {
     Some(outcome.loaded.into_iter().next().expect("恰好一个扩展"))
 }
 
+/// 本文件 7 条用例各 spawn 一个子进程，cargo 默认按核数并行本文件用例；
+/// 冷启动（刚构建的 exe 首扫 + 页缓存缺失）叠加自身并发，会把 §6.6 的
+/// 1 s 应答 + 1 s 退出窗口与 §10 的 3 s 请求窗口压到贴边。
+/// 与 `roundtrip_builtins.rs` 同一处置：文件内串行化 + 首次预热，
+/// **不为测试放宽 `process.rs` 的冻结常量**。
+static SPAWN_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static WARM_UP: std::sync::Once = std::sync::Once::new();
+
+fn spawn_gate() -> std::sync::MutexGuard<'static, ()> {
+    let gate = SPAWN_GATE
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    WARM_UP.call_once(|| {
+        let tmp = TempDir::new("roundtrip-warmup");
+        if let Some(ext) = load_sample(&tmp) {
+            // 只走一次"构建后首扫 + 首次 spawn/close"，结果不影响断言。
+            let _ = ExtensionProcess::spawn(&ext).map(|process| process.close());
+        }
+    });
+    gate
+}
+
 #[test]
 fn scan_finds_sample_extension_and_resolves_entry() {
     let tmp = TempDir::new("scan");
@@ -160,6 +182,7 @@ fn roundtrip_initialize_top_level_commands_close() {
     };
 
     // ① spawn（§4：discovered → spawned）
+    let _gate = spawn_gate();
     let mut process = ExtensionProcess::spawn(&ext).expect("spawn 示例扩展");
 
     // ② initialize（§5：spawned → initializing → ready）
@@ -253,6 +276,7 @@ fn roundtrip_m2_invoke_get_items_items_changed() {
         );
         return;
     };
+    let _gate = spawn_gate();
     let mut process = ExtensionProcess::spawn(&ext).expect("spawn 示例扩展");
     process.initialize("1.0", "0.1.0").expect("握手成功");
 
@@ -374,6 +398,7 @@ fn unknown_method_returns_method_not_found() {
         );
         return;
     };
+    let _gate = spawn_gate();
     let mut process = ExtensionProcess::spawn(&ext).expect("spawn");
     process.initialize("1.0", "0.1.0").expect("握手");
 
@@ -401,6 +426,7 @@ fn version_negotiation_rejects_version_higher_than_offered() {
         );
         return;
     };
+    let _gate = spawn_gate();
     let mut process = ExtensionProcess::spawn(&ext).expect("spawn");
 
     // §5.3 规则 4：扩展回的版本高于宿主所发（0.9）时，宿主必须拒绝
@@ -453,6 +479,7 @@ fn stdout_eof_is_reported_as_process_exited() {
 
     let mut last_err: Option<ProtocolError> = None;
     for attempt in 1..=3 {
+        let _gate = spawn_gate();
         let mut process = ExtensionProcess::spawn(&ext).expect("spawn 立即退出的进程");
         let err = process
             .call(
@@ -489,6 +516,7 @@ fn roundtrip_m3_get_command_reheat_chain() {
         );
         return;
     };
+    let _gate = spawn_gate();
     let mut process = ExtensionProcess::spawn(&ext).expect("spawn 示例扩展");
     process.initialize("1.0", "0.1.0").expect("握手成功");
 
@@ -536,6 +564,7 @@ fn roundtrip_m4_host_requests_are_answered_and_recorded() {
         );
         return;
     };
+    let _gate = spawn_gate();
     let mut process = ExtensionProcess::spawn(&ext).expect("spawn 示例扩展");
     let init = process.initialize("1.0", "0.1.0").expect("握手成功");
     // M4：示例扩展声明了 3 个 host/* 能力（§7.4 能力前置的"白名单"）
@@ -651,6 +680,7 @@ fn oversized_request_closes_connection_with_32600() {
         return;
     };
 
+    let _gate = spawn_gate();
     let mut process = ExtensionProcess::spawn(&ext).expect("spawn 示例扩展");
     process.initialize("1.0", "0.1.0").expect("握手成功");
 
