@@ -1,6 +1,6 @@
 # dd-run Fluent 2 界面整改实施方案
 
-> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成；真机 7 腿中 5 腿取证、2 腿未覆盖，见 §7.3） ｜ **版本**：v1.11 ｜ **最后更新**：2026-12-06
+> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成；真机 7 腿全部有结论——6 腿通过、窄宽部分通过、DPI 200% 本机 1080p 不可选，见 §7.3） ｜ **版本**：v1.14 ｜ **最后更新**：2026-12-06
 > **依据**：[`fluent2-ui-audit-2026-12-05.md`](./fluent2-ui-audit-2026-12-05.md)（审计基线 v1.2 / v0.4.0）
 > **关联**：[`settings-keys-typography-plan.md`](./settings-keys-typography-plan.md) · [`icons-typography-plan.md`](./icons-typography-plan.md) · [`implementation.md`](./implementation.md) · [`INDEX.md`](./INDEX.md)
 
@@ -667,7 +667,7 @@ cargo test -p dd-gui --lib snapshot -- --ignored
 | 字体 | 冷启动立即唤起、正常启动各一次 | 中文/图标无方块；字重可见；热替换无闪烁崩溃 |
 | 窄宽 | 340 / 460 / 650 / 780 宽 | 按钮不溢出、长英文标签截断而非压叠 |
 
-**2026-12-06 执行结果**（完整记录与 19 张证据图见 [`ui-walkthrough-2026-12-06.md`](./ui-walkthrough-2026-12-06.md)）：
+**2026-12-06 执行结果**（完整记录与 22 张证据图见 [`ui-walkthrough-2026-12-06.md`](./ui-walkthrough-2026-12-06.md)）：
 
 | 腿 | 结果 | 要点 |
 |---|---|---|
