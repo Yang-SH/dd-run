@@ -51,7 +51,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const EXT_ID: &str = "com.ddrun.filesearch";
 const PAGE_ID: &str = "files.results";
@@ -1577,12 +1577,15 @@ fn guide_result() -> GetItemsResult {
 
 /// 本地索引命中 → `FileEntry`（Unix 秒 → `%Y-%m-%d %H:%M`；0 = 未知留空）。
 fn file_entry_from_hit(hit: search_index::LocalHit) -> FileEntry {
-    let modified_raw = if hit.modified > 0 {
-        // 缓存是本地可写数据：越界时间不得 panic（评审发现），溢出时按未知留空。
-        UNIX_EPOCH
-            .checked_add(Duration::from_secs(hit.modified as u64))
-            .map(|time| {
-                DateTime::<Local>::from(time)
+    // 缓存是本地可写数据：越界时间不得 panic（评审发现）。SystemTime 在
+    // Windows 上会因 FILETIME 上限溢出而返回 None，但 Unix 能表示远超
+    // chrono 范围的值，`DateTime::from(SystemTime)` 会 panic——因此先按
+    // chrono 可本地化的上限（9999-12-31）截断，再用返回 Option 的构造器。
+    const MAX_MTIME_SECS: i64 = 253_402_300_799;
+    let modified_raw = if hit.modified > 0 && hit.modified <= MAX_MTIME_SECS {
+        DateTime::<Utc>::from_timestamp(hit.modified, 0)
+            .map(|utc| {
+                utc.with_timezone(&Local)
                     .format("%Y-%m-%d %H:%M")
                     .to_string()
             })
