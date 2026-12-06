@@ -41,6 +41,7 @@ use crate::app::page::PageOutcome;
 use crate::app::pool::WARM_IDLE_HIDDEN_TICK;
 use crate::app::refresh::RefreshState;
 use crate::app::toast_state::ConfirmDialog;
+use crate::app::toast_state::ConfirmExit;
 use crate::app::toast_state::ToastExit;
 use crate::app::toast_state::ToastState;
 use crate::ext_client::ExtClient;
@@ -220,6 +221,8 @@ pub(crate) struct OverlayState {
     pub(crate) toast_exit: Option<ToastExit>,
     /// 待确认的二次确认对话框。
     pub(crate) confirm: Option<ConfirmDialog>,
+    /// F-04 出场副本：确认框关闭后 200ms 的淡出绘制（确认动作已在关闭瞬间执行）。
+    pub(crate) confirm_exit: Option<ConfirmExit>,
     /// 打开中的右键菜单（设计稿 10B，v4.4；`None` = 关闭）。
     pub(crate) ctx_menu: Option<CtxMenuState>,
     /// F-04 出场副本：菜单关闭后 200ms 的淡出绘制（不接交互、不参与断言）。
@@ -771,6 +774,7 @@ impl PaletteApp {
                 toast: None,
                 toast_exit: None,
                 confirm: None,
+                confirm_exit: None,
                 ctx_menu: None,
                 ctx_menu_exit: None,
                 want_ctx_menu_for_selected: false,

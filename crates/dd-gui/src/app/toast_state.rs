@@ -107,6 +107,38 @@ pub(crate) struct ConfirmDialog {
     pub(crate) focus_return: Option<egui::Id>,
 }
 
+/// F-04 出场：确认框关闭瞬间的绘制快照。
+///
+/// 用户裁决：**确认动作在淡出开始时立即执行**，淡出只是画——因此快照里没有
+/// `pending`（命令早已重发），只有还原面板所需的文案与危险态。
+/// `confirm_label` 存**原始值**（可能为空），绘制期再按 i18n 兜底，语言切换
+/// 在淡出窗口内也保持一致口径。
+pub(crate) struct ConfirmExit {
+    pub(crate) title: String,
+    pub(crate) description: String,
+    pub(crate) confirm_label: String,
+    pub(crate) is_critical: bool,
+    pub(crate) started: Instant,
+}
+
+impl ConfirmExit {
+    pub(crate) fn new(dialog: &ConfirmDialog) -> Self {
+        Self {
+            title: dialog.title.clone(),
+            description: dialog.description.clone(),
+            confirm_label: dialog.confirm_label.clone(),
+            is_critical: dialog.is_critical,
+            started: Instant::now(),
+        }
+    }
+
+    /// 出场进度 0→1；达到 [`theme::NORMAL`] 即视为播完（`None` = 可丢弃）。
+    pub(crate) fn progress(&self) -> Option<f32> {
+        let p = self.started.elapsed().as_secs_f32() / theme::NORMAL;
+        (p < 1.0).then_some(p)
+    }
+}
+
 impl PaletteApp {
     pub(crate) fn show_toast(&mut self, message: impl Into<String>, duration_ms: Option<u64>) {
         self.show_toast_kind(ToastKind::Info, message, duration_ms);

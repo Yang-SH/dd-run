@@ -120,10 +120,15 @@ impl PaletteApp {
         if self.overlay.confirm.is_some() {
             let cancel_focused = ctx.memory(|m| confirm_enter_cancels(m.focused()));
             if esc || (enter && cancel_focused) {
-                let dialog = self.overlay.confirm.take().expect("对话框存在");
-                crate::ui::confirm::restore_focus(ctx, dialog.focus_return);
+                // F-04：关框留一份淡出快照（取消没有动作可执行，取消即终态）。
+                let focus_return = self.overlay.confirm.as_ref().and_then(|d| d.focus_return);
+                self.begin_confirm_exit();
+                crate::ui::confirm::restore_focus(ctx, focus_return);
             } else if enter {
+                // F-04：确认动作在这一帧就执行完，快照只负责把「已关闭」画完。
                 let dialog = self.overlay.confirm.take().expect("对话框存在");
+                self.overlay.confirm_exit =
+                    Some(crate::app::toast_state::ConfirmExit::new(&dialog));
                 let params = dialog.pending.confirmed_params();
                 self.dispatch_invoke(&dialog.ext_id, params);
                 crate::ui::confirm::restore_focus(ctx, dialog.focus_return);
@@ -135,7 +140,7 @@ impl PaletteApp {
         // Enter 激活、Esc 关闭并回到列表；Tab/Ctrl+, 一并吞掉不穿透（D19 冻结）。
         if self.overlay.ctx_menu.is_some() {
             if esc {
-                self.overlay.ctx_menu = None;
+                self.close_ctx_menu_with_exit();
             } else if enter {
                 self.activate_ctx_menu(ctx);
             } else if down || tab {
