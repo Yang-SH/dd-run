@@ -1,6 +1,6 @@
 # dd-run Fluent 2 界面整改实施方案
 
-> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成；真机 7 腿全部有结论——6 腿通过、窄宽部分通过、DPI 200% 本机 1080p 不可选，见 §7.3） ｜ **版本**：v1.18 ｜ **最后更新**：2026-12-06
+> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成；真机 7 腿全部有结论——6 腿通过、窄宽部分通过、DPI 200% 本机 1080p 不可选，见 §7.3） ｜ **版本**：v1.19 ｜ **最后更新**：2026-12-06
 > **依据**：[`fluent2-ui-audit-2026-12-05.md`](./fluent2-ui-audit-2026-12-05.md)（审计基线 v1.2 / v0.4.0）
 > **关联**：[`settings-keys-typography-plan.md`](./settings-keys-typography-plan.md) · [`icons-typography-plan.md`](./icons-typography-plan.md) · [`implementation.md`](./implementation.md) · [`INDEX.md`](./INDEX.md)
 
@@ -443,7 +443,7 @@ let settings_focus = self.view.stack.current().is_settings
 | ID | 动作 |
 |---|---|
 | F-03 | **不做**：egui `Shadow` 单层，ambient+key 双层需自定义两遍绘制；登记 |
-| F-04 | **部分**：菜单/对话框/Toast 入场 200ms 淡入 + 8px 滑入；**Toast 与菜单出场已落地（2026-12-06）**——统一走「关闭瞬间内容快照」：Toast 留 `OverlayState::toast_exit`，菜单留 `ctx_menu_exit`（rows/anchor/focus），按 200ms 反向淡出 + 继续下滑 8px 再丢弃；快照不接交互、不重复无障碍播报，菜单淡出期**不铺点击捕获层**，`overlay.toast` / `overlay.ctx_menu` 的移除语义保持原样；菜单四条关闭路径（滚动关闭 / 点外部 / 激活项 / 就地重开）统一经 `close_ctx_menu_with_exit`。对话框出场仍不做（模态 + 确认后动作时序，风险最高）。实现注：egui `animate_bool_with_time` 首次调用直接返回目标值——须在浮层**缺席帧**先以 `false` 播种，present 帧再 `true` 才能从 0 动画；系统/应用动画关闭时直出 |
+| F-04 | **部分**：菜单/对话框/Toast 入场 200ms 淡入 + 8px 滑入；**Toast / 菜单 / 确认框出场已落地（2026-12-06）**——统一走「关闭瞬间内容快照」（`toast_exit` / `ctx_menu_exit` / `confirm_exit`），按 200ms 反向淡出 + 继续下滑 8px 再丢弃；快照不接交互、不重复无障碍播报，菜单淡出期**不铺点击捕获层**，确认框淡出期**不铺遮罩、不设模态层、不请求/归还焦点**（关闭那一帧已 `restore_focus`），`overlay.*` 的移除语义保持原样。**用户裁决（2026-12-06）：确认动作在淡出开始时立即执行**，淡出只是画，快照因此不含 `pending`。**热键捕获框出场仍不做**（捕获期按键语义优先，淡出窗口内再铺一层会干扰候选录入的判定）。实现注：egui `animate_bool_with_time` 首次调用直接返回目标值——须在浮层**缺席帧**先以 `false` 播种，present 帧再 `true` 才能从 0 动画；系统/应用动画关闭时直出 |
 | F-05 | 新增时长常量 `ULTRA_FAST=0.05` / `FASTER=0.10` / `NORMAL=0.20`；交互过渡统一到三档；Spinner 1.5s、骨架 1.4s 为独立节奏常量并登记 |
 | F-06 | **登记**：卡片保持 outline 风格（非 elevated），不做默认阴影 |
 | F-08 | 按钮/开关/导航/radio/pill 的 hover/选中用 `animate_bool_with_time(0.10/0.20)` 插值颜色与位置 |
@@ -464,7 +464,7 @@ let settings_focus = self.view.stack.current().is_settings
 ### C 批出口（2026-12-05 完成）
 
 - C-1/C-2/C-3 全部落地点见 §6 处置表；`theme.rs` 新增 `fluent_c_geometry_constants` / `mix_interpolates_and_clamps` 断言（ROW_RADIUS 4、KEYCAP 4/5、菜单 138/300/6/4、Toast 292/24）。
-- 动效：`theme::anim_bool` / `theme::entrance` / `theme::entrance_offset` + 全局 `ui_animations` 开关（设置在 `app::ui` 每帧写 `设置 ∧ 系统减少动画`）；菜单/对话框/Toast 入场 200ms 淡入 + 8px 滑入，按钮/开关/导航/radio/pill 100/200ms 状态插值。**Toast 与菜单出场（2026-12-06）**：关闭即写内容快照（`toast_exit` / `ctx_menu_exit`），200ms 反向淡出 + 下滑 8px 后丢弃；快照不接交互、不重复 `ARIA live` 播报，菜单淡出期不铺点击捕获层，动画关闭时直出。
+- 动效：`theme::anim_bool` / `theme::entrance` / `theme::entrance_offset` + 全局 `ui_animations` 开关（设置在 `app::ui` 每帧写 `设置 ∧ 系统减少动画`）；菜单/对话框/Toast 入场 200ms 淡入 + 8px 滑入，按钮/开关/导航/radio/pill 100/200ms 状态插值。**Toast / 菜单 / 确认框出场（2026-12-06）**：关闭即写内容快照（`toast_exit` / `ctx_menu_exit` / `confirm_exit`），200ms 反向淡出 + 下滑 8px 后丢弃；确认框按用户裁决「动作立即执行」——关闭帧照旧重发 invoke 并归还焦点，快照不含 `pending`；淡出期无遮罩、无模态层、无 UIA 节点；动画关闭时直出。
 - 交互语义：A-10 几何 hover 手型（按钮/开关/复选框/radio/pill/下拉/对话框按钮）、A-12 截断标签可聚焦 tooltip、A-13 齿轮/返回可见名称、A-14 只读 Banner（`ScrollArea` 之外、四栏常显）。
 - 门禁：`cargo test -p dd-gui --lib` 452 passed / 0 failed / 10 ignored；`clippy -p dd-gui --all-targets -D warnings` 零告警；`cargo fmt --all` 零差异；`node tools/docscan.mjs` 全绿。
 - **已销项（2026-12-06）**：`dd-host --test roundtrip_builtins` 的 `Timeout` / `CloseError::ForceKilled` 抖动**定位为测试自竞争**——该文件 5 条用例各自 spawn 4 个内置扩展（`apps` 每次请求都枚举开始菜单 + PATH），`cargo test` 默认并行本文件的用例，峰值约 20 个并发子进程，把 §10 冻结的 3 s 请求窗口与 §6.6 的 1 s 应答 + 1 s 退出窗口一起压穿（本机并行连跑 8 轮有 6 轮失败，`--test-threads=1` 则 5/5 全绿）。修复：文件内 `SPAWN_GATE` 互斥串行化 + 首次 spawn 预热（`Once`），代价约 3.5 s → 4.9 s；`with_retry_on_timeout` 保留，只兜外部负载。实测：单测二进制并行 8/8、整包 `cargo test -p dd-host` 5/5 全绿。与 dd-gui 无依赖关系这点不变。
@@ -565,7 +565,7 @@ let settings_focus = self.view.stack.current().is_settings
 | F-01 | P2 | B | 实施 | 菜单 shadow16 |
 | F-02 | P2 | B | 实施 | Toast shadow8 |
 | F-03 | P3 | C | 不做 | egui 单层 Shadow；登记 |
-| F-04 | P2 | C | 部分 | 入场 200ms 淡入 + 8px 滑入；Toast 与菜单出场（快照淡出，2026-12-06）已补，对话框出场仍登记 |
+| F-04 | P2 | C | 部分 | 入场 200ms 淡入 + 8px 滑入；Toast / 菜单 / 确认框出场（快照淡出，2026-12-06）已补，热键捕获框出场仍登记 |
 | F-05 | P3 | C | 实施 | 时长常量 50/100/200ms |
 | F-06 | P3 | C | 不做 | 卡片 outline 风格；登记 |
 | F-07 | P3 | B | 实施 | 聚焦底边 50ms |
@@ -754,3 +754,4 @@ cargo test -p dd-gui --lib snapshot -- --ignored   # 金图环境
 | v1.16 | 2026-12-06 | 环境级 flaky 销项：`dd-host --test roundtrip_builtins` 的 `Timeout` / `CloseError::ForceKilled` 归因为**测试自竞争**（本文件 5 条用例并行 spawn 出约 20 个内置扩展子进程，压穿冻结的 3 s 请求窗口与 1 s+1 s 关闭窗口）；改为文件内 `SPAWN_GATE` 串行化 + 首次 spawn 预热，`with_retry_on_timeout` 降级为兜外部负载；并行 8/8、整包 5/5 全绿，其余 90 个 ID 状态不变 |
 | v1.17 | 2026-12-06 | F-04 推进一格：**Toast 出场**落地——关闭瞬间写内容快照 `OverlayState::toast_exit`，200 ms 反向淡出 + 继续下滑 8 px 后丢弃；快照不接交互、不重复 `ARIA live` 播报，`overlay.toast` 的移除语义与到期清理未变（既有断言不受影响），动画关闭时直出；新增 `toast_exit_progress_spans_normal_duration_then_expires` 单测。菜单/对话框出场维持登记（需逐个关闭点接同一套快照）。门禁：`cargo test -p dd-gui --lib` 466 passed / clippy 零告警 / fmt 零差异 |
 | v1.18 | 2026-12-06 | F-04 再推进一格：**菜单出场**落地——`ctx_menu_exit` 快照（rows / anchor / focus）承载 200 ms 淡出 + 下滑；四条关闭路径（滚动 / 点外部 / 激活项 / 就地重开）统一经 `close_ctx_menu_with_exit`，激活路径的 `take` 后补快照；淡出期**不铺点击捕获层**、不接 hover/点击、不重复注册 UIA 项；面板整体隐藏时丢弃副本不做淡出；新增 `ctx_menu_exit_progress_spans_normal_duration_then_expires` 单测（467 passed）。对话框出场仍登记（模态 + 确认后动作时序，风险最高，留最后或不做） |
+| v1.19 | 2026-12-06 | F-04 收口第三格：**确认框出场**落地，按用户裁决「**确认动作在淡出开始时立即执行**」——关闭帧照旧 `take` + `dispatch_invoke` + `restore_focus`，`confirm_exit` 快照只带 title/description/confirm_label/is_critical（**不含 `pending`**，淡出绝不重放命令）；淡出期不铺遮罩、不设模态层、不请求焦点、按钮只画不注册（无点击、无 UIA、无焦点环）。面板绘制抽成 `ConfirmView` + `draw_confirm_area(interactive)` 单一通道，保证关闭前最后一帧与淡出首帧像素一致。Esc / Enter / 遮罩点击三条关闭路径全部接快照（`page_keys.rs` 两处 + `draw_confirm` 一处）。新增 `confirm_exit_snapshot_expires_and_keeps_copy`（468 passed / clippy 零告警 / fmt 零差异）。热键捕获框出场仍登记（捕获期按键语义优先） |
