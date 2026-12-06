@@ -66,6 +66,33 @@ pub(crate) struct ToastState {
     pub(crate) kind: ToastKind,
 }
 
+/// F-04 出场：Toast 关闭瞬间的内容快照。
+///
+/// 与 [`ToastState`] **刻意分离**：`overlay.toast` 的移除时机保持原语义（到期 /
+/// 点关闭即 `None`），到期清理与既有单测都不受影响；淡出只是额外画一层不接交互、
+/// 不做无障碍播报的副本，播完自行丢弃。
+pub(crate) struct ToastExit {
+    pub(crate) message: String,
+    pub(crate) kind: ToastKind,
+    pub(crate) started: Instant,
+}
+
+impl ToastExit {
+    pub(crate) fn new(message: String, kind: ToastKind) -> Self {
+        Self {
+            message,
+            kind,
+            started: Instant::now(),
+        }
+    }
+
+    /// 出场进度 0→1；达到 [`theme::NORMAL`] 即视为播完（`None` = 可丢弃）。
+    pub(crate) fn progress(&self) -> Option<f32> {
+        let p = self.started.elapsed().as_secs_f32() / theme::NORMAL;
+        (p < 1.0).then_some(p)
+    }
+}
+
 /// 待用户二次确认的对话框。
 pub(crate) struct ConfirmDialog {
     /// 发起该命令的扩展（确认后据此重发 `invoke`）。
@@ -130,5 +157,23 @@ mod tests {
         assert_eq!(toast_duration_ms(ToastKind::Info, Some(5_000)), 5_000);
         assert_eq!(toast_duration_ms(ToastKind::Success, None), 2_000);
         assert_eq!(toast_duration_ms(ToastKind::Success, Some(1_500)), 1_500);
+    }
+
+    // ── F-04：Toast 出场进度 ──
+
+    #[test]
+    fn toast_exit_progress_spans_normal_duration_then_expires() {
+        // 起点贴近 0；副本超过 `NORMAL`（= 入场同款 200ms）即视为播完、可丢弃。
+        let ghost = ToastExit::new("已复制".to_string(), ToastKind::Info);
+        let first = ghost.progress().expect("刚建副本应处于淡出中");
+        assert!((0.0..0.05).contains(&first), "起点应贴近 0，实际 {first}");
+
+        // 不 sleep：直接构造一份「已经过了 250ms」的副本。
+        let expired = ToastExit {
+            message: String::new(),
+            kind: ToastKind::Info,
+            started: Instant::now() - Duration::from_millis(250),
+        };
+        assert!(expired.progress().is_none(), "超过 200ms 应视为播完");
     }
 }

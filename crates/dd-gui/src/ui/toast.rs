@@ -1,5 +1,6 @@
 //! Toast 浮层绘制。
 
+use crate::app::toast_state::ToastExit;
 use crate::app::PaletteApp;
 use crate::theme;
 use eframe::egui;
@@ -16,14 +17,48 @@ impl PaletteApp {
     pub(crate) fn draw_toast(&mut self, ctx: &egui::Context) {
         // F-04：入场 200ms 淡入 + 8px 滑入；缺席帧先播种 false。
         let present = self.overlay.toast.is_some();
-        let t = theme::entrance(ctx, egui::Id::new("toast-entrance"), present);
+        let enter = theme::entrance(ctx, egui::Id::new("toast-entrance"), present);
+
+        // F-04 出场：Toast 已移除（到期 / 点关闭）但出场副本还在 → 再画一帧淡出。
+        // 新 Toast 出现、或全局动画关闭（A-07）时丢弃副本，直接消失。
+        let exit = if present || !theme::ui_animations_enabled() {
+            self.overlay.toast_exit = None;
+            None
+        } else {
+            let progress = self
+                .overlay
+                .toast_exit
+                .as_ref()
+                .and_then(|ghost| ghost.progress());
+            if progress.is_none() {
+                self.overlay.toast_exit = None;
+            }
+            progress
+        };
+        if exit.is_some() {
+            // 淡出没有 `animate_bool` 驱动重绘，自己续帧。
+            ctx.request_repaint();
+        }
+
         let Some((message, kind)) = self
             .overlay
             .toast
             .as_ref()
             .map(|t| (t.message.clone(), t.kind))
+            .or_else(|| {
+                self.overlay
+                    .toast_exit
+                    .as_ref()
+                    .map(|ghost| (ghost.message.clone(), ghost.kind))
+            })
         else {
             return;
+        };
+        let exiting = exit.is_some();
+        // 入场：透明度 `enter`、位移 +8 → 0；出场：透明度 1-p、位移继续下滑到 +8。
+        let (opacity, offset) = match exit {
+            Some(p) => (1.0 - p, 8.0 * p),
+            None => (enter, theme::entrance_offset(enter)),
         };
         let mut close_clicked = false;
         // S-17：模态（确认框/热键捕获）期间关闭按钮禁用，避免越过模态层。
@@ -32,27 +67,26 @@ impl PaletteApp {
             .order(egui::Order::Foreground)
             .anchor(
                 egui::Align2::RIGHT_BOTTOM,
-                [
-                    -theme::TOAST_MARGIN,
-                    -theme::TOAST_MARGIN + theme::entrance_offset(t),
-                ],
+                [-theme::TOAST_MARGIN, -theme::TOAST_MARGIN + offset],
             )
             .show(ctx, |ui| {
-                ui.set_opacity(t);
+                ui.set_opacity(opacity);
                 ui.set_width(theme::TOAST_W);
                 // A-09：Toast 属「出现即播报」的浮层。固定 id 的 1×1 节点，
                 // 角色 Alert + ARIA live（错误 assertive，其余 polite），消息
-                // 一变 UIA/朗读器即刻播报，且不依赖焦点。
+                // 一变 UIA/朗读器即刻播报，且不依赖焦点。淡出副本不再播报。
                 let live_resp = ui.interact(
                     egui::Rect::from_min_size(ui.next_widget_position(), egui::vec2(1.0, 1.0)),
                     egui::Id::new("toast-live-region"),
                     egui::Sense::hover(),
                 );
-                crate::ui::focus::a11y_live_region(
-                    &live_resp,
-                    &message,
-                    kind == crate::app::toast_state::ToastKind::Error,
-                );
+                if !exiting {
+                    crate::ui::focus::a11y_live_region(
+                        &live_resp,
+                        &message,
+                        kind == crate::app::toast_state::ToastKind::Error,
+                    );
+                }
                 let p = theme::Palette::of(ui.visuals().dark_mode);
                 // A-06：HC 下阴影不可见、且 Toast 与面板同底——改用 1px
                 // windowText 描边保证可辨；常规主题维持 S-12 无描边。
@@ -101,7 +135,9 @@ impl PaletteApp {
                                 egui::WidgetType::Button,
                                 crate::text::t(self.view.lang_effective, "ui.tooltip.close"),
                             );
-                            let hovered = !modal_open && crate::ui::focus::hover_ok(ui, close_rect);
+                            let hovered = !modal_open
+                                && !exiting
+                                && crate::ui::focus::hover_ok(ui, close_rect);
                             if hovered {
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                 ui.painter().rect_filled(
@@ -117,14 +153,16 @@ impl PaletteApp {
                                 egui::FontId::proportional(12.0),
                                 if hovered { p.text } else { p.text2 },
                             );
-                            if !modal_open && close_resp.clicked() {
+                            if !modal_open && !exiting && close_resp.clicked() {
                                 close_clicked = true;
                             }
                         });
                     });
             });
         if close_clicked {
-            self.overlay.toast = None;
+            if let Some(toast) = self.overlay.toast.take() {
+                self.overlay.toast_exit = Some(ToastExit::new(toast.message, toast.kind));
+            }
         }
     }
 }

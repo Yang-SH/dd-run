@@ -40,6 +40,7 @@ use crate::app::page::PageOutcome;
 use crate::app::pool::WARM_IDLE_HIDDEN_TICK;
 use crate::app::refresh::RefreshState;
 use crate::app::toast_state::ConfirmDialog;
+use crate::app::toast_state::ToastExit;
 use crate::app::toast_state::ToastState;
 use crate::ext_client::ExtClient;
 use crate::hotkey::HotkeyThread;
@@ -214,6 +215,8 @@ pub(crate) const HOTKEY_CONFIRM_TIMEOUT: std::time::Duration = std::time::Durati
 pub(crate) struct OverlayState {
     /// Toast 提示条。
     pub(crate) toast: Option<ToastState>,
+    /// F-04 出场副本：Toast 消失后 200ms 的淡出绘制（不参与交互与断言）。
+    pub(crate) toast_exit: Option<ToastExit>,
     /// 待确认的二次确认对话框。
     pub(crate) confirm: Option<ConfirmDialog>,
     /// 打开中的右键菜单（设计稿 10B，v4.4；`None` = 关闭）。
@@ -763,6 +766,7 @@ impl PaletteApp {
             },
             overlay: OverlayState {
                 toast: None,
+                toast_exit: None,
                 confirm: None,
                 ctx_menu: None,
                 want_ctx_menu_for_selected: false,
@@ -1050,11 +1054,14 @@ impl eframe::App for PaletteApp {
         self.cleanup_inline_files();
         self.try_dispatch_deferred_page(&ctx);
 
-        // Toast 到期清除；未到期则预约重绘
+        // Toast 到期清除；未到期则预约重绘。F-04：清除时留一份出场副本，
+        // `overlay.toast` 的语义（到期即 `None`）保持不变。
         if let Some(toast) = &self.overlay.toast {
             let now = Instant::now();
             if now >= toast.expires {
-                self.overlay.toast = None;
+                if let Some(toast) = self.overlay.toast.take() {
+                    self.overlay.toast_exit = Some(ToastExit::new(toast.message, toast.kind));
+                }
             } else {
                 ctx.request_repaint_after(toast.expires - now);
             }
