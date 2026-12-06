@@ -102,13 +102,26 @@ pub fn setup_cjk_fonts(ctx: &egui::Context) {
 /// mmap 常驻进程全程（`Box::leak` 有意为之——字体生命周期即进程生命周期）；
 /// 映射失败回落整读 `from_owned`（行为与 M6 批次 6.2 完全一致）。
 fn load_font_file(path: &str) -> Option<egui::FontData> {
+    load_font_file_with(path, |_| 0)
+}
+
+/// 读文件并按 `pick_face` 选 face（TTC 多面体用）。
+///
+/// `pick_face` 拿到字节后返回 face 索引，**只在新建 `FontData` 时**写一次，
+/// mmap 与整读两条路径同口径（mmap 切片仍是零拷贝，`FontData::index` 只是
+/// 一个小整数）。
+fn load_font_file_with(path: &str, pick_face: impl Fn(&[u8]) -> u32) -> Option<egui::FontData> {
+    let apply = |mut data: egui::FontData| {
+        data.index = pick_face(&data.font);
+        data
+    };
     match std::fs::File::open(path) {
         Ok(file) => match unsafe { memmap2::Mmap::map(&file) } {
             Ok(mmap) => {
                 let len = mmap.len();
                 let leaked: &'static [u8] = &*Box::leak(Box::new(mmap));
                 log::debug!("[dd-gui] 字体 mmap 化：{path}（{len} B，文件页，不计私有提交）");
-                Some(egui::FontData::from_static(leaked))
+                Some(apply(egui::FontData::from_static(leaked)))
             }
             Err(e) => {
                 let bytes = std::fs::read(path).ok()?;
@@ -116,10 +129,32 @@ fn load_font_file(path: &str) -> Option<egui::FontData> {
                     "[dd-gui] 字体 mmap 失败（{e}），回落整读：{path}（{} B）",
                     bytes.len()
                 );
-                Some(egui::FontData::from_owned(bytes))
+                Some(apply(egui::FontData::from_owned(bytes)))
             }
         },
         Err(_) => None,
+    }
+}
+
+/// TTC（TrueType Collection）里的 face 数；非 TTC（单面 ttf/otf）返回 1。
+fn ttc_face_count(bytes: &[u8]) -> u32 {
+    if bytes.len() < 12 || &bytes[0..4] != b"ttcf" {
+        return 1;
+    }
+    u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]).max(1)
+}
+
+/// CJK 首选 face：`msyh.ttc` / `msyhbd.ttc` 是双面集合——face 0 = **Microsoft
+/// YaHei**、face 1 = **Microsoft YaHei UI**（Fluent 2 的 zh-CN 首选族）。
+///
+/// epaint 的 `FontData` 默认 `index = 0`，等于一直在用非 UI 变体；这里按 name
+/// 表实测结果（2026-12-06，Win11：两文件 face 顺序一致）改取 face 1。集合只有
+/// 一面（异常/精简系统）时回落 0，行为与改动前相同。
+fn cjk_face_index(bytes: &[u8]) -> u32 {
+    if ttc_face_count(bytes) >= 2 {
+        1
+    } else {
+        0
     }
 }
 
@@ -137,7 +172,8 @@ fn load_font_file(path: &str) -> Option<egui::FontData> {
 #[cfg(windows)]
 fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
     let cjk_candidates = [
-        // 优先 msyh.ttc（YaHei，Win7+ 必装且完整含 U+2713 ✓ 与 CJK）
+        // 优先 msyh.ttc（YaHei **UI**，Win7+ 必装且完整含 U+2713 ✓ 与 CJK；
+        // face 1 = YaHei UI，见 `cjk_face_index`）
         r"C:\Windows\Fonts\msyh.ttc",
         r"C:\Windows\Fonts\simhei.ttf",
         r"C:\Windows\Fonts\Deng.ttf",
@@ -160,7 +196,7 @@ fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
         .into_iter()
         .find(|p| std::path::Path::new(p).is_file())
     {
-        if let Some(data) = load_font_file(path) {
+        if let Some(data) = load_font_file_with(path, cjk_face_index) {
             fonts
                 .font_data
                 .insert("cjk".to_owned(), std::sync::Arc::new(data));
@@ -242,7 +278,7 @@ fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
     } else {
         log::debug!("[dd-gui] 未找到 {latin_semibold}（Latin semibold 回退 regular）");
     }
-    if let Some(data) = load_font_file(cjk_bold) {
+    if let Some(data) = load_font_file_with(cjk_bold, cjk_face_index) {
         fonts
             .font_data
             .insert("cjk-bold".to_owned(), std::sync::Arc::new(data));
@@ -529,6 +565,64 @@ pub(crate) fn install_test_fonts(ctx: &egui::Context, ready: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CJK face 选择：`msyh.ttc`/`msyhbd.ttc` 是双面集合，face 0 = Microsoft
+    /// YaHei、face 1 = **Microsoft YaHei UI**（Fluent 2 zh-CN 首选）。epaint 默认
+    /// 取 face 0，等于一直用非 UI 变体，故这里钉住「有第二面就取 1」。
+    #[test]
+    fn cjk_face_index_prefers_the_ui_face_in_a_collection() {
+        // 最小 TTC 头：'ttcf' + version + numFonts。
+        let mut two = Vec::from(*b"ttcf");
+        two.extend_from_slice(&[0, 1, 0, 0]);
+        two.extend_from_slice(&2u32.to_be_bytes());
+        assert_eq!(ttc_face_count(&two), 2);
+        assert_eq!(cjk_face_index(&two), 1, "双面集合取 YaHei UI");
+
+        let mut one = Vec::from(*b"ttcf");
+        one.extend_from_slice(&[0, 1, 0, 0]);
+        one.extend_from_slice(&1u32.to_be_bytes());
+        assert_eq!(cjk_face_index(&one), 0, "单面集合回落 face 0");
+
+        // 普通单面 sfnt（ttf/otf）没有集合头。
+        assert_eq!(ttc_face_count(b"\x00\x01\x00\x00\x00\x09\x00\x80"), 1);
+        assert_eq!(cjk_face_index(b"\x00\x01\x00\x00\x00\x09\x00\x80"), 0);
+        // 截断数据不得 panic。
+        assert_eq!(ttc_face_count(b"ttcf"), 1);
+        assert_eq!(cjk_face_index(b""), 0);
+    }
+
+    /// face 索引必须真的能落成字形：把 CJK 双面集合按 face 1 装进上下文，
+    /// 排一次中文。索引选错（含越界）时 skrifa 解析失败、字号塌成 0 或回落
+    /// 到无 CJK 字形的拉丁字体——宽度断言会立刻报出来。
+    #[cfg(windows)]
+    #[test]
+    fn cjk_text_lays_out_through_the_ui_face() {
+        let fonts = load_cjk_font_definitions().expect("Windows 系统字体栈应可加载");
+        assert_eq!(
+            fonts.font_data.get("cjk").map(|data| data.index),
+            Some(1),
+            "msyh.ttc 应取 face 1（Microsoft YaHei UI），实际未取到"
+        );
+
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts);
+        // 无渲染后端：第一趟只为把字体装进上下文；字形图集增量必须手动清掉，
+        // 否则 `TexturesDelta` 的 Drop 会 debug_assert（没有渲染器消费它）。
+        let mut output = ctx.run_ui(Default::default(), |_ui| {});
+        output.textures_delta.clear();
+        let galley = ctx.fonts_mut(|fonts| {
+            fonts.layout_no_wrap(
+                "设置外观".to_owned(),
+                egui::FontId::proportional(14.0),
+                egui::Color32::WHITE,
+            )
+        });
+        assert!(
+            galley.rect.width() > 40.0,
+            "中文排版宽度异常（face 索引可能无效）：{:?}",
+            galley.rect
+        );
+    }
 
     /// D1（dd-run-改进分析.md §4.9 验收①）：字体加载器在三平台都必须产出
     /// **非空**字体集——Windows 走 msyh/segoeui 系统栈；非 Windows 走系统
