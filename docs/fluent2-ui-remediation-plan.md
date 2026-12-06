@@ -1,6 +1,6 @@
 # dd-run Fluent 2 界面整改实施方案
 
-> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成；真机 7 腿全部有结论——6 腿通过、窄宽部分通过、DPI 200% 本机 1080p 不可选，见 §7.3） ｜ **版本**：v1.15 ｜ **最后更新**：2026-12-06
+> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成；真机 7 腿全部有结论——6 腿通过、窄宽部分通过、DPI 200% 本机 1080p 不可选，见 §7.3） ｜ **版本**：v1.16 ｜ **最后更新**：2026-12-06
 > **依据**：[`fluent2-ui-audit-2026-12-05.md`](./fluent2-ui-audit-2026-12-05.md)（审计基线 v1.2 / v0.4.0）
 > **关联**：[`settings-keys-typography-plan.md`](./settings-keys-typography-plan.md) · [`icons-typography-plan.md`](./icons-typography-plan.md) · [`implementation.md`](./implementation.md) · [`INDEX.md`](./INDEX.md)
 
@@ -467,7 +467,7 @@ let settings_focus = self.view.stack.current().is_settings
 - 动效：`theme::anim_bool` / `theme::entrance` / `theme::entrance_offset` + 全局 `ui_animations` 开关（设置在 `app::ui` 每帧写 `设置 ∧ 系统减少动画`）；菜单/对话框/Toast 入场 200ms 淡入 + 8px 滑入，按钮/开关/导航/radio/pill 100/200ms 状态插值。
 - 交互语义：A-10 几何 hover 手型（按钮/开关/复选框/radio/pill/下拉/对话框按钮）、A-12 截断标签可聚焦 tooltip、A-13 齿轮/返回可见名称、A-14 只读 Banner（`ScrollArea` 之外、四栏常显）。
 - 门禁：`cargo test -p dd-gui --lib` 452 passed / 0 failed / 10 ignored；`clippy -p dd-gui --all-targets -D warnings` 零告警；`cargo fmt --all` 零差异；`node tools/docscan.mjs` 全绿。
-- 已知环境项：`cargo test --workspace` 中 `dd-host --test roundtrip_builtins` 的 `builtin_top_level_commands_non_empty` 在本机 3s 超时（与 dd-gui 无依赖关系，单跑同样复现，登记为环境级 flaky）。
+- **已销项（2026-12-06）**：`dd-host --test roundtrip_builtins` 的 `Timeout` / `CloseError::ForceKilled` 抖动**定位为测试自竞争**——该文件 5 条用例各自 spawn 4 个内置扩展（`apps` 每次请求都枚举开始菜单 + PATH），`cargo test` 默认并行本文件的用例，峰值约 20 个并发子进程，把 §10 冻结的 3 s 请求窗口与 §6.6 的 1 s 应答 + 1 s 退出窗口一起压穿（本机并行连跑 8 轮有 6 轮失败，`--test-threads=1` 则 5/5 全绿）。修复：文件内 `SPAWN_GATE` 互斥串行化 + 首次 spawn 预热（`Once`），代价约 3.5 s → 4.9 s；`with_retry_on_timeout` 保留，只兜外部负载。实测：单测二进制并行 8/8、整包 `cargo test -p dd-host` 5/5 全绿。与 dd-gui 无依赖关系这点不变。
 
 ---
 
@@ -751,3 +751,4 @@ cargo test -p dd-gui --lib snapshot -- --ignored   # 金图环境
 | v1.13 | 2026-12-06 | 真机键盘补测暴露的两处语义缺陷修复并锚定单测（`2132070`、`9a8dd84`）：确认框 `Enter` 改为激活当前焦点按钮（`enter_on_cancel_button_cancels_instead_of_confirming`）；查询变化致结果集改变时选中回到首条 |
 | v1.14 | 2026-12-06 | 字体冷启动腿补测入库（`b52ee1a`）+ 头部状态对齐（`ffa7ec1`）：七腿全部有结论——6 腿通过、窄宽部分通过、DPI 200% 本机 1080p 不可选 |
 | v1.15 | 2026-12-06 | 文档收口：§10 回填 v1.9–v1.14（版本号曾于 `ffa7ec1` 一次性由 v1.11 跳写至 v1.14，v1.12/v1.13 未单独留行，本次按提交归纳补齐）；§7.4 每批 DoD 由 5 个空复选框改为三批回填表，并登记「一批一提交」未遵守（`82fba16` 合并三批）；审计 §8.6 的 S-07 按「仅文档」实况回勾 |
+| v1.16 | 2026-12-06 | 环境级 flaky 销项：`dd-host --test roundtrip_builtins` 的 `Timeout` / `CloseError::ForceKilled` 归因为**测试自竞争**（本文件 5 条用例并行 spawn 出约 20 个内置扩展子进程，压穿冻结的 3 s 请求窗口与 1 s+1 s 关闭窗口）；改为文件内 `SPAWN_GATE` 串行化 + 首次 spawn 预热，`with_retry_on_timeout` 降级为兜外部负载；并行 8/8、整包 5/5 全绿，其余 90 个 ID 状态不变 |
