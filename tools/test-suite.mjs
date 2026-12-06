@@ -638,6 +638,23 @@ export async function executeCommand(command, options = {}) {
     };
   }
 
+  // 早置信号守卫（2026-12-06 macOS 门禁偶发修复）：紧接 spawn 的
+  // `readProcessTable()` 在 macOS 上是同步 `spawnSync("ps")`，慢 runner 上可达
+  // 数十毫秒；被测命令若在这段窗口内给本进程发 SIGTERM（`runSuite stops after a
+  // command is cancelled by a signal` 就是这种夹具），此时还没有监听器，默认动作
+  // 直接终止进程（外层看到 `status: null`），取消/清理逻辑完全没机会执行。
+  // 这里先挂一个只记账的守卫，正式监听器装好后把信号补投递一次。
+  let earlySignal = null;
+  const earlySignalGuard = (signal) => {
+    earlySignal ??= signal;
+  };
+  const releaseEarlySignalGuard = () => {
+    process.removeListener("SIGINT", earlySignalGuard);
+    process.removeListener("SIGTERM", earlySignalGuard);
+  };
+  process.on("SIGINT", earlySignalGuard);
+  process.on("SIGTERM", earlySignalGuard);
+
   // Track descendants while the root is alive so reparenting cannot hide them.
   const readProcessTable = options.readPosixProcessTable ?? readPosixProcessTable;
   let rootProcess = null;
@@ -684,6 +701,7 @@ export async function executeCommand(command, options = {}) {
   const restoreSignalHandlers = () => {
     for (const [signal, handler] of signalHandlers) process.removeListener(signal, handler);
     signalHandlers.clear();
+    releaseEarlySignalGuard();
   };
   const complete = (value) => {
     if (settled) return;
@@ -724,6 +742,9 @@ export async function executeCommand(command, options = {}) {
     process.on(signal, handler);
     signalHandlers.set(signal, handler);
   }
+  // 正式监听器已就位：卸掉早置守卫，并把守卫期间收到的信号补投递。
+  releaseEarlySignalGuard();
+  if (earlySignal) onSignal(earlySignal);
   const timer = setTimeout(() => {
     if (settled || timedOut || cancelledBy) return;
     timedOut = true;

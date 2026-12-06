@@ -653,6 +653,7 @@ cargo test -p dd-gui --lib snapshot -- --ignored
 - **2026-12-06 正典重生成（闭环）**：run `47608735473`（`workflow_dispatch` + `update_snapshots=true`）在 windows-2022 / WARP 上重生成全部 18 张，经新增的 `regenerated-goldens` artifact 回传入库。此前入库的 8 张「本机自比通过」图实为本地口径（缺 CJK 回退字体、界面语言 zh-CN vs runner en-US），在 runner 上同样失配，已一并替换。
 - 金图只验证布局/间距/层级；字体真实字重由 Windows 单测 + 真机截图承接。
 - **2026-12-06 单像素抖动与容差**：run `47615150000`（仅文档提交）首跑 `snapshot_toast_error` 以 **1 个失败像素** 判负（`threshold` 抬到 10.0 仍计 1 → 非 AA 噪音，属 WARP 阴影边缘光栅化抖动），同一 run 重跑即全绿。为此新增仓库根 `kittest.toml`，把 `max_failed_pixels` 放到 **2 px**，其余参数与默认一致；真实布局/配色回归远大于此阈值，护栏强度不变。
+- **2026-12-06 macOS 信号竞态（定位并修复）**：run `47618510976`（纯文档提交 `9398aba`）macOS 红在 node 侧 `runSuite stops after a command is cancelled by a signal`（`status: null !== 0`）。根因非断言口径：`runSuite` 在 `spawn` 后先同步跑 `spawnSync("ps", …)` 读进程表（macOS 可达数十毫秒），信号监听器此时尚未注册，夹具子进程的 SIGTERM 落在无监听器窗口按默认动作杀掉 runner。修复为 `spawn` 后立即挂记账守卫、正式监听器就位后补投递信号（`tools/test-suite.mjs`），断言与重试策略均未放宽。
 
 ### 7.3 真机手工腿
 
