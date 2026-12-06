@@ -10,6 +10,7 @@
 - **测试**：新增纯函数 `confirm_enter_cancels` 与单测 `enter_on_cancel_button_cancels_instead_of_confirming`；`dd-gui --lib` **464 passed / 0 failed / 18 ignored**、fmt 零差异、clippy `-D warnings` 零告警。
 - **真机补测**：设置-外观 `Tab` 14 站到达「不透明度」滑杆，`→`/`←` 逐格生效且 UIA `RangeValue` 与 `40%` 标签同步；C3 确认框改用内置 `shell.run` 的危险查询（`takeown`，无参数仅报错）触达，取证默认焦点（「执行」）、`Tab` 循环、`Esc` 取消、`Enter` 确认。证据 `docs/ui-walkthrough-2026-12-06/images/18-slider-keyboard.png`、`19-confirm-critical.png`；`config.json` 与走查前备份 diff = 0。
 - **遗留**：本机 `SendKeys` 逐字键入与宿主键盘钩子叠加会出现重复/错序（剪贴板粘贴正常），「`↓` 后继续键入仍过滤」待真实键盘复验。
+- **补记（同日）**：上述「乱码」实为系统拼音输入法中文组字（撇号即音节分隔符），先按 `Shift` 切英文后键入干净；`↓` 后键入 `vlc` 查询照常生效、列表重算为 4 行，最后一条键盘腿收口（证据 `docs/ui-walkthrough-2026-12-06/images/20-down-then-type.png`）。另记录观察：过滤后高亮沿用旧下标（`Enter` 会落到非首条），是否改为「查询变化即回首条」待裁决。
 
 ### A-08 / A-09 AccessKit 语义与 Toast live-region（2026-12-06）
 
