@@ -1402,4 +1402,6 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 
 | 2026-12-06 | **金图单像素抖动容差**：run `47615150000`（仅文档提交、代码零改动）`snapshot_toast_error` 以**1 个失败像素**判负，同一 run 重跑全绿；该 1 px 在 `threshold` 抬到 10.0 时仍被计数 → 属 WARP 阴影/边缘光栅化抖动，非 AA 噪音。新增仓库根 `kittest.toml`（`max_failed_pixels = 2`、`threshold`/`output_path` 保持默认），真实布局与配色回归影响面远大于 2 px，护栏强度不变；plan §7.2 记档。 | ✅ 工作副本 |
 
+| 2026-12-06 | **macOS 门禁偶发（登记，未修）**：`fix(gui)` 提交 `1cdbd98` 的 run `47617517614` 中，`dd-gui --bin dd-run` 的 `tests::p1_15_stale_socket_is_reclaimed` 在 macOS 失败（`12 passed / 1 failed`，耗时 10.04 s），同 run `--failed` 重跑即全绿，其余 5 个 job 首跑通过。该用例源码（`crates/dd-gui/src/main.rs`）为 bind → drop → `acquire_unix_socket` 回收陈旧 socket，与本次 `chrome.rs` 改动无依赖。失败段 stdout 为空、日志随重跑被替换，未能定位具体断言 → 按 12-05 先例登记为环境级偶发，待下次复现时抓完整日志再按有界重试修复（不盲改断言）。 | ✅ 工作副本 |
+
 > 构建环境记档：本机 windows-gnu 链接需补 `as.exe`（与 dlltool 同目录）与 `libshlwapi.a`（2026-09-03 修复）；跑测试前须 `export APPDATA`（否则 apps 图标抽取测试必失败，见 CHANGELOG）。
