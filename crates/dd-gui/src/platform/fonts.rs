@@ -54,6 +54,7 @@ pub fn setup_cjk_fonts(ctx: &egui::Context) {
     // 作为占位，避免首帧引用未知族；SEMIBOLD_READY=false 期间 semibold() 仍
     // 回落 proportional，不引用该占位空族。后台字体栈就绪后该族被重建为
     // bold 链（seguisb/msyhbd）并置 ready（A-2，2026-12-05）。
+    // 小字号族（`semibold(size)` 的 <16px 分支）同步占位，同一时刻生效。
     let mut fonts = egui::FontDefinitions::default();
     let prop = fonts
         .families
@@ -62,6 +63,10 @@ pub fn setup_cjk_fonts(ctx: &egui::Context) {
         .unwrap_or_default();
     fonts.families.insert(
         egui::FontFamily::Name(crate::theme::SEMIBOLD_FAMILY.into()),
+        prop.clone(),
+    );
+    fonts.families.insert(
+        egui::FontFamily::Name(crate::theme::SEMIBOLD_TEXT_FAMILY.into()),
         prop,
     );
     ctx.set_fonts(fonts);
@@ -361,7 +366,24 @@ fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
     sb_order.retain(|k| fonts.font_data.contains_key(k.as_str()));
     fonts.families.insert(
         egui::FontFamily::Name(crate::theme::SEMIBOLD_FAMILY.into()),
-        sb_order,
+        sb_order.clone(),
+    );
+
+    // 小字号语义族（2026-12-06 可读性修复）：拉丁仍 600，**CJK 用 regular**。
+    // 雅黑没有 Semibold，700 在 12–14px 的 1x 灰度抗锯齿下笔画粘连；层级改由
+    // 字号与颜色承担。仅把 `cjk-bold` 换成 `cjk`，拉丁与其它回退顺序不变。
+    let mut sb_text_order: Vec<String> = sb_order
+        .iter()
+        .map(|k| if k == "cjk-bold" { "cjk" } else { k.as_str() })
+        .map(String::from)
+        .collect();
+    sb_text_order.retain(|k| fonts.font_data.contains_key(k.as_str()));
+    if sb_text_order.is_empty() {
+        sb_text_order = sb_order;
+    }
+    fonts.families.insert(
+        egui::FontFamily::Name(crate::theme::SEMIBOLD_TEXT_FAMILY.into()),
+        sb_text_order,
     );
 
     if !any_loaded {
@@ -413,13 +435,19 @@ fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
     // semibold 语义族：非 Windows 无系统 bold 候选，回退 regular 链；ready 后
     // 仅命名族包装 regular（不改变字重），避免未知族 panic。热替换会整体
     // 重建 FontDefinitions，必须显式注册。
+    let regular_chain = fonts
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
     fonts.families.insert(
         egui::FontFamily::Name(crate::theme::SEMIBOLD_FAMILY.into()),
-        fonts
-            .families
-            .get(&egui::FontFamily::Proportional)
-            .cloned()
-            .unwrap_or_default(),
+        regular_chain.clone(),
+    );
+    // 小字号语义族同口径（非 Windows 无 bold 文件，两者等价）。
+    fonts.families.insert(
+        egui::FontFamily::Name(crate::theme::SEMIBOLD_TEXT_FAMILY.into()),
+        regular_chain,
     );
 
     if !any_loaded {
@@ -554,6 +582,12 @@ pub(crate) fn install_test_fonts(ctx: &egui::Context, ready: bool) {
         .unwrap_or_default();
     fonts.families.insert(
         egui::FontFamily::Name(crate::theme::SEMIBOLD_FAMILY.into()),
+        prop.clone(),
+    );
+    // `semibold(size)` 在 <16px 走小字号族，测试上下文同样要绑定，否则命名族
+    // 未注册会 panic。
+    fonts.families.insert(
+        egui::FontFamily::Name(crate::theme::SEMIBOLD_TEXT_FAMILY.into()),
         prop,
     );
     ctx.set_fonts(fonts);
@@ -621,6 +655,43 @@ mod tests {
             galley.rect.width() > 40.0,
             "中文排版宽度异常（face 索引可能无效）：{:?}",
             galley.rect
+        );
+    }
+
+    /// 2026-12-06 可读性修复：`semibold(size)` 按字号分族——`< 16px` 走
+    /// `semibold-text`（拉丁 600 / CJK regular），`>= 16px` 才走 `semibold`
+    /// （CJK = YaHei UI Bold）。同时钉住小字号族的 CJK 成员是 regular `cjk`。
+    #[cfg(windows)]
+    #[test]
+    fn small_semibold_keeps_cjk_regular() {
+        let fonts = load_cjk_font_definitions().expect("Windows 系统字体栈应可加载");
+        let text_family = fonts
+            .families
+            .get(&egui::FontFamily::Name(
+                crate::theme::SEMIBOLD_TEXT_FAMILY.into(),
+            ))
+            .expect("小字号语义族必须注册");
+        assert!(
+            !text_family.iter().any(|k| k == "cjk-bold"),
+            "小字号族不得含 CJK bold：{text_family:?}"
+        );
+        assert!(
+            text_family.iter().any(|k| k == "cjk"),
+            "小字号族必须能覆盖 CJK（regular）：{text_family:?}"
+        );
+        assert!(
+            text_family.iter().any(|k| k == "segoe-sb"),
+            "拉丁仍应保留 600：{text_family:?}"
+        );
+
+        // 字号阈值：14 走小字号族、20 走 CJK bold 族（纯函数，不动全局 ready）。
+        assert_eq!(
+            crate::theme::semibold_family_for(14.0),
+            crate::theme::SEMIBOLD_TEXT_FAMILY
+        );
+        assert_eq!(
+            crate::theme::semibold_family_for(20.0),
+            crate::theme::SEMIBOLD_FAMILY
         );
     }
 

@@ -94,6 +94,17 @@ pub const DOT_GAP: f32 = 5.0; // `.dot` margin-right 5px
 /// 语义字重族名（platform.rs 将其绑定到 `seguisb` / `msyhbd` 等 bold 文件）。
 pub const SEMIBOLD_FAMILY: &str = "semibold";
 
+/// 小字号语义族名：拉丁仍用真 600（`seguisb`），**CJK 回到 regular**。
+///
+/// 2026-12-06 真机反馈「设置页加粗字体看不清」的修法：Windows 没有雅黑 Semibold，
+/// CJK 的「600」只能落到 `msyhbd`（**Bold 700**）；700 在 12–14px、1x 灰度抗锯齿
+/// 下笔画粘连（「质」「框」的内框会被填死）。16px 以上 700 仍清晰，故按字号分族：
+/// `< 16` 走本族（中文 regular、拉丁 600），`>= 16` 才用 [`SEMIBOLD_FAMILY`]。
+pub const SEMIBOLD_TEXT_FAMILY: &str = "semibold-text";
+
+/// 小字号语义族的字号上限（不含）：低于此值 CJK 不加粗。
+pub const SEMIBOLD_CJK_MIN_PT: f32 = 16.0;
+
 /// 真实 600 字体是否已就绪（后台字体热替换成功后置 true）。
 ///
 /// O5-a 之后 `FontDefinitions::default()` 可能为空，`setup_cjk_fonts` 同步段
@@ -123,11 +134,28 @@ pub(crate) fn mark_semibold_ready() {
 
 /// 标题字重 `FontId`：分组标题 / 行名 / 空态标题 / 设置卡头等。
 /// 字体未就绪时回落 regular（首帧安全）；就绪后使用真实 600 族。
+///
+/// **按字号分族**：`< 16px` 走 [`SEMIBOLD_TEXT_FAMILY`]——拉丁仍 600，CJK 回落
+/// regular（Windows 无雅黑 Semibold，700 在小字号会糊）；`>= 16px` 才用
+/// [`SEMIBOLD_FAMILY`]（CJK = YaHei UI Bold）。
 pub fn semibold(size: f32) -> eframe::egui::FontId {
     if SEMIBOLD_READY.load(Ordering::Acquire) {
-        eframe::egui::FontId::new(size, eframe::egui::FontFamily::Name(SEMIBOLD_FAMILY.into()))
+        eframe::egui::FontId::new(
+            size,
+            eframe::egui::FontFamily::Name(semibold_family_for(size).into()),
+        )
     } else {
         eframe::egui::FontId::proportional(size)
+    }
+}
+
+/// 语义字重该用哪个族：`< 16px` → 小字号族（中文 regular），否则 CJK bold 族。
+/// 纯函数，便于单测钉住阈值而不触碰全局 ready 标志。
+pub fn semibold_family_for(size: f32) -> &'static str {
+    if size < SEMIBOLD_CJK_MIN_PT {
+        SEMIBOLD_TEXT_FAMILY
+    } else {
+        SEMIBOLD_FAMILY
     }
 }
 
