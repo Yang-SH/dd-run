@@ -98,7 +98,7 @@
 
 实现要点：
 
-- `semibold(size)` 在 `SEMIBOLD_READY` 为 true 时返回 `FontId::new(size, FontFamily::Name(SEMIBOLD_FAMILY))`；字体未就绪/加载失败时返回 `proportional`（`setup_cjk_fonts` 同步段的 `prop` 在 O5-a 后可能为空，直接使用命名族会渲染异常）。
+- `semibold(size)` 在 `SEMIBOLD_READY` 为 true 时**按字号选族**（v1.24）：`semibold_family_for(size)` 是纯函数，`< 16px` 返回 `SEMIBOLD_TEXT_FAMILY`（拉丁 `seguisb` 600 + CJK regular），`>= 16px` 返回 `SEMIBOLD_FAMILY`（再叠 CJK `msyhbd` bold），返回 `FontId::new(size, FontFamily::Name(族))`；字体未就绪/加载失败时返回 `proportional`（`setup_cjk_fonts` 同步段的 `prop` 在 O5-a 后可能为空，直接使用命名族会渲染异常）。两个族在同步占位段、后台字体栈（Windows `sb_text_order` / 非 Windows 回退）、`install_test_fonts` 四处都成对注册，少一处首帧就会引用未知族。
 - `semibold_title(text, size)` = `semibold(size)` + 该字号对应的 `RichText::line_height(Some(h))`；**仅当文本含 CJK 时**加 `size * 0.05` 字距（T-10）。CJK 判定用 `U+4E00–U+9FFF` + `U+3000–U+303F` 全角标点范围，拉丁标题不加字距。
 - `RichText::line_height` 的签名是 `Option<f32>`，调用写 `.line_height(Some(20.0))`。
 - 所有可换行文本（`.wrap()` / 长描述 / 对话框正文 / Toast）必须使用上述 helper 或显式 `line_height`；单行 painter 文本不受 T-08 约束。
@@ -107,6 +107,7 @@
 
 - **helper 在生产代码里无调用者**：绘制层逐点手写 `.size() + .line_height()`（这些站点要与 painter 直绘、宽度预算同源）。helper 保留为 ramp 参考实现（`type_ramp_line_heights` 钉住输出），防回退靠门禁 `no_off_ramp_font_sizes_in_ui_sources`：`src` 里任何字面量字号不在 10/12/14/16/20/24/28/32/40 上即测试失败。该门禁补上了一个真实漏网——主题单选卡副标题曾写死 11 号（已改 12/16）。
 - **CJK 的「600」在本机实际是 700**：Windows 无 YaHei Semibold，`semibold` 族对 CJK 绑 `msyhbd.ttc`（**Microsoft YaHei UI Bold**）；拉丁侧是 `seguisb.ttf`（真 600）。视觉上中文标题比规范略重一档。
+- **小字号中文不走 700（v1.24 修正）**：`msyhbd` 在 12–14px、1x 灰度抗锯齿、无 hinting 下笔画会粘连——设置页卡头「主题外观」「窗口材质与边框」与字段标签在 4x 放大下内框糊死（用户即以此报「加粗字体会导致字看不清」）。CJK 没有 Semibold，700 是唯一「加粗」选项，故改为**按字号分族**：`< 16px` 的 CJK 落 regular（拉丁仍 600，保住英文与数字的层级感），`>= 16px`（空态标题、Dialog 标题、设置页标题）保留 bold。代价是小字号中文不再有字重层级，改由**字号差 + 颜色差**承担（卡头 14/`text` vs 副标题 12/`text3`）。阈值 `SEMIBOLD_CJK_MIN_PT = 16.0`，若后续仍嫌糊可上调，但空态标题会连字重一起丢。
 - **CJK 族取 `Microsoft YaHei UI`（v1.23 修正）**：`msyh.ttc` / `msyhbd.ttc` 各含两面——face 0 = `Microsoft YaHei`、face 1 = `Microsoft YaHei UI`，而 epaint 的 `FontData` 默认 `index = 0`。现已由 `cjk_face_index` 改取 face 1（集合只有一面时回落 0），与 Fluent 2 zh-CN 首选族一致；`cjk_text_lays_out_through_the_ui_face` 做端到端排版断言。
 - **无 optical size**：Segoe UI Variable 的 Text / Display 两档光学尺寸取不到（epaint 0.36 不暴露 `opsz` 轴），20px 以上标题用的是默认实例；Fluent Windows ramp 对 20px+ 标注「semibold display」。
 - **Subtitle 1 行高口径**：实现取 28（Fluent token `lineHeightBase500`）；Fluent 2 设计站 web 表格写 20/26。以 token 为准，差异 2px 已登记。
@@ -503,7 +504,7 @@ let settings_focus = self.view.stack.current().is_settings
 
 | ID | 级别 | 批次 | 处置 | 关键改动与验收 |
 |---|---|---|---|---|
-| T-01 | P1 | A | 实施 | 真实 600：`seguisb.ttf` + `msyhbd.ttc`；语义角色可见加粗 |
+| T-01 | P1 | A | 实施（小字号有偏离） | 真实 600：`seguisb.ttf` + `msyhbd.ttc`；语义角色可见加粗。2026-12-06 可读性回退：CJK 的 700 在 <16px 糊成一团，改按字号分族，中文小字号落 regular（见 §2.2） |
 | T-02 | P2 | B | 实施 | 设置页标题 20/28 600 |
 | T-03 | P2 | B | 实施 | 卡头统一 14/20 600（body1Strong） |
 | T-04 | P2 | B | 实施 | 分组标题 12/16 600，无额外字距（CJK 除外） |
@@ -767,3 +768,4 @@ cargo test -p dd-gui --lib snapshot -- --ignored   # 金图环境
 | v1.21 | 2026-12-06 | 同源 flaky 补漏：整包跑时 `dd-host --test roundtrip` 偶发 1 条失败，而该二进制单跑 6/6 全绿——与本方案 v1.16 同一形状（每条用例各 spawn 一个子进程 + cargo 按核数并行本文件用例 + 冷 exe 首扫/页缓存缺失，压到 §6.6 的 1 s+1 s 与 §10 的 3 s 冻结窗口）。按同一处置补 `SPAWN_GATE`（8 个 spawn 点串行）+ `WARM_UP`（首次一次性 spawn+close 预热），冻结常量仍不放宽。实测：单跑 6/6、整包连跑 2/2 通过；残余风险仅剩机器级重载（不属本方案可修范围，登记不追） |
 | v1.22 | 2026-12-06 | 字体复核与补漏（结论：整体符合 Fluent 2 token 口径）：拉丁 = `SegUIVar`（400）+ `seguisb`（600），CJK = `msyh`/`msyhbd`，字号只落在 10/12/14/16/20 五档、字号→行高 100+ 处零错配、`.wrap()` 全部带行高。修掉一处真实偏离——主题单选卡副标题写死 11 号（Fluent ramp 无 11，且与 T-08「11/13 归一」自相矛盾），改 12/16；新增 `no_off_ramp_font_sizes_in_ui_sources` 把 ramp 变成测试门禁（471 passed）。同时登记三条不可修限制：CJK「600」本机实为 YaHei Bold（700）、CJK 族是 YaHei 而非 YaHei UI、epaint 取不到 Segoe UI Variable 的 `opsz`；helper 无生产调用者的现状也写进 §2.2。金图 `settings_appearance` 预期 +1px 文本，待 CI snapshot job 重生成 |
 | v1.23 | 2026-12-06 | 字体族修正：拉丁本来就对（`SegUIVar.ttf` = Segoe UI Variable），CJK 一直错在 **face 索引**——`msyh.ttc`/`msyhbd.ttc` 是双面集合（face 0 = Microsoft YaHei、face 1 = **Microsoft YaHei UI**），而 epaint `FontData` 默认 `index = 0`，等于从未用上 Fluent 2 的 zh-CN 首选族。改为 `load_font_file_with(path, cjk_face_index)` 取 face 1（单面集合回落 0），mmap/整读两条路径同口径、零拷贝不变。新增 `cjk_face_index_prefers_the_ui_face_in_a_collection`（合成 TTC 头）+ `cjk_text_lays_out_through_the_ui_face`（真实字体端到端排版，索引越界会塌成 0 宽）。473 passed / clippy 零告警 / fmt 零差异。中文文本横向占位会略收窄（YaHei UI 比 YaHei 紧），金图需 CI 重生成 |
+| v1.24 | 2026-12-06 | 加粗可读性修复：真机设置页反馈「加粗字体会导致字看不清」，4x 最近邻放大定位为 14px CJK 700（`msyhbd`）在 1x 灰度抗锯齿、无 hinting 下笔画粘连（「质」「框」内框糊死）。CJK 无 Semibold，700 是唯一加粗档，故改**按字号分族**：新增 `SEMIBOLD_TEXT_FAMILY = "semibold-text"`（拉丁 `seguisb` 600 + CJK regular）与 `SEMIBOLD_CJK_MIN_PT = 16.0`，`semibold(size)` 经纯函数 `semibold_family_for(size)` 选族——`< 16px` 走小字号族、`>= 16px` 仍走 `semibold`（CJK bold），保住标题层级而不牺牲正文清晰度。新族在同步占位、Windows 后台栈（`sb_text_order`）、非 Windows 回退、`install_test_fonts` 四处成对注册；新增 `small_semibold_keeps_cjk_regular` 同时钉住族成员（不含 `cjk-bold`、含 `cjk` 与 `segoe-sb`）与 14/20 阈值。474 passed / clippy 零告警 / fmt 零差异。金图 `settings_appearance` 等因字重变化需 CI 重生成 |
