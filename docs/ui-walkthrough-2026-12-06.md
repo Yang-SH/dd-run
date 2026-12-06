@@ -1,6 +1,6 @@
 # Fluent 2 真机走查记录（2026-12-06）
 
-> **状态**：已执行（7 腿全部取证完成；v1.2 定因「边缘起手失败 = 合成输入时序」，非热区缺陷；v1.3 补登焦点归位的代码侧机制；v1.4 补测滑杆键盘与 C3 确认框、修掉确认框 Enter 键盘陷阱；v1.5 补齐「`↓` 后继续键入仍过滤」并澄清 IME 组字干扰；v1.6 修掉「过滤后高亮沿用旧下标」并真机复验；v1.7 补齐字体冷启动腿） ｜ **版本**：v1.7 ｜ **日期**：2026-12-06
+> **状态**：已执行（7 腿全部取证完成；v1.2 定因「边缘起手失败 = 合成输入时序」，非热区缺陷；v1.3 补登焦点归位的代码侧机制；v1.4 补测滑杆键盘与 C3 确认框、修掉确认框 Enter 键盘陷阱；v1.5 补齐「`↓` 后继续键入仍过滤」并澄清 IME 组字干扰；v1.6 修掉「过滤后高亮沿用旧下标」并真机复验；v1.7 补齐字体冷启动腿；v1.8 增补字体可读性证据腿（CJK face / 小字号字重 / 4x 笔画对照，6 张）并登记「悬停态验收禁用截图取证」） ｜ **版本**：v1.8 ｜ **日期**：2026-12-06
 > **依据**：[`fluent2-ui-remediation-plan.md`](./fluent2-ui-remediation-plan.md) §7.3 真机手工腿
 > **关联**：[`fluent2-ui-audit-2026-12-05.md`](./fluent2-ui-audit-2026-12-05.md) · [`implementation.md`](./implementation.md) · [`INDEX.md`](./INDEX.md)
 
@@ -83,3 +83,23 @@
 | `20-down-then-type.png` | 根页 `↓` 后键入 `vlc`：查询为 `vlc`、列表重算为 4 行，高亮停在第 3 行（修复前，观察 ⑧） |
 | `21-down-then-type-fixed.png` | 同路径复验（修复后）：查询 `vlc`、4 行结果、高亮回到首行 `VLC media player` |
 | `22-font-cold-start.png` | 冷启动后首个可达帧：中文行名/分区标题/图标/底部提示全部正常，无方块 |
+| `23-font-before-main.png` | 字体族修正前的主面板（CJK 取 face 0 = Microsoft YaHei） |
+| `24-font-after-main.png` | 改成 face 1（Microsoft YaHei UI）后的同尺寸主面板 |
+| `25-font-before-settings.png` | 修正前设置页：14px 中文 700 笔画粘连（「质」「框」内框糊死） |
+| `26-font-after-settings.png` | 分族修正后设置页：14px 中文走 regular，笔画分离 |
+| `27-font-zoom-before-cardhead.png` | 「主题外观」4x 最近邻放大（修正前） |
+| `28-font-zoom-after-cardhead.png` | 「主题外观」4x 最近邻放大（修正后） |
+
+## 4. 字体可读性证据（2026-12-06 晚，v1.22–v1.24）
+
+三处修正的证据链，均在真机 100% 缩放、云母材质下抓取：
+
+| 修正 | 改前 | 改后 | 判据 |
+|---|---|---|---|
+| CJK face（v1.23） | `images/23-font-before-main.png` | `images/24-font-after-main.png` | `msyh.ttc` 是双面集合，epaint 默认取 face 0 = Microsoft YaHei；改取 face 1 = Microsoft YaHei UI（Fluent 2 的 zh-CN 首选族） |
+| 小字号字重（v1.24） | `images/25-font-before-settings.png` | `images/26-font-after-settings.png` | 14px 下 CJK 只能落 700，1x 灰度抗锯齿把笔画糊在一起；`< 16px` 改走 regular 后同字号即可读清 |
+| 笔画级对照 | `images/27-font-zoom-before-cardhead.png` | `images/28-font-zoom-after-cardhead.png` | 4x 最近邻放大（无插值），肉眼可比字形本身 |
+
+> **一条取证教训**：悬停 tooltip 截图在本机不可靠——前台其它应用会抢焦点，两次抓取分别落到了桌面壁纸和一个聊天窗口。凡「需要鼠标悬停态」的验收，一律改用纯函数 + 单测（见方案 S-05 收口），不做截图取证。
+
+

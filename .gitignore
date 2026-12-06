@@ -29,6 +29,10 @@ crates/dd-gui/tests/snapshots/*.diff.png
 crates/dd-gui/tests/snapshots/*.new.png
 crates/dd-gui/tests/snapshots/*.old.png
 
+# 真机验收的临时截图（2026-12-06）：随手抓的中间产物，不入库。
+# 要长期留档的证据请挑出来放进 docs/<主题>/images/ 并编号引用。
+/screenshots/
+
 # 清单 §2.2（2026-10-30）：cargo-fuzz 运行衍生物不入库——crash 工件 /
 # 覆盖报告 / fuzz 构建树；语料种子（fuzz/corpus/）与 fuzz/Cargo.lock 入库
 /fuzz/artifacts/
