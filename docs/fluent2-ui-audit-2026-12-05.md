@@ -763,7 +763,7 @@ cargo test -p dd-gui --lib ui_gallery_capture -- --ignored --nocapture
 
 - [x] Menu shadow16（F-01）
 - [x] Toast shadow8（F-02）
-- [x] 浮层 200ms 进出场（F-04｜入场已完成，出场登记）
+- [x] 浮层 200ms 进出场（F-04｜入场已完成；**Toast 出场 2026-12-06 已补**：关闭后 200ms 淡出 + 下滑 8px 的内容快照，快照不接交互、不重复播报；菜单/对话框出场仍登记）
 - [x] 动效时长/曲线 token 化（F-05）
 - [x] 控件状态切换 100/200ms 过渡（F-08）
 
