@@ -114,8 +114,12 @@ impl PaletteApp {
 
         // 确认对话框活跃时：Enter=确认、Esc=取消，其余键不穿透到列表。
         // A-6/A-05：无论取消还是确认，关闭后都归还打开前的焦点。
+        // 2026-12-06 修正：Enter 尊重对话框内的焦点位置——Tab 把焦点移到「取消」
+        // 之后按 Enter 必须取消。此前这里一律确认，导致「Tab→Enter」在意图取消
+        // 时执行危险命令（键盘陷阱）。
         if self.overlay.confirm.is_some() {
-            if esc {
+            let cancel_focused = ctx.memory(|m| confirm_enter_cancels(m.focused()));
+            if esc || (enter && cancel_focused) {
                 let dialog = self.overlay.confirm.take().expect("对话框存在");
                 crate::ui::confirm::restore_focus(ctx, dialog.focus_return);
             } else if enter {
@@ -503,6 +507,36 @@ fn path_back(query: &str) -> String {
     match trimmed.rfind(['\\', '/']) {
         Some(idx) => trimmed[..=idx].to_string(),
         None => String::new(),
+    }
+}
+
+/// 2026-12-06：确认框内 Enter 的落点——焦点停在「取消」时 Enter 视为取消。
+/// 默认焦点在主按钮（`ui::confirm` 首帧把焦点交给 confirm），因此只有用户
+/// 明确 Tab 到「取消」才会命中本分支；键盘陷阱由此闭合。
+fn confirm_enter_cancels(focused: Option<egui::Id>) -> bool {
+    focused == Some(crate::ui::confirm::dialog_button_id("cancel"))
+}
+
+#[cfg(test)]
+mod confirm_enter_tests {
+    use super::confirm_enter_cancels;
+    use crate::ui::confirm::dialog_button_id;
+
+    #[test]
+    fn enter_on_cancel_button_cancels_instead_of_confirming() {
+        assert!(
+            confirm_enter_cancels(Some(dialog_button_id("cancel"))),
+            "焦点在「取消」时 Enter 必须取消"
+        );
+        assert!(
+            !confirm_enter_cancels(Some(dialog_button_id("confirm"))),
+            "焦点在「执行」时 Enter 仍是确认（默认焦点）"
+        );
+        assert!(
+            !confirm_enter_cancels(Some(dialog_button_id("save"))),
+            "其它对话框按钮不参与确认框判定"
+        );
+        assert!(!confirm_enter_cancels(None), "无焦点时按确认路径处理");
     }
 }
 

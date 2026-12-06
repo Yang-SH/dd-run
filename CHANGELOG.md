@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 确认框键盘陷阱修复与走查补测（2026-12-06）
+
+- **修复**：确认框（C3）原先把 `Enter` 一律当作「确认」，而 `Tab` 能把焦点移到「取消」——用户 Tab 到「取消」再按 Enter 会直接执行危险命令。`app/keys/page_keys.rs` 改为「Enter 激活当前焦点按钮」：焦点在「取消」时 Enter 取消，其余情况仍是确认（默认焦点仍在主按钮，保持既有 `Enter=确认` 口径）。
+- **测试**：新增纯函数 `confirm_enter_cancels` 与单测 `enter_on_cancel_button_cancels_instead_of_confirming`；`dd-gui --lib` **464 passed / 0 failed / 18 ignored**、fmt 零差异、clippy `-D warnings` 零告警。
+- **真机补测**：设置-外观 `Tab` 14 站到达「不透明度」滑杆，`→`/`←` 逐格生效且 UIA `RangeValue` 与 `40%` 标签同步；C3 确认框改用内置 `shell.run` 的危险查询（`takeown`，无参数仅报错）触达，取证默认焦点（「执行」）、`Tab` 循环、`Esc` 取消、`Enter` 确认。证据 `docs/ui-walkthrough-2026-12-06/images/18-slider-keyboard.png`、`19-confirm-critical.png`；`config.json` 与走查前备份 diff = 0。
+- **遗留**：本机 `SendKeys` 逐字键入与宿主键盘钩子叠加会出现重复/错序（剪贴板粘贴正常），「`↓` 后继续键入仍过滤」待真实键盘复验。
+
 ### A-08 / A-09 AccessKit 语义与 Toast live-region（2026-12-06）
 
 - **依赖**：启用 `eframe/accesskit`（依赖树 181→184：`accesskit_consumer` / `accesskit_windows` / `accesskit_winit`，均为 AccessKit 官方 MIT OR Apache-2.0；评审见 `docs/fluent2-a08-a09-accesskit-review.md`）。
