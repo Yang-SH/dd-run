@@ -1,6 +1,6 @@
 # dd-run Fluent 2 界面整改实施方案
 
-> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成） ｜ **版本**：v1.6 ｜ **最后更新**：2026-12-06
+> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成） ｜ **版本**：v1.8 ｜ **最后更新**：2026-12-06
 > **依据**：[`fluent2-ui-audit-2026-12-05.md`](./fluent2-ui-audit-2026-12-05.md)（审计基线 v1.2 / v0.4.0）
 > **关联**：[`settings-keys-typography-plan.md`](./settings-keys-typography-plan.md) · [`icons-typography-plan.md`](./icons-typography-plan.md) · [`implementation.md`](./implementation.md) · [`INDEX.md`](./INDEX.md)
 
@@ -650,6 +650,7 @@ cargo test -p dd-gui --lib snapshot -- --ignored
 ```
 
 - **正典以 CI snapshot job 为准**：本地与 runner 存在已知光栅化漂移，合并后由 CI 重生成并回传 PNG，再提交。
+- **2026-12-06 正典重生成（闭环）**：run `47608735473`（`workflow_dispatch` + `update_snapshots=true`）在 windows-2022 / WARP 上重生成全部 18 张，经新增的 `regenerated-goldens` artifact 回传入库。此前入库的 8 张「本机自比通过」图实为本地口径（缺 CJK 回退字体、界面语言 zh-CN vs runner en-US），在 runner 上同样失配，已一并替换。
 - 金图只验证布局/间距/层级；字体真实字重由 Windows 单测 + 真机截图承接。
 
 ### 7.3 真机手工腿
@@ -724,3 +725,4 @@ cargo test -p dd-gui --lib snapshot -- --ignored   # 金图环境
 | v1.5 | 2026-12-06 | A-08/A-09 依赖评审完成（`docs/fluent2-a08-a09-accesskit-review.md`）：+3 crate（MIT/Apache-2.0）、增量编译 2m09s、`WidgetInfo`/live-region API 已核查、13 类自绘控件与 15 处待接线调用点盘点完毕；待批准 |
 | v1.6 | 2026-12-06 | A-08/A-09 实施完成：启用 `eframe/accesskit`（依赖 181→184）、13 类自绘控件补 `WidgetInfo`、开关/滑杆补行名（15 处）、Toast `Role::Alert` + `ARIA live`；新增 `a11y_tests` 4 条语义树断言；461 passed / clippy 0 / fmt 0；真机 UIA 走查通过（行=Button+Toggle、开关=CheckBox、滑杆=Slider 带值、导航 TogglePattern 可激活） |
 | v1.7 | 2026-12-06 | 文档口径校正：§7.1 测试名与实现对齐（合并 WCAG/token 断言、拆阴影三测、更正 3 处函数名）；补 `scrollbar_overlay_constants` 断言；`fluent_c_geometry_constants` 增补 `FOCUS_RING_W`；版本头与版本表顺序修正 |
+| v1.8 | 2026-12-06 | 金图正典重生成：run `47608735473` 在 runner 重生成全部 18 张并经 artifact 回传入库；CI 新增 `Upload regenerated goldens` 回传步骤；本地 8 张「自比通过」图因字体/语言口径失效，一并替换 |
