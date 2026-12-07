@@ -234,19 +234,23 @@ enum TooltipSide {
 fn tooltip_arrow(popup: egui::Rect, anchor: egui::Rect) -> (TooltipSide, [egui::Pos2; 3]) {
     let (ac, pc) = (anchor.center(), popup.center());
     let (dx, dy) = (pc.x - ac.x, pc.y - ac.y);
-    // 夹紧量＝圆角半径，避免三角落在圆角切掉的位置上。
-    let clamp_x = |x: f32| {
-        x.clamp(
-            popup.left() + 4.0 + TOOLTIP_ARROW_W,
-            popup.right() - 4.0 - TOOLTIP_ARROW_W,
-        )
+    // 夹紧量＝圆角半径 + 三角底边**半宽**：底边两端都不得落进圆角。
+    // 旧口径用整条底宽（TOOLTIP_ARROW_W = 12）当内缩，弹层短于 32px 时
+    // 夹紧区间反转（单行 tooltip 盒高 26 = 16 行高 + 6/4 内边距），
+    // `f32::clamp` 直接 panic —— 2026-12-06 闪退即此。
+    const CORNER_INSET: f32 = 4.0;
+    let inset = CORNER_INSET + TOOLTIP_ARROW_W / 2.0;
+    // 弹层某一轴仍短于两倍内缩时（极端窄条）退回中心——绝不把 min > max
+    // 交给 `f32::clamp`。
+    let clamp_axis = |v: f32, lo: f32, hi: f32, fallback: f32| {
+        if lo <= hi {
+            v.clamp(lo, hi)
+        } else {
+            fallback
+        }
     };
-    let clamp_y = |y: f32| {
-        y.clamp(
-            popup.top() + 4.0 + TOOLTIP_ARROW_W,
-            popup.bottom() - 4.0 - TOOLTIP_ARROW_W,
-        )
-    };
+    let clamp_x = |x: f32| clamp_axis(x, popup.left() + inset, popup.right() - inset, pc.x);
+    let clamp_y = |y: f32| clamp_axis(y, popup.top() + inset, popup.bottom() - inset, pc.y);
     let half = TOOLTIP_ARROW_W / 2.0;
     if dy.abs() >= dx.abs() {
         let x = clamp_x(ac.x);
@@ -432,9 +436,38 @@ mod tests {
         assert!(pts.iter().all(|p| p.x >= popup.left()));
         assert!(pts.iter().all(|p| p.x <= popup.right()));
         assert!(
-            (pts[0].x - (popup.left() + 4.0 + TOOLTIP_ARROW_W)).abs() < 0.01,
+            (pts[0].x - (popup.left() + 4.0 + TOOLTIP_ARROW_W / 2.0)).abs() < 0.01,
             "夹紧到圆角内侧：{}",
             pts[0].x
         );
+    }
+
+    /// R-27 回归（2026-12-07 闪退）：单行 Fluent tooltip 盒高 26（16 行高 +
+    /// 6/4 内边距），侧向摆放时旧口径按 `4 + 12` 内缩 → `min > max`，
+    /// `f32::clamp` panic（panic.log 实录 min=484 max=478）。这里锁死两侧
+    /// 摆放都不得 panic，且三角底边仍在可见边上。
+    #[test]
+    fn tooltip_arrow_tolerates_single_line_popup() {
+        let popup_h = 26.0; // 16 行高 + 上下 6/4 内边距
+        let anchor = rect(500.0, 462.0, 20.0, 20.0); // 中心 (510,472)
+
+        // 弹层在右侧：主轴横向 → 纵向夹紧（旧代码在此 panic）
+        let right = rect(530.0, 468.0, 120.0, popup_h);
+        let (side, pts) = tooltip_arrow(right, anchor);
+        assert_eq!(side, TooltipSide::Right);
+        assert!(pts.iter().all(|p| p.y >= right.top() - 0.01));
+        assert!(pts.iter().all(|p| p.y <= right.bottom() + 0.01));
+
+        // 弹层在左侧：同样走纵向夹紧
+        let left = rect(330.0, 468.0, 120.0, popup_h);
+        let (side, pts) = tooltip_arrow(left, anchor);
+        assert_eq!(side, TooltipSide::Left);
+        assert!(pts.iter().all(|p| p.y >= left.top() - 0.01));
+        assert!(pts.iter().all(|p| p.y <= left.bottom() + 0.01));
+
+        // 极端窄条（两轴都短于两倍内缩）：退回中心，同样不得 panic
+        let sliver = rect(500.0, 468.0, 16.0, 16.0);
+        let (_, pts) = tooltip_arrow(sliver, anchor);
+        assert!(pts.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
     }
 }
