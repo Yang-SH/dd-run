@@ -102,6 +102,8 @@ dist/
 
 `.sig` 文本格式（minisign 风格草案）：算法标识行 + untrusted comment + base64 签名 + trusted-comment（内嵌双 SHA256 十六进制锚）。签名动作挂 `tools/package.sh` 尾部（本地 `DDRUN_SIGN_KEY` 环境变量）与 release.yml（Actions secret），双路径同一实现（脚本化，不引外部二进制）。
 
+> **安装目录增量更新的口径（2026-12-07 实例）**：手工替换 `extensions.d/` 下的清单或 exe 时**必须**同时处理同名 `.sig`。签名锚的是签发当时的一对哈希，文件变了签名没变 → `SigCheck::Invalid` **fail-closed** 判 `Pending`，日志 `双哈希与 trusted comment 不符（清单或 exe 已变更）`，设置页 `set.ext.sig_warn` 同时亮起，`com.ddrun.filesearch` 不再拉起。两条正确路径：① 用 CI 签名产物整体覆盖（含 `.sig`）；② 若本机无发行方私钥（本地重编的常态），删掉 `.sig` 即可回落到 R-12 首跑钉扎——判定链此时等价于「从未签过」，宿主会自动钉住当次双哈希与版本。`tools/package.sh` 每次 `rm -rf dist` 后重建，不会产生此问题；踩坑都出在绕过打包脚本、直接拷文件进安装目录的场景（本次即 `.sig` 停在 2026-10-11、exe/清单停在 2026-12-06）。
+
 ---
 
 ## 6. 验收判据（框架级；实施批次细化为单测 + 真机走查双口径）
@@ -159,3 +161,4 @@ dist/
 | v1.11 | 2026-11-26 | P1-2 审计修复：构建与公开发布解耦为 draft/publish，逐产物验 attestation；私钥最小作用域、zip 白名单、`.sig` 目录/symlink 归 Invalid、临时密钥清理与边界回归补齐 |
 | v1.12 | 2026-11-26 | P1-2 闭环：run `45788821936` 三平台候选全 success，四项 attestation、三件哈希、Windows 真钥验签/conformance/GUI 冒烟通过；未公开 Release |
 | v1.13 | 2026-11-29 | 章节引用修正：manifest-schema「分发签名」由重复 §9 调整为 §11，演进规则 §9 与内置注册 §10 保持唯一 |
+| v1.14 | 2026-12-07 | 补安装目录增量更新口径：手工换清单/exe 须同步处理 `.sig`（否则 Invalid → Pending、随包扩展不拉起）；本机无发行方私钥时删 `.sig` 回落 R-12 首跑钉扎 |
