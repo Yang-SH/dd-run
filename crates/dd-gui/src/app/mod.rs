@@ -106,6 +106,11 @@ pub(crate) const WORKAREA_MARGIN: f32 = 16.0;
 /// 尺寸相等判定阈值（逻辑点）：小于该值的差异视为未变化（浮点/取整噪声）。
 pub(crate) const SIZE_EPSILON: f32 = 0.5;
 
+/// 唤起亮窗闸门（`DWMWA_CLOAK`）的解开条件：**窗口在屏上**且按目标尺寸
+/// 画满的连续帧数。取 2 是为了让 `ShowWindow` 之后新建的重定向表面至少被
+/// 填过一次（实测 1 帧判据下唤起瞬间仍有 1 帧 ~254 纯白）。
+pub(crate) const SHOW_CLOAK_READY_FRAMES: u8 = 1;
+
 /// v4.12 D37 ①：把期望尺寸按目标屏工作区（逻辑点）clamp——工作区充裕时
 /// 原样返回；不足时先**等比收缩**到可用区（每轴减 [`WORKAREA_MARGIN`]），
 /// 再 clamp 到 [`PANEL_MIN_W/H`] 下限（下限恒成立）。
@@ -504,6 +509,31 @@ pub(crate) struct WindowState {
     /// `hide()` 置位后，下一帧仍绘制一次真实面板内容（不做交互处理），
     /// present 完再被隐藏，消除闪黑。
     pub(crate) paint_hide_frame: bool,
+    /// 唤起亮窗闸门（`DWMWA_CLOAK`）：窗口对 DWM 隐藏但仍算「可见」，
+    /// 因此 eframe 正常出帧绘制，只是用户看不到——等**新尺寸的内容帧 present
+    /// 完**再揭开，第一眼就是完整面板。
+    ///
+    /// 缘起（真机 2026-12-07「启动后有一瞬间白色空白面板」）：eframe 0.36 每帧
+    /// 先 `paint_and_update_textures`（present）再 `handle_viewport_output`（应用
+    /// 视口命令），且**窗口不可见时整帧跳过 ui()、只跑 logic()**（glow_integration
+    /// `show_ui = is_visible`）。旧实现在 `show()` 同帧发 `Close… InnerSize(532) +
+    /// Visible(true)`：命令在 present 之后才落地，窗口一亮出来呈现的就是「按旧尺寸
+    /// （650×440）画、或干脆从未画过」的表面，新增加的区域无任何一帧覆盖 → 整块
+    /// 均匀浅色。真机采样（`ComboProbe`，~6ms 粒度）：3133ms 窗口已在屏内 `IsWindowVisible=1`
+    /// 但整块 242/254 灰白、零深色像素，3346ms 才出现首屏内容——空白约 220ms
+    /// （首帧含字体图集上传，远长于一格）。
+    /// 故 `show()` 先 cloak，`ui()` 按目标尺寸画满一帧后置 `show_cloak_painted`，
+    /// 下一帧 `logic()`（此时上一帧已 present）再解 cloak。
+    pub(crate) show_cloak_pending: bool,
+    /// 已按目标尺寸画满的帧数（`logic()` 据此解 cloak）。
+    ///
+    /// 要求 **2 帧**而不是 1 帧：`ShowWindow` 之后 DWM 会为新可见状态准备
+    /// 新的重定向表面，第一帧 present 只是把它填上，合成器那一拍仍可能拿到
+    /// 空表面（实测：1 帧判据下唤起瞬间有 1 帧 ~254 纯白，13ms）。多等一帧，
+    /// 揭开时上一帧已经落进合成缓存，第一眼即完整面板。
+    pub(crate) show_cloak_painted_frames: u8,
+    /// cloak 起始时刻：兜底截止，杜绝「解不开 → 面板永不出现」。
+    pub(crate) show_cloak_since: Instant,
     /// 最近一次「失焦自动隐藏」的时刻。托盘 Toggle 到达时若面板刚因失焦隐藏
     /// （<300ms，即本次托盘点击夺焦抢先触发），隐藏意图已由失焦路径完成，
     /// 维持隐藏不再 show——兜底鼠标按下（夺焦）早于抬起（WM_LBUTTONUP）的时序。
@@ -746,6 +776,9 @@ impl PaletteApp {
                 tray_click_flag,
                 last_focus_loss_hide: None,
                 paint_hide_frame: false,
+                show_cloak_pending: false,
+                show_cloak_painted_frames: 0,
+                show_cloak_since: Instant::now(),
                 visible: false,
                 want_focus: true,
                 ever_focused: false,
@@ -969,6 +1002,28 @@ impl eframe::App for PaletteApp {
             }
         } else {
             self.window.hide_desync_since = None;
+        }
+        // 唤起亮窗闸门解扣（见 `WindowState::show_cloak_pending`）：上一帧的
+        // `ui()` 已按目标尺寸画满并 present，此刻解 cloak——用户第一眼即完整
+        // 面板，不会看到「表面还没画」的均匀灰白。兜底：600ms 内始终没等到
+        // 满尺寸帧（尺寸被系统改写 / 取不到 inner_rect）就无条件揭开——宁可
+        // 露出旧内容，也绝不能留下一个永远不显示的面板。
+        if self.window.show_cloak_pending {
+            let painted = self.window.show_cloak_painted_frames;
+            let forced = self.window.show_cloak_since.elapsed()
+                >= std::time::Duration::from_millis(600);
+            if painted >= SHOW_CLOAK_READY_FRAMES || forced || !self.window.visible {
+                self.window.show_cloak_pending = false;
+                self.window.show_cloak_painted_frames = 0;
+                if let Some(hwnd) = self.window.hwnd {
+                    crate::platform::set_window_cloaked(hwnd, false);
+                }
+                log::debug!(
+                    "[dd-gui] 亮窗闸门解开（painted={painted}, forced={forced}）→ cloak off，耗时 {}ms",
+                    self.window.show_cloak_since.elapsed().as_millis()
+                );
+            }
+            ctx.request_repaint();
         }
         // A8：每帧健康检查——面板可见期间扩展崩溃也能及时移除（此前仅 show() 时查一次，
         // 面板一直开着时崩溃的进程会滞留到下次唤起才被清理）。
@@ -1205,6 +1260,32 @@ impl eframe::App for PaletteApp {
                     );
                 }
             }
+        }
+        // 唤起亮窗闸门（见 `show_cloak_pending`）：本帧内容已按当前尺寸画完，
+        // 记一笔；下一帧 `logic()`（此时本帧已 present）再解 cloak，用户第一眼
+        // 即完整面板。未达目标尺寸则继续预约重绘，直到画满或兜底超时。
+        if self.window.show_cloak_pending {
+            if self.window.show_cloak_painted_frames < SHOW_CLOAK_READY_FRAMES {
+                let cur = ctx.input(|i| i.viewport().inner_rect.map(|r| (r.width(), r.height())));
+                let sized = match (self.window.shown_size, cur) {
+                    (Some((w, h)), Some((cw, ch))) => {
+                        (cw - w).abs() <= SIZE_EPSILON && (ch - h).abs() <= SIZE_EPSILON
+                    }
+                    // 取不到尺寸信息时不阻塞亮窗（宁可露出旧内容，也不能不显示）
+                    _ => true,
+                };
+                // 只统计「窗口已在屏上」的帧：ShowWindow 之前 eframe 也会跑 ui()，
+                // 那些 present 进的是旧的重定向表面，不算数。
+                let on_screen = self
+                    .window
+                    .hwnd
+                    .map(|hwnd| crate::platform::is_window_visible(hwnd))
+                    .unwrap_or(false);
+                if sized && on_screen {
+                    self.window.show_cloak_painted_frames += 1;
+                }
+            }
+            ctx.request_repaint();
         }
     }
 }

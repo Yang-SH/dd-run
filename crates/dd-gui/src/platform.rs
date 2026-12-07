@@ -23,7 +23,7 @@ pub use contrast::high_contrast_colors;
 pub use cursor::{MouseHideScope, CURSOR_IDLE_HIDE};
 pub use dwm::{
     apply_system_backdrop, apply_window_chrome, is_window_visible, set_immersive_dark,
-    set_window_border, system_accent_color, SystemBackdrop,
+    set_window_border, set_window_cloaked, system_accent_color, SystemBackdrop,
 };
 #[cfg(test)]
 pub(crate) use fonts::install_test_fonts;

@@ -96,6 +96,16 @@ impl PaletteApp {
         // 唤起一律按目标尺寸在光标所在屏重新居中。
         self.center_on_cursor(ctx, (w, h));
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
+        // 亮窗闸门（见 `WindowState::show_cloak_pending`）：先让 DWM 把窗口藏起来，
+        // 等新尺寸的内容帧 present 完再揭开——否则「同帧 Visible + InnerSize」
+        // 会让未绘制的表面先亮出来（真机 2026-12-07 的 220ms 空白面板）。
+        // hwnd 未取到（启动极早期）时不 cloak，退化为旧行为而不是不显示。
+        self.window.show_cloak_pending = true;
+        self.window.show_cloak_painted_frames = 0;
+        self.window.show_cloak_since = Instant::now();
+        if let Some(hwnd) = self.window.hwnd {
+            crate::platform::set_window_cloaked(hwnd, true);
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         // v4.17a 真机修复：唤起时重置指针基准 + hover 基准。
@@ -127,6 +137,16 @@ impl PaletteApp {
             return;
         }
         log::debug!("[dd-gui] hide()：visible→false（Visible(false) 排队）");
+        // 唤起闸门在途就被隐藏（失焦/ESC 早于内容帧）：撤销并立刻解除 cloak，
+        // 隐藏态无需再藏，也避免残留状态影响下次唤起。
+        if self.window.show_cloak_pending {
+            self.window.show_cloak_pending = false;
+            self.window.show_cloak_painted_frames = 0;
+            if let Some(hwnd) = self.window.hwnd {
+                crate::platform::set_window_cloaked(hwnd, false);
+            }
+            log::debug!("[dd-gui] hide()：撤销在途的唤起亮窗闸门（cloak off）");
+        }
         self.window.panel_open.store(false, Ordering::Relaxed);
         self.window.hide_desync_since = None;
         // v4.17 亚克力体验优化：面板关闭时 take 鼠标守卫并**立即恢复默认光标**。
@@ -583,6 +603,46 @@ mod tests {
         assert!(
             !app.window.scroll_reset_instant,
             "保留态唤起不得强制滚动回顶"
+        );
+    }
+
+    /// 2026-12-07 真机反馈「启动后有一瞬间白色空白面板」：`show()` 必须挂起
+    /// 亮窗闸门（cloak），等新尺寸的内容帧画满再揭开，否则同帧
+    /// `Visible+InnerSize` 会先亮出未绘制的表面（实测 220ms 均匀灰白）。
+    #[cfg(windows)]
+    #[test]
+    fn show_cloaks_window_until_sized_frame_painted() {
+        let mut app = make_app();
+        app.window.visible = false;
+        app.window.show_cloak_pending = false;
+        app.window.show_cloak_painted_frames = crate::app::SHOW_CLOAK_READY_FRAMES; // 上一轮的残留必须被清掉
+
+        app.show(&ctx());
+
+        assert!(app.window.visible, "应用态立即可见（ui() 需要绘制首帧）");
+        assert!(
+            app.window.show_cloak_pending,
+            "唤起时必须挂起亮窗闸门，等新尺寸首帧 present 后再 cloak off"
+        );
+        assert_eq!(
+            app.window.show_cloak_painted_frames, 0,
+            "新一次唤起的「已画满帧数」必须复位，否则会立刻亮窗"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hide_cancels_pending_show_cloak() {
+        let mut app = make_app();
+        app.window.visible = false;
+        app.show(&ctx());
+        assert!(app.window.show_cloak_pending);
+
+        app.hide(&ctx());
+
+        assert!(
+            !app.window.show_cloak_pending,
+            "隐藏时必须撤销在途亮窗闸门，避免隐藏后又 cloak off 点亮窗口"
         );
     }
 

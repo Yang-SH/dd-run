@@ -161,6 +161,39 @@ pub fn apply_window_chrome(hwnd: isize, corner: crate::settings::CornerPref) {
 #[cfg(not(windows))]
 pub fn apply_window_chrome(_hwnd: isize, _corner: crate::settings::CornerPref) {}
 
+/// 唤起亮窗闸门（2026-12-07）：`DWMWA_CLOAK`（= 13，Win8 起文档化）。
+///
+/// cloak 后窗口仍满足 `IsWindowVisible`（winit/eframe 照常出帧绘制），但 DWM
+/// 不参与合成 → 用户看不到。用于「新尺寸首帧还没画完就别亮窗」：eframe 0.36
+/// 每帧先 present 再应用 `ViewportCommand`，同帧 `Visible(true)+InnerSize` 会
+/// 先亮出未绘制的表面（真机实测 220ms 均匀灰白空白面板）。返回是否设置成功；
+/// 失败仅记日志，调用方按「未 cloaked」继续（退化为旧行为，不会不显示）。
+#[cfg(windows)]
+pub fn set_window_cloaked(hwnd: isize, cloaked: bool) -> bool {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
+    let value: i32 = i32::from(cloaked);
+    let hr = unsafe {
+        DwmSetWindowAttribute(
+            hwnd as HWND,
+            DWMWA_CLOAK as u32,
+            (&value) as *const i32 as *const core::ffi::c_void,
+            std::mem::size_of::<i32>() as u32,
+        )
+    };
+    if hr != 0 {
+        log::debug!("[dd-gui] DWMWA_CLOAK({cloaked}) 应用失败（hr=0x{hr:x}）→ 按未 cloaked 处理");
+        return false;
+    }
+    true
+}
+
+/// 非 Windows 平台无 cloak 语义，返回 false（调用方按未 cloaked 处理）。
+#[cfg(not(windows))]
+pub fn set_window_cloaked(_hwnd: isize, _cloaked: bool) -> bool {
+    false
+}
+
 /// 面板外描边（M2，2026-09-13）：`DWMWA_BORDER_COLOR`（= 34，Win11 文档化）。
 /// 材质生效时 1px 实色描边压在窗口边缘——Mica 染色极淡，面板边界与桌面易融，
 /// 描边给出可辨轮廓，且跟随 [`apply_window_chrome`] 的圆角形状（DWM 自绘、
