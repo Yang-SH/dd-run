@@ -539,11 +539,16 @@ impl PaletteApp {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let apply_label = crate::text::t(lang, "set.bgimg.apply");
                 let clear_label = crate::text::t(lang, "set.bgimg.clear");
-                let btns_w =
-                    text_width(ui, apply_label, egui::FontId::proportional(CONTROL_FONT_PT))
-                        + text_width(ui, clear_label, egui::FontId::proportional(CONTROL_FONT_PT))
-                        + 48.0;
-                let path_w = (ui.available_width() - btns_w).max(160.0);
+                // 按钮宽必须走 `fluent_button_width`（含 2×12 padding 与 96 最小宽），
+                // 再补上「输入框↔设为背景↔清除」之间 2 个 item_spacing；漏算会把整行
+                // 顶出 `available_width`，卡片被撑宽后与同栏其他卡片右边缘错位。
+                let gap = ui.spacing().item_spacing.x;
+                let (path_w, _) = bg_path_row_widths(
+                    ui.available_width(),
+                    fluent_button_width(ui, apply_label, CONTROL_H),
+                    fluent_button_width(ui, clear_label, CONTROL_H),
+                    gap,
+                );
                 draw_fluent_textbox(
                     ui,
                     path_w,
@@ -881,5 +886,48 @@ impl PaletteApp {
                 ui.ctx().request_repaint_after(ARM_WINDOW); // 超时后重绘 → 按钮复原
             }
         }
+    }
+}
+
+/// 「背景图 · 图片路径」行的宽度预算（纯函数，便于回归测试）。
+///
+/// 返回 `(输入框宽, 整行占用宽)`。**整行必须 ≤ 可用宽**：egui 的
+/// `horizontal` 里超宽会把 `Frame` 撑大，卡片比同栏其他卡片宽，右侧被
+/// `ScrollArea` 裁切（真机截图 2026-12-07：背景图卡片的「清除」按钮被切掉）。
+/// `apply_w` / `clear_w` 须传 `fluent_button_width` 的真实盒宽（含 padding
+/// 与 96 最小宽下限），`gap` 为该行的 `item_spacing.x`（输入框左右各一次）。
+pub(super) fn bg_path_row_widths(available: f32, apply_w: f32, clear_w: f32, gap: f32) -> (f32, f32) {
+    let fixed = apply_w + clear_w + 2.0 * gap;
+    let path_w = (available - fixed).max(160.0);
+    (path_w, path_w + fixed)
+}
+
+#[cfg(test)]
+mod row_width_tests {
+    use super::bg_path_row_widths;
+
+    /// 中文「设为背景」「清除」都触发 96 最小宽：96+96+2×8 = 208 固定占用。
+    #[test]
+    fn bg_path_row_fits_available_width() {
+        let (path_w, row_w) = bg_path_row_widths(390.0, 96.0, 96.0, 8.0);
+        assert!((path_w - 182.0).abs() < 0.01, "path_w = {path_w}");
+        assert!(row_w <= 390.0 + 0.01, "整行溢出会撑宽卡片：row_w = {row_w}");
+    }
+
+    /// 设置页内容列实测 438～584：都不能溢出。
+    #[test]
+    fn bg_path_row_fits_real_settings_column() {
+        for available in [438.0_f32, 520.0, 584.0] {
+            let (_, row_w) = bg_path_row_widths(available, 96.0, 96.0, 8.0);
+            assert!(row_w <= available + 0.01, "available={available} row_w={row_w}");
+        }
+    }
+
+    /// 极窄时保底 160（输入框不再压缩），允许溢出，由外层裁切。
+    #[test]
+    fn bg_path_row_keeps_floor_when_narrow() {
+        let (path_w, row_w) = bg_path_row_widths(200.0, 96.0, 96.0, 8.0);
+        assert_eq!(path_w, 160.0);
+        assert!(row_w > 200.0);
     }
 }
