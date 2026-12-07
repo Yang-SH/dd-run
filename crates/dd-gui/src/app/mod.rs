@@ -1045,6 +1045,9 @@ impl eframe::App for PaletteApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // 唤起闸门期间的帧耗时诊断（只在唤起那一两帧采样，常态零开销）：
+        // 用来区分「首帧真在画」与「首帧迟迟不来」（后者 = 唤醒/调度问题）。
+        let prime_frame_t0 = self.window.show_cloak_pending.then(std::time::Instant::now);
         // v4.7 D31：首个 ui 帧捕获 HWND 并按已加载设置应用材质（成功 → 面板
         // 透明化；失败 → 回退不透明，后续帧不再重复调用）。
         let had_hwnd = self.window.hwnd.is_some();
@@ -1283,6 +1286,13 @@ impl eframe::App for PaletteApp {
                     .unwrap_or(false);
                 if sized && on_screen {
                     self.window.show_cloak_painted_frames += 1;
+                    if let Some(t0) = prime_frame_t0 {
+                        log::debug!(
+                            "[dd-gui] 唤起首帧：ui() 全程 {}ms（frames={}）",
+                            t0.elapsed().as_millis(),
+                            self.window.show_cloak_painted_frames
+                        );
+                    }
                 }
             }
             ctx.request_repaint();

@@ -108,6 +108,11 @@ impl PaletteApp {
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        // 显式约一帧：`Visible(true)`/`InnerSize` 本身不保证换来一次重绘（真机
+        // 2026-12-07 实测有一次整段 637ms 没有任何 ui() 帧，闸门只能等兜底超时
+        // 才解开，面板迟迟不出）。这里补一次重绘请求，`logic()` 的闸门每帧还会
+        // 继续续约，直到真正画满。
+        ctx.request_repaint();
         // v4.17a 真机修复：唤起时重置指针基准 + hover 基准。
         // 面板隐藏期间指针可能已移到别处，若沿用上次遗留坐标，首帧
         // `last_pointer_pos != current_hover_pos` 会被判成"鼠标移动过"→ hover
