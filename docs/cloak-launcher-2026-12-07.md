@@ -1,6 +1,6 @@
 # 方案三：常驻窗口 + DWM Cloak 开关（cloak-launcher）实施方案
 
-> 版本：2026-12-07 v1.0
+> 版本：2026-12-07 **v1.1（已按代码逐条核对，修订记录见 §14）**
 > 目标版本：dd-run 0.4.x（不改变扩展协议与设置结构）
 > 关联：`docs/panel-flash-white-2026-12-07.md`（闪白根因）、`docs/memory-optimization-plan.md §3`（隐藏期内存口径）
 
@@ -55,7 +55,9 @@
 
 ### 3.1 一个不变量（全方案的地基）
 
-> **窗口从创建到进程退出，永远保持 `WS_VISIBLE`；任何"隐藏/显示"都不再调用 `ShowWindow`，只改 `DWMWA_CLOAK`。**
+> **窗口从"首帧就绪"起，直到进程退出，永远保持 `WS_VISIBLE`；全程只调用一次 `ShowWindow`（首帧的 `SW_SHOWNOACTIVATE`），此后任何"隐藏/显示"都只改 `DWMWA_CLOAK`。**
+
+（v1.1 更正：v1.0 写的是"从创建起"，与 §4.3 的启动方式不符——创建时必须保持隐藏，否则开机自启会抢焦点。准确的表述是"创建时隐藏 → 首帧一次性变可见 → 之后再不 ShowWindow"。）
 
 推论（后续所有设计都由此推出）：
 
@@ -72,7 +74,7 @@
 | UI 线程（egui `logic()`） | 状态机权威：复位、取数、焦点基准、**隐藏方向的 cloak on**、就绪帧绘制 | 不在唤起关键路径上做任何阻塞动作 |
 | 托盘线程（`tray.rs`） | 产生 `Toggle/OpenSettings/Exit` 事件（不变） | 不直接操作窗口可见性（不变） |
 
-> 关键约束：**两个执行体对 `PANEL_VISIBLE` 只做 CAS，不做盲写**；且"显示"方向只允许热键线程抢跑，"隐藏"方向只允许 UI 线程执行。这样任意时刻只有一个执行体能改变可见性方向，不会出现"窗口已隐形但状态还是 visible"的中间态。
+> 关键约束：**跨线程共享的 `panel_open` 只允许"隐藏→显示"方向用 CAS 抢跑，隐藏方向用普通写**（v1.1 更正：原写"两侧都 CAS"会把合法的隐藏取消掉，见 §6.4 竞态判断）；且"显示"方向只允许热键线程抢跑，"隐藏"方向只允许 UI 线程执行。这样任意时刻只有一个执行体能改变可见性方向，不会出现"窗口已隐形但状态还是 visible"的中间态。
 
 ### 3.3 状态机
 
@@ -96,7 +98,7 @@
 ```
 用户按 Ctrl+Space
   └─ 热键线程 GetMessageW(WM_HOTKEY)            [0ms]
-       ├─ 读 PANEL_VISIBLE
+       ├─ 读 panel_open
        │    ├─ false → CAS false→true 成功：
        │    │    ├─ GetCursorPos → MonitorFromPoint → GetMonitorInfo（工作区）
        │    │    ├─ 目标物理尺寸 = f(逻辑尺寸快照, 目标屏 DPI)
@@ -135,16 +137,28 @@ hide()
 
 > **顺序要点**：先 cloak on 再画就绪帧。若反过来，用户会看到"面板内容瞬间被清空"再消失。
 
-### 4.3 首次启动
+### 4.3 首次启动（v1.1 修订：**不能**改 `with_visible(true)`）
 
 ```
-创建窗口：with_visible(true) + with_position(OFFSCREEN) + taskbar(false) + transparent
-  └─ 第 1 帧 ui()：捕获 HWND → set_window_cloaked(true) → 应用材质
-  └─ 初始化完成后 hide()（现有行为）→ 画就绪帧 → READY_TICK≠0
+创建窗口：保持 with_visible(false) + with_position(OFFSCREEN) + taskbar(false) + transparent
+  └─ 第 1 帧 ui()：
+        ├─ 捕获 HWND → set_window_cloaked(hwnd, true)      ← 先隐形
+        ├─ ShowWindow(hwnd, SW_SHOWNOACTIVATE)（全流程唯一一次 ShowWindow）
+        └─ 应用材质 / 底色
+  └─ "启动就绪"（聚合 kicked off 之后，见下）：
+        ├─ SetWindowPos 到预期尺寸（仍 OFFSCREEN）
+        ├─ apply_ready_appearance() + paint_hide_frame=true
+        └─ 本帧画就绪帧 → READY_TICK≠0
 ```
+
+**为什么不用 `with_visible(true)`（v1.1 更正）**：开机自启时窗口以 `WS_VISIBLE` 创建，Windows 会把它当普通顶层窗口走激活流程，**抢走用户当前窗口的焦点**（本应用是常驻后台的启动器，这是严重回归）。正确做法是保持"创建即隐藏"，用一次 `SW_SHOWNOACTIVATE` 只把它变成 OS 可见、不激活。
+
+**为什么这样也安全（已核实）**：winit 的 `Window::is_visible()` 在 Windows **实时查询** `IsWindowVisible(hwnd)`（`winit-0.30.13/src/platform_impl/windows/window.rs`），不是缓存状态；所以绕过 winit 直接调 `ShowWindow` 不会被判定为"仍未显示"。同时 eframe 在窗口隐藏时**照常跑 `ui()`**（真机日志有 `visible=false` 帧），首帧块可正常执行。
 
 - 启动期窗口在 `(-20000,-20000)`，即使 cloak 尚未生效也没有像素外泄；
-- `with_visible(true)` 让 eframe 启动即跑真实 `ui()`，**字形图集/纹理在启动期自然构建完成**（原先"预热帧"想达成的效果，此处免费获得，且无需额外代码）。
+- 首帧 cloak 后仍会 present（cloak 不阻断交换链），启动期即可把字形图集/纹理建好（原"预热帧"想达成的效果，此处免费）。
+
+**必须新增"启动就绪帧"步骤（v1.1 新增缺口 A2）**：现有代码**没有任何启动期 `hide()` 调用**（`main.rs` 只有一条 `Visible(false)`）。若不补这一步，`READY_TICK` 恒为 0 → **第一次唤起必定走 fallback**，方案的核心收益第一次用不上；且启动窗口尺寸是 viewport 默认值、位置在屏幕外，画出来的"就绪帧"尺寸必然与首次目标不符。因此需要一次显式的"启动 prime"：按（记忆/基准）尺寸定位到屏幕外 → 画就绪帧 → 标记 ready。
 
 ### 4.4 回退路径（fallback 闸门，仅在异常时）
 
@@ -165,12 +179,19 @@ UI 线程 show()：
 
 ## 5. 关键设计决策
 
-### D1 用 `PANEL_VISIBLE: Arc<AtomicBool>` 作为跨线程唯一真相
+### D1 复用 `panel_open` 作为跨线程唯一真相（v1.1 更正：不要新增原子量）
 
-现有 `panel_open` 语义是"面板是否打开"（驱动 1s 看门狗与扩展保活），与"是否可见"不完全等价。**新增独立的 `panel_visible` 原子量**，在 `PaletteApp::new` 中与 `panel_open` 一起注入，热键线程持有 clone。
+**核对发现**：`panel_open` 现在是个**死变量**——全仓只有 `hide()` 置 `false`（lifecycle.rs:155）和 `logic()` 的可见性自愈块置 `true`（mod.rs:995），**正常 `show()` 从不置 true**。后果：`main.rs:154` 那个每秒重绘的自愈看门狗线程**从来没工作过**（"拖拽后面板空白"那条自愈实际处于关闭状态）。
 
-- 写点：热键线程（仅 false→true 的 CAS）、UI 线程 `show()`（true→true 幂等）、`hide()`（true→false）。
-- 读点：热键线程 Toggle 分支、托盘分支（保持现有 `self.window.visible` 为主，原子量仅作热键线程镜像）。
+因此不新增 `panel_visible`，而是**修复 `panel_open` 的写入点并复用它**：
+
+- `show()` / 快速路径：`store(true)`（快速路径用 CAS）；
+- `hide()`：`store(false)`（普通写，理由见 §6.4 竞态判断）；
+- 语义定为"面板是否对用户可见"，与看门狗口径一致（看门狗本来就该在可见时跑）。
+
+> 单一真相原则：两个原子量描述同一个事实，迟早漂移。
+
+（D1 原文中"新增独立 `panel_visible`"作废。）
 
 ### D2 热键线程只走"显示"方向，隐藏仍由 UI 线程执行
 
@@ -248,19 +269,37 @@ static READY_EPOCH: AtomicU64 = AtomicU64::new(1);
 
 判定用 `GetForegroundWindow() == hwnd` 而非返回值（`SetForegroundWindow` 返回值不可靠）。
 
-### D8 移除 `ViewportCommand::Visible`
+### D8 移除 `ViewportCommand::Visible`（但**保留** `with_visible(false)`）
 
-`show()`/`hide()` 不再发 `Visible`；`main.rs` 的 `with_visible(false)` 与首帧 `Visible(false)` 一并删除（改为 cloak）。这一步是"表面永不重建"的前提，不能保留"偶发再 ShowWindow"的补丁。
+`show()`/`hide()` 不再发 `Visible`；`main.rs` 的**首帧 `Visible(false)` 命令**删除（它本身就是一次 `ShowWindow(SW_HIDE)`），改为"首帧 cloak + 一次性 `SW_SHOWNOACTIVATE`"。
+
+**注意（v1.1 更正）**：`ViewportBuilder::with_visible(false)` **保留不动**。它决定的是"窗口创建时是否 `WS_VISIBLE`"，改成 `true` 会让开机自启时抢焦点（见 §4.3）。二者的区别是：
+
+| 位置 | 作用 | 是否保留 |
+|---|---|---|
+| `ViewportBuilder::with_visible(false)` | 创建属性：窗口出生即隐藏，不激活、不抢焦点 | **保留** |
+| `ctx.send_viewport_cmd(Visible(false))`（首帧） | 运行期命令：又一次 `ShowWindow(SW_HIDE)`，与不变量冲突 | **删除** |
+| 首帧 `ShowWindow(SW_SHOWNOACTIVATE)` | 全流程唯一一次"变可见"，不激活 | **新增** |
 
 ### D9 保留闸门代码，但降级为 fallback
 
 `show_cloak_pending` 系列字段与 600ms 兜底**保留**，但只在 §4.4 的情形启用；其"在屏上"判据必须替换（见 C1）。理由：极端场景（GPU 复位、跨屏 DPI 变更、启动期抢按热键）仍需一条"先画满再揭开"的安全带。
 
-### D10 隐藏期功耗口径
+### D10 隐藏期功耗与"就绪帧保鲜"（v1.1 修订：不能靠 1s 轮询）
 
-- 隐藏期 `logic()` 维持 `request_repaint_after(1s)`，`ui()` 早返回不绘制；
-- 1s 一帧的作用：让就绪帧在被外部因素改变时（如系统深浅色切换）能被重建；
-- 目标：60s 静置 CPU < 0.05s（V4）。
+**核对的现状**：`request_repaint_after(1s)` 写在 `if self.window.visible { ... }` 分支里（mod.rs:1076–1079），**隐藏期根本没有定时唤醒**——所谓"1s 一帧"并不存在。实测隐藏 15s 的 CPU 增量是 **0.016s**（≈0.1%）。
+
+**更严重的一点**：`ui()` 的隐藏分支只在 `paint_hide_frame` 为真时才绘制，周期性 `request_repaint()` 只会早返回。所以"每秒检测主题变化 → 重画就绪帧"（v1.0 的 D10 与 §7#15）**根本不会发生**，揭开时可能是旧主题/旧密度的画面。
+
+**修订为**：
+
+1. **隐藏期保持零定时唤醒**（与仓库既有"隐藏期间零唤醒"口径一致，也比 1s 轮询更省电）；
+2. 新增 `ready_dirty: bool`：
+   - 隐藏态下 `ready_dirty=true` → 本帧照常绘制一次面板（等同 `paint_hide_frame` 的效果），画完 `mark_ready_frame()` 并清位；
+   - 置位点 = `hide()`、以及 §D6 表里**所有** epoch 写点（主题/密度/材质/DPI/尺寸/GL 重建）；
+3. 置位方同时 `ctx.request_repaint()` —— 只在"真的变了"时醒一次，代价是一次 0–1ms 绘制。
+
+> 这样隐藏期平时完全静默（实测基线 0.1%），变外观时才醒一帧，且保证揭开的内容一定是最新外观。
 
 ### D11 与既有内存口径共存
 
@@ -278,10 +317,10 @@ static READY_EPOCH: AtomicU64 = AtomicU64::new(1);
 
 | 位置 | 改动 |
 |---|---|
-| L78–97 `ViewportBuilder` | `.with_visible(false)` → `.with_visible(true)`；保留 `with_transparent / with_decorations(false) / with_taskbar(false) / with_position(OFFSCREEN)`；新增注释说明"常驻 + cloak"不变量 |
-| L132–136 首帧 `Visible(false)` | 删除，改为 `set_window_cloaked`（在 `PaletteApp::ui()` 首帧块执行，见 6.3） |
-| L150–160 看门狗线程 | 改读 `panel_open`（语义不变）；**新增**每秒检查 `cloaked && panel_open` 的非法组合并告警（自愈见 C3） |
-| 新增 | `let panel_visible = Arc::new(AtomicBool::new(false));` 注入 `PaletteApp::new`（参数从 8 → 9，与 D1 一致） |
+| L78–97 `ViewportBuilder` | **保持 `with_visible(false)` 不变**（v1.1 更正：改 `true` 会让开机自启时抢焦点）；保留 `with_transparent / with_decorations(false) / with_taskbar(false) / with_position(OFFSCREEN)` |
+| L132–136 首帧 `Visible(false)` | 删除（这条命令本身就是一次 `ShowWindow(SW_HIDE)`，与不变量冲突）；改为在 `PaletteApp::ui()` 首帧块执行 `cloak(true)` + 一次性 `ShowWindow(SW_SHOWNOACTIVATE)` |
+| L150–160 看门狗线程 | 逻辑不变；但**必须修复 `panel_open` 的写入点**（见 D1），否则它永不触发 |
+| 新增 | 启动 prime 调用点：聚合 kicked off 之后触发一次"就绪帧"（见 6.4 `prime_ready_frame`），保证首次唤起能走快速路径 |
 
 ### 6.2 `crates/dd-gui/src/hotkey.rs`
 
@@ -292,27 +331,31 @@ static READY_EPOCH: AtomicU64 = AtomicU64::new(1);
 | 事件枚举 | 新增 `HotkeyEvent::FastPresent`（UI 线程据此走"轻量 show"） |
 | 非 Windows | `try_reveal` 恒 `false`（走原 Toggle 路径），保持现有跨平台行为 |
 
-> 依赖注入方式：`HotkeyThread::spawn` 增加一个 `Arc<FastCtx>`（含 `hwnd: AtomicIsize`、`panel_visible`、`size_snapshot: AtomicU64`、`ready_tick: AtomicU64`、`ready_size: AtomicU64`）。`hwnd` 在首帧捕获后写入。
+> 依赖注入方式：`HotkeyThread::spawn` 增加一个 `Arc<FastCtx>`（含 `hwnd: AtomicIsize`、`panel_open: Arc<AtomicBool>`（复用现有）、`size_snapshot: AtomicU64`、`ready_tick: AtomicU64`、`ready_size: AtomicU64`）。`hwnd` 在首帧捕获后写入。
 
 ### 6.3 `crates/dd-gui/src/app/mod.rs`
 
 | 位置 | 改动 |
 |---|---|
-| `WindowState`（约 L500–560） | 新增：`ready_frame: Option<(u32,u32,u64)>`、`panel_visible: Arc<AtomicBool>`、`size_snapshot: Arc<AtomicU64>`、`ready_tick: Arc<AtomicU64>`；`show_cloak_*` 保留并加注释"仅 fallback 使用" |
-| `PaletteApp::new` | 接收新参数并装配上面的 Arc（与 hotkey 线程共享同一批 Arc） |
-| `logic()` L979–1004 **可见性自愈块** | **删除**（判据在新模型下恒真，会误判为脱钩并强行 `visible=true`，见 C3） |
-| `logic()` L1005–1030 闸门解扣块 | 保留；判据去掉 `is_window_visible`，改为 `painted >= N || forced || visible_prev`；补 `ready_frame` 登记 |
-| `logic()` 新增 `poll_fast_present()` | 处理 `HotkeyEvent::FastPresent`：置 `visible=true`/`panel_open=true`，复位取数，`want_focus`，重置指针基准；**不碰 cloak** |
-| `ui()` L1045 起 | 首帧块新增"捕获 HWND 后立刻 cloak on"；新增 `present 记账`：在 `ui()` 末尾（有绘制时）登记 `ready_frame` 并 `ready_tick.store(now_seq)` |
-| `ui()` L1267–1299 | 闸门计帧判据调整（同 C1）；仅在 fallback 时 `request_repaint` |
+| `WindowState`（约 L500–560） | 新增：`ready_frame: Option<(u32,u32,u64)>`、`ready_dirty: bool`、`size_snapshot: Arc<AtomicU64>`、`ready_tick: Arc<AtomicU64>`；**复用** `panel_open`（不新增原子量，见 D1）；`show_cloak_*` 保留并注释"仅 fallback 使用" |
+| `PaletteApp::new` | 装配上述 Arc，并把同一批 Arc 交给热键线程（`panel_open` 的 clone 已在，直接复用） |
+| `logic()` L979–1004 **可见性自愈块** | **删除**（判据在新模型下恒真，会误判为脱钩并强行 `visible=true`，见 C3）；替代为"`cloaked` 读回校验失败 → 告警 + 重新 cloak" |
+| `logic()` L1005–1030 闸门解扣块 | 保留；判据去掉 `is_window_visible`，改为 `painted >= N || forced`；补 `ready_frame` 登记 |
+| `logic()` 新增 `poll_fast_present()` | 处理 `HotkeyEvent::FastPresent`：置 `visible=true`/`panel_open=true`，复位取数，`want_focus`，重置指针基准；**不碰 cloak、不发 InnerSize/OuterPosition** |
+| `ui()` 首帧块 | 新增：捕获 HWND 后 `cloak(true)` + 一次性 `ShowWindow(SW_SHOWNOACTIVATE)` |
+| `ui()` 隐藏分支 | 早返回条件从 `!paint_hide_frame` 改为 `!paint_hide_frame && !ready_dirty`（D10 保鲜） |
+| `ui()` 末尾 | 有绘制时登记 `ready_frame/ready_tick`；闸门计帧判据调整（同 C1）；仅在 fallback 时 `request_repaint` |
+| 新增 `prime_ready_frame()` | 启动期一次性：定位到屏幕外预期尺寸 → `apply_ready_appearance` → `ready_dirty=true` → `request_repaint`（补 A2 缺口） |
 
 ### 6.4 `crates/dd-gui/src/app/lifecycle.rs`
 
 | 位置 | 改动 |
 |---|---|
-| `show()` L19–131 | 重写呈现部分：<br>· 删除 `Visible(true)`、`show_cloak_pending=true`、`cloak on`、`InnerSize`/`center_on_cursor` 的无条件调用；<br>· 改为：`ensure_cloak_off()`；若 `!fast_path_done` → 走 fallback（cp `center_on_cursor` + `InnerSize` + 闸门）；<br>· 保留复位中属于"数据"的部分（`restart_aggregation`）、指针基准、`mouse_hide`；<br>· 复位中属于"外观"的部分（`go_home`/`list.reset`）改为**幂等确认**（`if !already_reset`） |
-| `hide()` L133–188 | 重写：第一步 `set_window_cloaked(true)`；删除末尾 `Visible(false)`；新增 `apply_ready_appearance()` + `paint_hide_frame=true` + `request_repaint`；`panel_visible.store(false)` |
+| `show()` L19–131 | 重写呈现部分（**v1.1 补充两条硬规则**）：<br>· 删除 `Visible(true)`、`show_cloak_pending=true`、无条件 `cloak on`；<br>· 改为 `ensure_cloak_off()`；若 `!fast_path_done` → fallback（`center_on_cursor` + `InnerSize` + 闸门）；<br>· **规则一**：快速路径已定位且尺寸匹配时，`OuterPosition` 与 `InnerSize` **都不能再发**——重复 `InnerSize` 会触发一次真实 resize（GL FBO 重建，存在 1 帧黑），这是 v1.0 漏写的；<br>· **规则二**：复位的"外观"部分在此只做**幂等确认**（正常情况下 hide 已做完，见 D4）；<br>· 保留"数据"部分（`restart_aggregation`）、指针基准、`mouse_hide`；<br>· `panel_open.store(true)`（修复 D1 的死写点） |
+| `hide()` L133–188 | 重写：`set_window_cloaked(true)`（**无条件执行，不做 CAS**——见下方"竞态判断"）；删除末尾 `Visible(false)`；`panel_open.store(false)`；`apply_ready_appearance()` + `ready_dirty=true` + `request_repaint` |
 | `dismiss()` | 不变（内部调 hide） |
+
+> **竞态判断（v1.1 修正，曾想给 `hide()` 加 CAS，结论是不加）**：`hide()` 来自 UI 线程、是用户意图（Esc/失焦/托盘/扩展）的直接结果，无条件执行才符合"最后一次操作生效"。给 `hide()` 加 "CAS 失败就放弃" 反而会在"按热键揭开的同时 UI 线程正在处理一个更早的 Esc"这类交错里把面板留在屏幕上。**CAS 只放在热键线程的"隐藏→显示"方向**（`false→true` 唯一赢家），`hide()` 里用普通 `store(false)`。
 | 新增 `apply_ready_appearance()` | 抽出的"外观复位"：`go_home` / `list.reset` / `scroll_follow` / 清 `ctx_menu` / 结束捕获（后者已在 hide 中） |
 | 新增 `mark_ready_frame()` | 在 `ui()` 绘制完成后调用：写 `ready_frame`、`ready_tick` |
 | `handle_focus_loss()` L489–515 | 语义不变（`!visible` 早返回仍成立）；补一条：cloak 期间 `focused` 恒 false，靠 `visible` 守卫已足够，无需改判据 |
@@ -364,8 +407,8 @@ static READY_EPOCH: AtomicU64 = AtomicU64::new(1);
 | 2 | 跨屏唤起且目标屏工作区更小（尺寸 clamp 变化） | DWM 拉伸旧内容一帧 | 尺寸不符 → fallback（D3 第二条） |
 | 3 | 唤起瞬间光标恰好移出面板 | 面板定位到"按下那一刻"的屏 | 以 `WM_HOTKEY` 到达时的光标为准，可接受（与今天一致） |
 | 4 | `SetForegroundWindow` 被前台锁拒绝 | 面板可见但无键盘焦点，打字进别的窗口 | D7 三级降级 + WARN；UI 线程下一帧 `Focus` 补偿 |
-| 5 | 热键连按（双击） | 两个 WM_HOTKEY 排队 | 第二次读 `PANEL_VISIBLE=true` → 走 UI 线程 hide，正常切换 |
-| 6 | 热键捕获态按当前组合键 | 期望：不隐藏、落候选 | 捕获期 `PANEL_VISIBLE` 必为 true → 隐藏方向 → 现有守卫忽略 → 正确 |
+| 5 | 热键连按（双击） | 两个 WM_HOTKEY 排队 | 第二次读 `panel_open=true` → 走 UI 线程 hide，正常切换 |
+| 6 | 热键捕获态按当前组合键 | 期望：不隐藏、落候选 | 捕获期 `panel_open` 必为 true → 隐藏方向 → 现有守卫忽略 → 正确 |
 | 7 | 托盘点击夺焦触发失焦隐藏 + Toggle 竞态 | 闪黑又展示 | 现有 `tray_click_flag` + `hidden_by_recent_focus_loss` 逻辑不变 |
 | 8 | 原生拖拽/缩放模态循环中 hide | 旧实现在 SW_HIDE 被忽略 | 新实现 cloak 不受模态循环影响；跨线程 `SetWindowPos` 一律带 `SWP_ASYNCWINDOWPOS`，避免卡在模态循环上 |
 | 9 | GL 上下文丢失 / 驱动重置 | 缓冲变黑 | `Resumed`/`ContextLost` → `READY_TICK=0` → 下次唤起走 fallback |
@@ -374,12 +417,14 @@ static READY_EPOCH: AtomicU64 = AtomicU64::new(1);
 | 12 | DWM 被禁用（极老系统/特殊策略） | cloak 无效，窗口常驻可见 | 启动时校验：`set_window_cloaked(true)` 后读回失败 → 记 WARN 并**回退 `DDRUN_LEGACY_HIDE` 等价路径**（`Visible(false)` 老逻辑） |
 | 13 | 独占全屏游戏 | cloak 窗口不参与合成 | 无影响（已验证旧版 `visible=false` 亦无影响） |
 | 14 | 截图/录屏工具 | 会不会拍到常驻窗口 | cloak 窗口不参与合成，不会被拍到；启动期在屏幕外，双保险 |
-| 15 | 隐藏期系统深浅色切换 | 就绪帧主题过期 | 1s 一帧时检测主题 rev → 重画就绪帧 |
+| 15 | 隐藏期系统深浅色切换 / 改密度 / 改主题 | 就绪帧外观过期 | 置 `ready_dirty` + `request_repaint`（D10）；**不能**依赖轮询 |
 | 16 | 隐藏期扩展推送 `items_changed` | 就绪帧内容过期 | 不影响可见性；唤起后 `restart_aggregation` 刷新（≤115ms） |
 | 17 | 进程被强杀 | 无残留（窗口随进程销毁） | — |
 | 18 | 多虚拟桌面 | 窗口属于创建它的桌面，切桌面不跟随 | 与今天一致 |
 | 19 | 高对比度模式切换 | 主题 rev 变化 → 就绪帧重建 | 现有 `hc_poll_at` 1s 轮询已覆盖 |
-| 20 | 隐藏期 CPU 被看门狗唤醒 | 1s 一次 `request_repaint` | `panel_open=false` 时不触发看门狗（现有逻辑） |
+| 20 | 隐藏期 CPU 被看门狗唤醒 | 1s 一次 `request_repaint` | 看门狗只在 `panel_open=true`（真正可见）时触发 |
+| **21** | **Win+D / 系统最小化**（`IsIconic(hwnd)=true`） | 最小化会销毁重定向表面 → 缓冲丢失，揭开时空白 | 每秒或在 `logic()` 中检测 `IsIconic`：为真则 `ShowWindow(SW_RESTORE)` + `SetWindowPos`（异步）+ 置 `READY_TICK=0`，本次唤起走 fallback。**这一条是新方案引入的新风险**（旧方案窗口本就隐藏，不受最小化影响） |
+| **22** | 进程启动时被系统"启动延迟"挂起后恢复 | 就绪帧可能是挂起前的 | 同 #21 口径：`Resumed` 事件置 `ready_dirty` |
 
 ---
 
@@ -418,10 +463,13 @@ static READY_EPOCH: AtomicU64 = AtomicU64::new(1);
 
 | 脚本 | 指标 | 通过线 |
 |---|---|---|
-| `measure-show.ps1 -Runs 5` | key→可见 / 可见→内容 / 合计 | 中位 ≤ 20ms / — / ≤ 40ms |
+| **`WakeProbe.Run`**（屏幕采样，不看日志） | keydown → 面板区域出现真实内容 | 中位 ≤ 20ms，P90 ≤ 40ms |
+| `measure-show.ps1 -Runs 5`（**需改锚点**） | 该脚本现在抓的是日志里的 `show()`；新模型下 `show()` 不再是呈现时刻，锚点改为 `FastPresent / cloak off` 行 | 仅作辅助对照 |
 | `darkbg.ps1` + `ComboProbe` | 唤起过程白帧 | 0 帧（10 次） |
-| 自定义 CPU 采样 | 隐藏 60s CPU 增量 | < 0.05s |
-| 自定义内存采样 | 工作集/私有提交 | 增量 ≤ 8MB |
+| 自定义 CPU 采样 | 隐藏 60s CPU 增量 | < 0.05s（基线实测 0.016s/15s） |
+| 自定义内存采样 | 工作集/私有提交 | 增量 ≤ 8MB（基线私有 107MB） |
+
+> V1 必须用屏幕采样脚本：新模型的呈现在 UI 线程之外完成，任何"以日志时间戳为锚"的度量都会测错对象。
 
 ### 9.3 功能回归清单（12 项）
 
@@ -444,7 +492,7 @@ static READY_EPOCH: AtomicU64 = AtomicU64::new(1);
 
 | 阶段 | 内容 | 交付判据 | 工作量 |
 |---|---|---|---|
-| **P0 骨架**（必须一次做完，否则中间态有缺陷） | 常驻化：`with_visible(true)`、删 `Visible`、`hide()` 改 cloak、`show()` 改幂等、删除 C3 自愈块、就绪帧绘制、`apply_ready_appearance` 前置、闸门降级 fallback | V3（0 白帧）+ V6（12 项）通过；V1 仍在 ~300ms（此时无快速路径） | 3–4h |
+| **P0 骨架**（必须一次做完，否则中间态有缺陷） | 常驻化：保持 `with_visible(false)` + 首帧一次性 `SW_SHOWNOACTIVATE`、删运行期 `Visible`、`hide()` 改 cloak、`show()` 改幂等、删除 C3 自愈块、就绪帧绘制、`apply_ready_appearance` 前置、闸门降级 fallback | V3（0 白帧）+ V6（12 项）通过；V1 仍在 ~300ms（此时无快速路径） | 3–4h |
 | **P1 快速路径** | `FastCtx` 注入、`try_reveal`、`FastPresent` 事件、尺寸快照、`activate_window` 三级降级、`target_rect` 抽函数 | **V1/V2 达标**；V3 仍 0；fallback 触发率 < 5% | 2–3h |
 | **P2 收尾** | 删死代码（`Visible` 相关、`hide_desync_since`、C4 分支）、`DDRUN_LEGACY_HIDE` 回滚开关、探针脚本入库、文档、超时/日志清理 | 482+ 测试全绿、文档齐、出包 | 2h |
 | **P3 观察** | 真机连续 3 天日常使用，采 V1/V3/V4 曲线 | 无回归再收尾 | — |
@@ -474,15 +522,61 @@ static READY_EPOCH: AtomicU64 = AtomicU64::new(1);
 | 常驻窗口被第三方工具（录屏/无障碍）枚举到 | 低 | 观感/隐私 | cloak + tool window + 屏幕外启动；加说明文档 |
 | 就绪帧在极端情况下仍是旧内容（数据在隐藏期变化） | 中 | 唤起瞬间 100ms 内看到旧列表 | 已用"外观复位前置"把可见差异压到"空白→填充"，属预期行为 |
 | P0 中途交付导致"多等一帧"的中间态 | 中 | 短暂体验下降 | 严格按阶段出包，P0 内部不拆包 |
-| `panel_visible` 与 `window.visible` 双真相漂移 | 中 | 热键方向判断错误 | 单测覆盖 CAS；`logic()` 每帧末尾做一次一致性断言（debug 构建 panic，release 记 WARN） |
+| `panel_open` 与 `window.visible` 漂移 | 中 | 热键方向判断错误 | 修复 `panel_open` 写入点（D1）；`logic()` 每帧末尾一致性断言（debug panic / release WARN） |
+| 系统最小化（Win+D）销毁表面 | 中 | 揭开空白 | §7 #21：`IsIconic` 检测 + `SW_RESTORE` + `READY_TICK=0` 走 fallback |
 
 ---
 
 ## 13. 附：为什么这一版能"无漏洞"
 
 1. **物理层**：不存在表面重建 → 白帧无发生条件（不是"检测并修补"，而是"没有这个状态"）；
-2. **并发层**：可见性方向单一写者（显示=热键线程，隐藏=UI 线程），原子量只 CAS 不盲写，双击/竞态有确定结果；
+2. **并发层**：可见性方向单一写者（显示=热键线程 CAS，隐藏=UI 线程无条件执行），交错有确定结果（§6.4 竞态判断）；
 3. **状态层**：`cloak` 与 `visible` 的非法组合在 `logic()` 每帧末尾断言（debug 直接暴露）；
 4. **降级层**：任一准入条件不满足 → fallback 到经过验证的旧闸门路径，最坏等于今天；
 5. **可观测层**：`ready_tick`、fallback 次数、`activate_window` 失败次数、隐藏期 CPU 四项指标都有日志位，问题可定位；
 6. **可回滚**：环境变量一条即可退回旧实现，不需要重新打包。
+
+---
+
+## 14. 核对修订记录（v1.1，2026-12-07）
+
+本节记录对 v1.0 的**逐条代码核对结果**：哪些改动确有必要、哪些是错的、哪些是漏的。核对基准 = `main@15367aa`。
+
+### 14.1 核对后判定"确有必要"（原方案结论不变）
+
+| 项 | 核对证据 |
+|---|---|
+| C1 闸门 `is_window_visible` 判据失效 | `platform/dwm.rs:271` 实现为 `IsWindowVisible`；cloak 不改变该返回值 → 恒真 |
+| C3 可见性自愈块必删 | `app/mod.rs:985–1002`：`!visible && IsWindowVisible` 持续 500ms 即强行 `visible=true` → 新模型下必然误触发 |
+| C4 `hide()` 撤销闸门方向反了 | `app/lifecycle.rs:147–154`：隐藏时做的是 `cloak(false)` |
+| D4 复位前置可行 | `show()` 的复位块整个包在 `if self.window.reset_on_show`（L29–48）内，可整体搬到 hide；`reset_on_show` 初值 `true`（mod.rs:791） |
+| 瓶颈在唤醒链路 | 独立探针：系统投递热键 Δ=0ms（4/4）；日志：`ui()` 绘制 0–1ms；隐藏 15s CPU 0.016s |
+| cloak 不阻断出帧 | 现有闸门靠"cloak 期间 present 真实内容"工作，是活证据 |
+
+### 14.2 核对后判定"原方案有错"（已在上文更正）
+
+| 编号 | 错误 | 更正 |
+|---|---|---|
+| A1 | §4.3/§6.1/§D8 主张 `with_visible(true)` | 会抢焦点（自启场景）。改为：保持 `with_visible(false)` + 首帧一次性 `ShowWindow(SW_SHOWNOACTIVATE)`。依据：winit `is_visible()` 是实时 `IsWindowVisible` 查询，绕过 winit 直接 show 不会脱钩 |
+| A2 | §4.3 "初始化完成后 hide()（现有行为）" | **不存在这步**（`main.rs` 只有一条 `Visible(false)`，无任何 `hide()` 调用）。必须新增启动 prime，否则首次唤起永远 fallback |
+| A3 | §D1 新增 `panel_visible` 原子量 | `panel_open` 本就是死变量（只被自愈块置 true），应修复其写入点并复用，而不是造第二个真相 |
+| A4 | §D10/§7#15 "1s 一帧检测主题变化" | ①`request_repaint_after(1s)` 在 `if visible` 分支内，隐藏期根本没有定时帧；②`ui()` 隐藏分支只有 `paint_hide_frame` 为真才绘制。改为 `ready_dirty` + 变更方主动约帧 |
+| A5 | §6.4 只写了"位置只在 fallback 发" | 漏了 `InnerSize`：重复下发会触发真实 resize（GL FBO 重建，可能 1 帧黑）。补"快速路径下两者都不发" |
+| A6 | §9.2 用 `measure-show.ps1` 验 V1 | 该脚本以日志 `show()` 为锚，新模型下 `show()` 不再是呈现时刻。V1 改用屏幕采样 `WakeProbe`，脚本锚点改 `FastPresent` |
+
+### 14.3 核对后新增的缺口（v1.0 没有）
+
+| 编号 | 缺口 | 处置 |
+|---|---|---|
+| N1 | `hide()` 加 CAS 反而会取消合法的隐藏 | 不加：`hide()` 无条件执行；CAS 只在热键线程"隐藏→显示"方向（§6.4 竞态判断） |
+| N2 | Win+D / 系统最小化会销毁表面 | §7 #21：`IsIconic` 检测 + `SW_RESTORE` + 失效就绪帧 |
+| N3 | 启动 prime 需要先把窗口设成"预期尺寸" | §4.3：屏幕外按记忆/基准尺寸定位后再画就绪帧，否则尺寸必然不符 |
+| N4 | 隐藏期潜在外观变更（主题/密度）无入口 | §D6 写点表 + `ready_dirty`（A4 的落地形态） |
+
+### 14.4 核对后维持"不做"的项
+
+| 项 | 理由 |
+|---|---|
+| 把 `hide()` 也做成快速路径（热键线程直接 cloak on） | 隐藏需落盘尺寸、记历史、结束捕获、销毁菜单，跨线程做会留下半完成状态 |
+| 读回 `DWMWA_CLOAK` 作为硬依赖 | 非文档化行为；自检失败即降级为不校验 |
+| 引入第二个可见性原子量 | 见 A3 |
