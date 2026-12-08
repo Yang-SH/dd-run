@@ -118,30 +118,44 @@ jobs:
       - name: CLI integration (unified runner)
         run: node tools/test-suite.mjs run cli-integration --platform windows
 
-      # 诊断（2026-12-08，bd796eb / d413243 / 1cceea0 连续三轮）：`dd-ext --bin
-      # dd-ext-search` 的测试进程在 `cargo test --workspace --no-fail-fast` 里收到
-      # STATUS_ACCESS_VIOLATION（0xc0000005），158 条只跑完 95 条；同一二进制
-      # 同一 runner 上**串行重跑 155/155 全绿**（run 1cceea0 诊断步实证）→
-      # 是并发路径下的真缺陷，不是坏构建。本步先串行复核，再对「并行必崩」
-      # 做自动二分：整集跑 → 崩则折半、只追崩的那一半，跑到单个用例为止。
+      # 诊断（2026-12-08，bd796eb / d413243 连续两轮红）：`dd-ext --bin
+      # dd-ext-search` 的测试进程在 `cargo test --workspace --no-fail-fast` 里
+      # 收到 STATUS_ACCESS_VIOLATION（0xc0000005），158 条只跑完 95 条。
+      # run 1cceea0 诊断步实证：同一二进制直接跑（串行 155/155 绿，4 线程
+      # 连跑 3 次也全绿）→ 崩只出现在 「cargo test」 这层调用里或本身概率极低。
+      # 本步依次做四件事：① 读 Windows 应用日志里的 Application Error 事件
+      # （含 faulting module + offset，最能定位）；② 用 cargo 原样重跑 3 次；
+      # ③ 若 cargo 侧复现，再对「并行必崩」自动二分；④ 打印最后一次运行尾部。
       # continue-on-error：诊断步不得改变门禁结论。
-      - name: Diagnose dd-ext-search AV (serial + bisect, diagnostic)
+      - name: Diagnose dd-ext-search AV (event log + cargo rerun + bisect)
         if: failure()
         continue-on-error: true
         shell: pwsh
         run: |
           $env:RUST_BACKTRACE = '1'
+          Write-Host "==== 1) Windows Application Error events mentioning dd_ext_search"
+          try {
+            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error'; StartTime = (Get-Date).AddMinutes(-40) } -MaxEvents 40 -ErrorAction Stop |
+              Where-Object { $_.Message -match 'dd_ext_search' } |
+              ForEach-Object { Write-Host ("---- " + $_.TimeCreated.ToString('HH:mm:ss')); Write-Host $_.Message }
+          } catch {
+            Write-Host "event query failed: $($_.Exception.Message)"
+          }
+
+          Write-Host "==== 2) cargo rerun x3"
+          for ($try = 1; $try -le 3; $try++) {
+            cargo test -p dd-ext --bin dd-ext-search -- -q *> "$env:RUNNER_TEMP\cargo-rerun-$try.log"
+            $rc = $LASTEXITCODE
+            Write-Host "cargo rerun try $try exit = $rc"
+            Get-Content "$env:RUNNER_TEMP\cargo-rerun-$try.log" -Tail 3
+            if ($rc -ne 0) { break }
+          }
+          if ($rc -eq 0) { Write-Host "==== not reproduced under cargo; stopping"; exit 0 }
+
           $exe = Get-ChildItem "target\debug\deps\dd_ext_search-*.exe" |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
-          Write-Host "exe = $exe"
           $names = @(& $exe --list | Where-Object { $_ -match ': test$' } | ForEach-Object { $_ -replace ': test$','' })
-          Write-Host "total tests = $($names.Count)"
-
-          $serial = "$env:RUNNER_TEMP\dd-ext-search-serial.log"
-          & $exe --test-threads=1 -q *> $serial
-          $serialRc = $LASTEXITCODE
-          Write-Host "==== serial rerun exit = $serialRc"
-          Get-Content $serial -Tail 6
+          Write-Host "exe = $exe  tests = $($names.Count)"
 
           function Test-Set([string[]]$set, [int]$threads) {
             $argv = @($set) + @("--test-threads=$threads", '-q')
@@ -149,14 +163,7 @@ jobs:
             return $LASTEXITCODE
           }
 
-          $rc = 1
-          for ($try = 1; $try -le 3; $try++) {
-            $rc = Test-Set $names 4
-            Write-Host "==== full set (4 threads) try $try exit = $rc"
-            if ($rc -eq 0) { Start-Sleep -Milliseconds 200 } else { break }
-          }
-          if ($rc -eq 0) { Write-Host "==== AV not reproduced in 3 tries; stopping"; exit 0 }
-
+          Write-Host "==== 3) bisect"
           $cur = $names
           for ($depth = 0; $depth -lt 7 -and $cur.Count -gt 1; $depth++) {
             $half = [int][math]::Floor($cur.Count / 2)
@@ -171,7 +178,7 @@ jobs:
             Write-Host "==== neither half reproduces: race needs the larger set, stopping"
             break
           }
-          Write-Host "==== suspect set ($($cur.Count) tests):"
+          Write-Host "==== 4) suspect set ($($cur.Count) tests):"
           $cur | ForEach-Object { Write-Host $_ }
           Get-Content "$env:RUNNER_TEMP\bisect-run.log" -Tail 20
           exit 0
