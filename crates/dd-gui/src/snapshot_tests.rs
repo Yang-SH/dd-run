@@ -33,6 +33,14 @@
 //! 41157013020 重生成，base64 落日志回传入库）；**本地 opt-in 比对自此
 //! 失配**（~700px 同幅镜像反向失配，逐图直方图与 runner 侧对称，本机
 //! 实测记档）——属已知环境差异，金图护栏职责由 CI snapshot job 独担。
+//!
+//! **R10（2026-12-08）**：镜像再次轮换（`windows-2022` 底层换代），四张
+//! 设置页金图（general / appearance / extensions / high_contrast_settings）
+//! 出现 18k–26k 像素的纯光栅化漂移（`.diff.png` 只压文字与卡片描边，无
+//! 内容位移），`settings_search` 另有真实改动（新增「索引范围」卡片）。
+//! 按本文件既定流程以 `workflow_dispatch`（`update_snapshots=true`，
+//! run 48062274658）在本 job 环境重生成全部金图并入库——换代即迁移正典，
+//! 不是调宽容差。
 
 use crate::app::aggregate_job::{AggregateEvent, AggregatePayload};
 use crate::settings::{Settings, ThemePref};

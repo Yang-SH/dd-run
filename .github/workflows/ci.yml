@@ -118,6 +118,27 @@ jobs:
       - name: CLI integration (unified runner)
         run: node tools/test-suite.mjs run cli-integration --platform windows
 
+      # 诊断（2026-12-08，bd796eb / d413243 连续两轮）：`dd-ext --bin dd-ext-search`
+      # 的测试进程在 `cargo test --workspace --no-fail-fast` 里收到
+      # STATUS_ACCESS_VIOLATION（0xc0000005），158 条只跑完 95 条，runner 侧
+      # 无法从 JUnit 看出哪条崩。本步只在失败时串行重跑该二进制：串行输出下
+      # 最后一条「... ok」之后的那条即崩溃用例（并行时只能得到「在飞行中」的
+      # 集合）。continue-on-error：诊断步不得改变门禁结论。
+      - name: Diagnose dd-ext-search AV (serial rerun, diagnostic)
+        if: failure()
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $env:RUST_BACKTRACE = '1'
+          $log = "$env:RUNNER_TEMP\dd-ext-search-serial.log"
+          cargo test -p dd-ext --bin dd-ext-search -- --test-threads=1 2>&1 |
+            Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          Write-Host "==== serial rerun exit = $code"
+          Write-Host "==== last 25 lines of $log"
+          Get-Content $log -Tail 25
+          exit 0
+
       - name: Upload runner artifacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+- **金图正典重生成（R10，2026-12-08）**：镜像再次轮换后，四张设置页金图（`settings_general` / `settings_appearance` / `settings_extensions` / `high_contrast_settings`）出现 18k–26k 像素的纯光栅化漂移（`.diff.png` 只压文字笔画与卡片描边，无任何内容位移），`settings_search` 另有真实改动（新增「索引范围」卡片）。按既定流程用 `workflow_dispatch`（`update_snapshots=true`，run 48062274658）在 snapshot job 环境重生成全部 10 张图并只回写这 5 张有差异的正典（其余 5 张哈希未变，其余产物是 gitignore 的 `.diff` / `.old` 衍生物）。**未调宽容差**：`max_failed_pixels` 保持 10.0。`snapshot_tests.rs` 头注补 R10 记档。
+
+- **升级 serde_json 1.0.151 → 1.0.157（2026-12-08）**：`cargo audit` 报三条 2026-12-06 新发公告（RUSTSEC-2026-0649 / -0650 / -0659，均要求 `>= 1.0.157`），deps job 因此红灯（machete / deny 均 ok）。`cargo update -p serde_json` 单包升级，`Cargo.lock` 无其它变动。
+
+- **索引根解析单测跨平台化（2026-12-08）**：`parse_index_roots_rejects_empty_relative_and_unc` 的「正斜杠 UNC」用例把 `C:\Work` 当绝对前缀，而它在 Linux/macOS 上不是绝对路径，会先命中 `NotAbsolute`，测不到 UNC 判据（linux/macos 的 core 测试因此红）。改为按平台取 `C:\Work` / `/work`，断言语义不变。
+
 - **修复非 Windows 目标的 clippy 红灯（2026-12-08）**：`cargo clippy --workspace --all-targets -- -D warnings` 在 linux / macos 上因三处「Windows 专用符号在别的平台无人调用」被判 `dead_code`——`dd-ext` 的 `drive_root_arg`（非 Windows 的 `real_drive_type` 是恒 `None` 的桩）、`dd-gui` 的 `PLACE_BUDGET_MS`（只有 Windows 的 `reveal_now` 用到）与 `platform::window::rect_at_area`（调用点只有 Windows 的 `target_rect` / `center_on_cursor`）。三处都补 `#[cfg_attr(not(windows), allow(dead_code))]` 而不是整段 `cfg(windows)`：它们是纯逻辑/常量，单测要跨平台跑，整段门控会让 Linux/macOS 失去这段覆盖。**本地按 `--target x86_64-unknown-linux-gnu` 与 `--target aarch64-apple-darwin` 各跑一遍 clippy `-D warnings` 现已 exit 0**（此前两个目标各报 dead_code）；Windows 侧零变化。审计记档：该红灯由本轮索引范围提交引入，推 CI 后暴露，属「本地只看 Windows」的口径缺口。
 
 - **新增 `cargo dev`：构建后自动同步 sidecar 到 dev 的 `extensions.d`（2026-12-08）**：`target\<profile>\extensions.d\dd-ext-search.exe` 此前不随 `cargo build` 更新，重建后必须手工覆盖，否则真机走查会量到**上一版** sidecar（`all_fixed` 曾因此拿到修复前的 469 条）。Cargo 没有构建后钩子，`build.rs` 又在本 crate 链接前运行（只能看见上一轮产物，等于复刻同一个坑），故收进单一入口：新增 `crates/dd-dev`（零外部依赖，`Cargo.lock` 无新增依赖）与 `.cargo/config.toml` 的 `dev = "run -q -p dd-dev --"`，`cargo dev` = `cargo build -p dd-gui --bin dd-run -p dd-ext --bin dd-ext-search` + 把 sidecar 与 `examples/extensions.d/com.ddrun.filesearch.json` 同步进 `target\<profile>\extensions.d\`。行为细节：整文件字节比较，相同则「已是最新」不写；覆盖前留 `.exe.prev` 备份；副本确实变化时**主动提示**「哈希失配 → 首启需在设置页重新批准」（同版篡改要拦是设计，不是回归）；支持 `--no-build` / `--release` / `--debug`；从任意目录调用都按自身位置反推仓库根与目标目录。纯 `cargo build` 仍是快速迭代路径（不碰 `extensions.d`），发布链 `tools/package.sh` 不受影响（`dist/extensions.d/` 由它自己归集）。
