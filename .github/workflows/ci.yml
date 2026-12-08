@@ -139,122 +139,35 @@ jobs:
       - name: CLI integration (unified runner)
         run: node tools/test-suite.mjs run cli-integration --platform windows
 
-      # 诊断（2026-12-08，bd796eb / d413243 / 1cceea0 / 04bf378 连续四轮红）：
-      # `dd-ext --bin dd-ext-search` 的测试进程在 `cargo test --workspace
-      # --no-fail-fast` 里收到 STATUS_ACCESS_VIOLATION，四轮都恰好跑完 95 条，
-      # 未完成的永远是 3×perf_* + 3×state_* 这 6 条 search_index 重测。
-      # 已排除：串行全绿；`-p dd-ext` 那个二进制（特性统一后是另一个产物）
-      # 4 线程连跑 3 次全绿。本步：① 打印 1000/1001 事件（含故障模块）；
-      # ② 用 --workspace 构建出的同一个二进制、同样 4 线程复现 3 次；
-      # ③ 用「那 6 条」单独并行复现；④ 复现则自动二分，否则打印 T 检验结果。
-      # continue-on-error：诊断步不得改变门禁结论。
-      - name: Diagnose dd-ext-search AV (events + same-build repro + bisect)
+      # 诊断（2026-12-08）：五轮 CI 都在 core 步崩 `dd-ext --bin dd-ext-search`
+      # 测试进程（0xc0000005，恰好跑完 95/158，未完成的永远是 3×perf_* +
+      # 3×state_*）。已排除：直接跑同一 exe（4/6 线程、full/6 条/152 条对照）
+      # 全绿；`cargo test --workspace --bin dd-ext-search` 全绿；WER 无 dump、
+      # 无 1000/1001 事件；windows-2022 与 2025 都崩。本步用「开关矩阵」
+      # 一次问三个问题：整仓套件串行是否还崩（=并发触发？）、单包同命令是否崩、
+      # 以及整仓套件里只跑该二进制是否崩。continue-on-error 不改门禁结论。
+      - name: Diagnose dd-ext-search AV (toggle matrix)
         if: failure()
         continue-on-error: true
         shell: pwsh
         run: |
-          $env:RUST_BACKTRACE = '1'
-          Write-Host "==== 1) crash events (1000/1001) in the last 40 minutes"
-          try {
-            Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1001; StartTime = (Get-Date).AddMinutes(-40) } -MaxEvents 30 -ErrorAction Stop |
-              ForEach-Object {
-                Write-Host ("---- " + $_.TimeCreated.ToString('HH:mm:ss') + " id=" + $_.Id + " " + $_.ProviderName)
-                Write-Host $_.Message
-              }
-          } catch {
-            Write-Host "event query failed: $($_.Exception.Message)"
-          }
-          Write-Host "==== 1b) dumps collected"
-          Get-ChildItem "$env:RUNNER_TEMP\crashes" -Filter *.dmp -ErrorAction SilentlyContinue |
-            ForEach-Object { Write-Host "$($_.Name) $($_.Length) bytes" }
+          Write-Host "==== A) whole core suite with RUST_TEST_THREADS=1"
+          $env:RUST_TEST_THREADS = '1'
+          node tools/test-suite.mjs run core --platform windows *> "$env:RUNNER_TEMP\diag-a.log"
+          Write-Host "A exit = $LASTEXITCODE"
+          Get-Content "$env:RUNNER_TEMP\diag-a.log" -Tail 6
+          Remove-Item Env:\RUST_TEST_THREADS -ErrorAction SilentlyContinue
 
-          Write-Host "==== 2) reproduce through cargo (same build, same env, same cwd)"
-          # 2026-12-08 前四轮：崩溃只在 core 步的 `cargo test --workspace` 里出现；
-          # 直接跑同一个 exe（同 4 线程、同镜像）五次全绿 → 复现必须走 cargo。
-          $rc = 1
-          for ($try = 1; $try -le 2; $try++) {
-            cargo test --workspace --bin dd-ext-search -- -q *> "$env:RUNNER_TEMP\cargo-ws-$try.log"
-            $rc = $LASTEXITCODE
-            Write-Host "cargo --workspace --bin dd-ext-search try $try exit = $rc"
-            if ($rc -ne 0) { break }
-          }
-          if ($rc -eq 0) { Write-Host "==== not reproduced via cargo either; stopping"; exit 0 }
+          Write-Host "==== B) workspace, single bin, noisy (no -q, default threads)"
+          cargo test --workspace --no-fail-fast -p dd-ext --bin dd-ext-search *> "$env:RUNNER_TEMP\diag-b.log"
+          Write-Host "B exit = $LASTEXITCODE"
+          Get-Content "$env:RUNNER_TEMP\diag-b.log" -Tail 6
 
-          Write-Host "==== 3) narrow: --test-threads=1 / 2 / 4 (same cargo invocation)"
-          foreach ($t in 1, 2, 4) {
-            cargo test --workspace --bin dd-ext-search -- -q --test-threads=$t *> "$env:RUNNER_TEMP\cargo-tt-$t.log"
-            Write-Host "test-threads=$t exit = $LASTEXITCODE"
-          }
-
-          Write-Host "==== 4) same binary directly, 4 threads x3 (control)"
-          $artifacts = cargo test --workspace --no-run --message-format=json 2>$null |
-            ForEach-Object { try { $_ | ConvertFrom-Json } catch {} } |
-            Where-Object { $_.reason -eq 'compiler-artifact' -and $_.executable -and $_.executable -match 'dd_ext_search' }
-          $exe = @($artifacts)[-1].executable
-          Write-Host "exe = $exe  ($((Get-Item $exe).Length) bytes)"
-          $names = @(& $exe --list | Where-Object { $_ -match ': test$' } | ForEach-Object { $_ -replace ': test$','' })
-          Write-Host "tests = $($names.Count)"
-
-          function Test-Set([string[]]$set, [int]$threads) {
-            $argv = @($set) + @("--test-threads=$threads", '-q')
-            & $exe @argv *> "$env:RUNNER_TEMP\bisect-run.log"
-            return $LASTEXITCODE
-          }
-
-          $rc = 1
-          for ($try = 1; $try -le 3; $try++) {
-            $rc = Test-Set $names 4
-            Write-Host "direct exe full set try $try exit = $rc"
-            if ($rc -ne 0) { break }
-            Start-Sleep -Milliseconds 300
-          }
-
-          if ($rc -eq 0) {
-            # 四轮崩溃的共同特征：崩的那一刻仍有这 6 条在飞行，其余都已完成。
-            # 名字写死是为了「只跑这 6 条」这个最小复现（改名会 miss，miss 即无效）。
-            $six = @(
-              'search_index::tests::perf_cache_roundtrip_30k',
-              'search_index::tests::perf_cheap_rank_all_hit_truncation',
-              'search_index::tests::perf_search_30k_three_char_p50_p95',
-              'search_index::tests::state_search_waits_at_most_250ms_then_building',
-              'search_index::tests::state_status_ready_truncated',
-              'search_index::tests::state_warm_start_with_reaches_ready'
-            )
-            $rc = Test-Set $six 6
-            Write-Host "direct exe six-set (6 threads) exit = $rc"
-            if ($rc -ne 0) {
-              $names = $six
-            } else {
-              Write-Host "==== 直接跑不崩，但 cargo 跑崩：差异在调用层（cwd/env/父进程）"
-              # 打印 cargo 可比对的现场信息，便于下次直接锁定
-              Write-Host "cwd=$((Get-Location).Path) cores=$env:NUMBER_OF_PROCESSORS"
-              Get-ChildItem Env: | Where-Object { $_.Name -match 'CARGO|RUST' } |
-                ForEach-Object { Write-Host "env $($_.Name)=$($_.Value)" }
-              Get-Content "$env:RUNNER_TEMP\cargo-ws-1.log" -Tail 15
-              exit 0
-            }
-          }
-
-          Write-Host "==== 5) bisect"
-          $cur = $names
-          for ($depth = 0; $depth -lt 7 -and $cur.Count -gt 1; $depth++) {
-            $half = [int][math]::Floor($cur.Count / 2)
-            $a = @($cur[0..($half - 1)])
-            $b = @($cur[$half..($cur.Count - 1)])
-            $ra = Test-Set $a 4
-            Write-Host "depth $depth A n=$($a.Count) exit=$ra  [$($a[0]) .. $($a[-1])]"
-            if ($ra -ne 0) { $cur = $a; continue }
-            $rb = Test-Set $b 4
-            Write-Host "depth $depth B n=$($b.Count) exit=$rb  [$($b[0]) .. $($b[-1])]"
-            if ($rb -ne 0) { $cur = $b; continue }
-            Write-Host "==== neither half reproduces: race needs the larger set, stopping"
-            break
-          }
-          Write-Host "==== 4) suspect set ($($cur.Count) tests):"
-          $cur | ForEach-Object { Write-Host $_ }
-          Get-Content "$env:RUNNER_TEMP\bisect-run.log" -Tail 20
+          Write-Host "==== C) same, serial"
+          cargo test --workspace --no-fail-fast -p dd-ext --bin dd-ext-search -- --test-threads=1 *> "$env:RUNNER_TEMP\diag-c.log"
+          Write-Host "C exit = $LASTEXITCODE"
+          Get-Content "$env:RUNNER_TEMP\diag-c.log" -Tail 6
           exit 0
-
       - name: Upload runner artifacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
