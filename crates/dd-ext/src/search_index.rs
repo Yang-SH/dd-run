@@ -478,6 +478,11 @@ fn fixed_drive_roots() -> Vec<PathBuf> {
             roots.push(root);
         }
     }
+    // 诊断用：只记掩码与命中数，不记盘符以外的任何路径（方案 §5.9 隐私口径）。
+    log::debug!(
+        "[dd-ext-filesearch] 固定盘枚举 mask=0x{mask:x} 命中={} 个",
+        roots.len()
+    );
     roots
 }
 
@@ -681,17 +686,27 @@ fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
     }
 }
 
+/// 盘符根参数：从任意本地/`\\?\` 路径取出 `X:\` 形式（供 `GetDriveTypeW` 使用）。
+///
+/// 只接受「单个 ASCII 字母 + `:`」开头；其余一律 `None`（UNC、相对路径、畸形串）。
+/// 注意返回的是 `X:\`，不是 `X::\`——历史实现在这里重复拼过一次冒号，导致
+/// `GetDriveTypeW` 恒返回 `DRIVE_NO_ROOT_DIR`（1），`AllFixed` 因此永远枚举为空。
+fn drive_root_arg(path: &Path) -> Option<String> {
+    let raw = path.to_string_lossy();
+    let text = strip_nt_prefix(&raw);
+    let bytes = text.as_bytes();
+    if bytes.len() < 2 || bytes[1] != b':' || !bytes[0].is_ascii_alphabetic() {
+        return None;
+    }
+    Some(format!("{}:\\", (bytes[0] as char).to_ascii_uppercase()))
+}
+
 /// 生产路径的盘类型判定：只对盘符根调用 `GetDriveTypeW`。
 #[cfg(windows)]
 fn real_drive_type(path: &Path) -> Option<u32> {
     use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
 
-    let raw = path.to_string_lossy();
-    let text = strip_nt_prefix(&raw);
-    if text.len() < 2 || text.as_bytes()[1] != b':' {
-        return None;
-    }
-    let root = format!("{}:\\", &text[..2]);
+    let root = drive_root_arg(path)?;
     let wide: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
     // SAFETY: `wide` 以 NUL 结尾且在本调用期间有效。
     Some(unsafe { GetDriveTypeW(wide.as_ptr()) })
@@ -3083,7 +3098,11 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn fixed_drive_roots_smoke() {
-        // 不假设 CI 一定有固定盘：有则必须是 `X:\` 形式，且盘类型确为 DRIVE_FIXED。
+        // Windows 一定有系统盘：枚举结果不能为空（历史缺陷：`X::\` 导致恒为空）。
+        assert!(
+            !fixed_drive_roots().is_empty(),
+            "Windows 至少应枚举到系统盘，实际为空"
+        );
         for root in fixed_drive_roots() {
             let text = root.to_string_lossy();
             assert_eq!(text.len(), 3, "盘符根形如 `C:\\`，实际 {text}");
@@ -3094,6 +3113,25 @@ mod tests {
                 "只枚举本地固定盘（不含网络盘 / 可移动盘 / 光驱）"
             );
         }
+    }
+
+    /// 回归：盘符根参数必须是 `X:\`，不能是 `X::\`（否则 GetDriveTypeW 恒返回 1）。
+    #[test]
+    fn drive_root_arg_normalizes_letter_roots() {
+        assert_eq!(drive_root_arg(Path::new(r"C:\")), Some(r"C:\".to_string()));
+        assert_eq!(drive_root_arg(Path::new("c:/")), Some(r"C:\".to_string()));
+        assert_eq!(
+            drive_root_arg(Path::new(r"C:\Users\tester")),
+            Some(r"C:\".to_string())
+        );
+        assert_eq!(
+            drive_root_arg(Path::new(r"\\?\C:\Users\tester")),
+            Some(r"C:\".to_string())
+        );
+        assert_eq!(drive_root_arg(Path::new(r"\\server\share")), None);
+        assert_eq!(drive_root_arg(Path::new("relative\\path")), None);
+        assert_eq!(drive_root_arg(Path::new("")), None);
+        assert_eq!(drive_root_arg(Path::new(r"1:\")), None, "盘符必须是字母");
     }
 
     #[test]

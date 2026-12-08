@@ -1198,6 +1198,7 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 
 - 启动 → 缓存 `hit` / `miss` / `invalid(reason)`；扫描 `roots/depth/max/entries/dirs/truncated/unreadable/elapsed_ms`。
 - 范围（v3.19）：`[dd-ext-filesearch] 本地索引范围 scope=default|home|all_fixed|custom|legacy roots=N`——未下发 / 未知值记 `legacy`；自定义根不可读只记「忽略 N 个」，**不记路径**。
+- 固定盘枚举（v3.19，debug）：`固定盘枚举 mask=0x.. 命中=N 个`——只记掩码与命中数，用于定位「选了固定盘却回落默认」这类问题。
 - 取消原因、就绪 `cache_saved`；搜索 `tokens/candidates/returned/limit/elapsed_ms`。
 - **隐私口径**：只记计数、耗时与状态，不记文件名或路径。
 

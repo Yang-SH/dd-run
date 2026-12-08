@@ -1,6 +1,6 @@
 # 搜索设置「索引范围」实施方案
 
-> **状态**：已实施（§8 第 1–6 步完成；金图待 CI 重生成、真机四档走查与门禁复跑见 §11.7）｜ **版本**：v1.5 ｜ **最后更新**：2026-12-08
+> **状态**：已实施（§8 第 1–6 步完成；真机扫描四档已用 sidecar 实测并修掉一个 `all_fixed` 枚举缺陷，见 §11.7；金图待 CI 重生成、应用内点选走查未做）｜ **版本**：v1.6 ｜ **最后更新**：2026-12-08
 > **关联**：[search-file.md](./search-file.md) · [search.md](./search.md) · [file-search-everything-switch-plan-2026-12-07.md](./file-search-everything-switch-plan-2026-12-07.md) · [file-search-local-index-plan-2026-12-03.md](./file-search-local-index-plan-2026-12-03.md)
 
 **结论**：在搜索设置中新增「索引范围」卡，提供 **默认（桌面 / 文档 / 下载）/ 用户目录 / 所有本地固定盘 / 自定义目录** 四档；自定义目录用分号分隔的绝对路径文本框录入。设置持久化到 `Settings`，经**既有 `ext_settings` 通道**注入 `DD_EXT_CFG_INDEX_SCOPE` / `DD_EXT_CFG_INDEX_ROOTS`，sidecar 在 `search_index::config_from_pairs_impl` 中解析；范围变化经既有 `scope_sig` 使缓存未命中并重建，**零新增宿主注入环境变量通道、零协议 / 清单 / 依赖改动、配置 schema 不升级**。
@@ -1295,20 +1295,52 @@ $env:UPDATE_SNAPSHOTS=1; cargo test -p dd-gui --lib snapshot_settings_search -- 
 - `cargo +stable-x86_64-pc-windows-gnu test -p dd-ext --bin dd-ext-search`：**154 passed / 0 failed / 3 ignored**。
 - `clippy -p dd-gui --all-targets -- -D warnings` 与 `-p dd-ext --bin dd-ext-search --all-targets`：**零告警**；`fmt --all --check` 通过。
 
-#### 真实冒烟（sidecar 直驱，`DDRUN_DISABLE_LOCAL_INDEX=1`）
+#### 真实冒烟（第 1 轮，sidecar 直驱，`DDRUN_DISABLE_LOCAL_INDEX=1`）
 
-四档逐一验证日志与实际根数：`custom` → `roots=1`；`all_fixed` → `roots=3`（本机固定盘 C / E / G）；`default` → 3；旧注入（无 `INDEX_SCOPE`）→ 3 且不加系统排除；`custom` 指向不存在路径 → 「忽略 1 个不可用索引根（隐私：不记路径）」后回落 3。
+只验**解析**（关闭索引，不扫描）：`custom` → `roots=1`；`all_fixed` → `roots=3`；`default` → 3；旧注入（无 `INDEX_SCOPE`）→ 3 且不加系统排除；`custom` 指向不存在路径 → 「忽略 1 个不可用索引根（隐私：不记路径）」后回落 3。
+
+> ⚠️ 这一轮的 `all_fixed → roots=3` **不是**固定盘枚举成功的证据：默认三根同样是 3。第二轮真机扫描推翻了它，见下。
+
+#### 真实冒烟（第 2 轮，2026-12-08，真机扫描 + 缓存头）
+
+条件：Everything 退出（否则本地索引挂起）；`dd-run-cli --conformance` 与 sidecar 直驱各跑一遍；每档读 `%APPDATA%\dd-run\cache\file-index\index.bin` 头部（magic / `scope_sig` / 条目数 / 目录数 / 截断位）。
+
+| 档位 | roots | entries | dirs | 耗时 | truncated | scope_sig |
+|---|---|---|---|---|---|---|
+| `custom`（单文件探测目录） | 1 | 1 | 1 | 0 ms | 否 | — |
+| `home` | 1 | 16 140 | 1 334 | 1 784 ms | 否 | `0xfb32cbf9d26344f6` |
+| `all_fixed`（修复前） | 3 | **469** | 95 | 77 ms | 否 | `0x1241511272c62cc1` |
+| `default` | 3 | **469** | 95 | 62 ms | 否 | — |
+| `all_fixed`（修复后） | 3 | **29 022** | 1 406 | 2 901 ms | 否 | — |
+| `all_fixed` + `INDEX_EXCLUDE=none`（修复后） | 3 | 30 000 | 681 | 1 033 ms | **是** | — |
+| `custom` = `C:\` | 1 | 30 000 | 711 | 1 223 ms | **是**（23 个不可读） | — |
+| `custom` = `E:\` | 1 | 18 927 | 973 | 9 202 ms | 否 | — |
+| `custom` = `G:\` | 1 | 13 894 | 496 | 504 ms | 否 | — |
+
+**发现的缺陷（已修）**：`real_drive_type` 拼盘符根时把冒号重复了一次——`format!("{}:\\", &text[..2])` 中 `text[..2]` 已是 `C:`，结果传给 `GetDriveTypeW` 的是 `C::\`，恒返回 `DRIVE_NO_ROOT_DIR`（1）。后果两条：
+
+1. `fixed_drive_roots()` 永远返回空 → `all_fixed` 静默回落默认三根，用户选了「所有本地固定盘」实际仍是桌面 / 文档 / 下载（与本机 `default` 的 469 / 95 完全一致）。
+2. 更早就存在的连带问题：`is_local_root` 的远程盘判据 `drive_type != Some(DRIVE_REMOTE)` 也因此恒真——**映射网络驱动器（`Z:\`）一直被当作本地盘接受**，只有 UNC 路径被显式拒绝。
+
+修复：抽出 `drive_root_arg(path) -> Option<String>`，只取首字母重建 `X:\`，`real_drive_type` 改为调用它；新增 `drive_root_arg_normalizes_letter_roots` 与「Windows 枚举结果非空」断言（原 `fixed_drive_roots_smoke` 在空集时不校验任何东西，所以 CI 一直绿灯）。修复后 `dd-ext` 单测 **155 passed**、clippy `-D warnings` 零告警、fmt 干净。
+
+对照实验说明系统目录排除确实在起作用：`all_fixed` 带排除时 29 022 条（未截断，2.9 s），`INDEX_EXCLUDE=none` 时 30 000 条且 `truncated=true`（1.0 s，预算被 `C:\Windows` 吃掉）——这正是 §3.2 设计要避免的情形。
+
+补充两条（Everything **保持运行**时复测，验证「Everything 可用」这一腿与重启持久化）：
+
+- 首次：`固定盘枚举 mask=0x54 命中=3 个` → `scope=all_fixed roots=3` → `缓存 invalid reason=scope-mismatch` → 重建 `entries=29022 dirs=1406 elapsed_ms=757`（OS 缓存已热，故远快于 2.9 s）。**本地索引在 Everything 运行时仍会建**（它只在查询侧让位），不报错、不抢通道。
+- 紧接着再起一个进程：`缓存命中 entries=29022 age_s=14`——`scope_sig` 跨进程稳定，范围设置不会被自己的缓存判失效（重启持久化在 sidecar 侧成立）。
 
 #### 仍未完成（本方案不收口项）
 
 1. **金图 `settings_search.png` 未回写**：`snapshot_settings.rs` 模块文档明写「现行金图 = CI runner 重生成正典，本地 opt-in 比对自此失配」；实测未改动的 `settings_general` 本地对比也失配 27,092 px（`settings_search` 95,801 px），证实是环境漂移。**不得本地 `UPDATE_SNAPSHOTS=1`**（会把正典换成非正典渲染），必须由 CI 正典流程重生成。本地渲染 `.new.png` 已人工核对布局（下拉与标题基线对齐、三行中文说明未裁切），产物已删。
-2. **真机四档走查**（§6.3 / §9）：默认 / 用户目录 / 固定盘 / 自定义各切一次、切回默认、Everything 可用与不可用各一次——尚未执行。
+2. **应用内四档走查**（§6.3 / §9）：桌面侧已被三件事挡住——R-12 钉扎拦下本地重建的 sidecar（同版改哈希 → `Pending`，需设置页「扩展」点一次「允许」）、`Ctrl+,` 无法由桌面自动化注入、托盘菜单在虚拟桌面不可用；主桌面授权两次超时。**扫描行为已在 sidecar 层用真实四档验证**（见上表），仍未验证的是「设置页点选 → `apply_index_scope` → 运行期重聚合」这条 UI 链路。
 3. **§9 完成判定**未全勾：除上述两项外其余条目已在门禁或冒烟中覆盖。
 
 #### 本轮文档回写
 
-- 本文：状态 → 已实施、版本 → v1.5，新增本节。
-- [`search-file.md`](./search-file.md)：§11 标题升 v3.19；§11.3 增「范围档位」；§11.6 增 `INDEX_SCOPE` 行并改写 `INDEX_ROOTS` 与通道优先级说明（含 `DDRUN_INDEX_*` 高级用户迁移口径）；§11.7 增范围日志行；§11.8 解除「设置页无 UI」。
+- 本文：状态 → 已实施、版本 → v1.6（第 2 轮真机冒烟 + 缺陷修复入档），新增本节。
+- [`search-file.md`](./search-file.md)：§11 标题升 v3.19；§11.3 增「范围档位」；§11.6 增 `INDEX_SCOPE` 行并改写 `INDEX_ROOTS` 与通道优先级说明（含 `DDRUN_INDEX_*` 高级用户迁移口径）；§11.7 增范围日志行与固定盘枚举日志行；§11.8 解除「设置页无 UI」。
 - [`INDEX.md`](./INDEX.md)：本行状态与行数、`search-file.md` 行数与版本、`CHANGELOG.md` 行数。
 - `CHANGELOG.md`：新增 2026-12-08 条目。
 - `docscan`（`node tools/docscan.mjs`）**全绿**：`links OK / index counts OK (61 rows) / referenced paths OK (150) / line anchors OK (47 docs)`。修前有 5 处本方案的行号锚（B2① 禁令：非豁免文档不得出现 `x.rs:NN`）已改为符号名锚；同轮一并清掉 `cloak-launcher-2026-12-07.md` 的 10 处行号锚与 1 处指向**从未创建**的「面板闪白根因」文档的悬空引用（改为指向该文 §1 的物理根因），并把两处 INDEX 行数漂移（`memory-optimization-plan` 129→130、`extension-signing-plan` 161→164）回填。
