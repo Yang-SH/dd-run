@@ -17,15 +17,10 @@ env:
 jobs:
   check:
     name: build / test / clippy / fmt (windows-gnu)
-    # 钉 windows-2022（2026-12-08）：`windows-latest` 已轮换到
-    # `win25-vs2026`（Windows Server 2025）镜像，该镜像上 `dd-ext --bin
-    # dd-ext-search` 的测试进程稳定收到 STATUS_ACCESS_VIOLATION
-    # （0xc0000005；四轮 CI 都恰好跑完 95/158 条，未完成的永远是
-    # 3×perf_* + 3×state_*；同 commit、同命令、同 4 线程在 windows-2022
-    # 上绿，直接跑同一个 exe 在 2025 上也不崩——只在整仓 cargo test 里崩，
-    # 却无法用 WER 抓到 dump）。与 snapshot job 钉 2022 同源（镜像轮换导致
-    # 的环境差异），先钉扎稳住门禁，崩溃本身按已知问题单独查。
-    runs-on: windows-2022
+    # 镜像：windows-latest（2026-12-08 复核：dd-ext-search 测试进程的
+    # 0xc0000005 在 windows-2022 与 win25-vs2026 上都复现，与镜像无关，
+    # 故不为此钉扎；处理见下方 core 步的 RUST_TEST_THREADS 注记）。
+    runs-on: windows-latest
     timeout-minutes: 30
     env:
       # A1：仓库 rust-toolchain.toml（channel 1.95.0 = MSRV）优先级高于
@@ -133,7 +128,22 @@ jobs:
       - name: Quality gates (unified runner)
         run: node tools/test-suite.mjs run quality --platform windows
 
+      # 已知问题（2026-12-08，待查）：`cargo test --workspace --no-fail-fast`
+      # 里 `dd-ext --bin dd-ext-search` 的测试进程会 STATUS_ACCESS_VIOLATION
+      # （0xc0000005；五轮 CI 都恰好跑完 95/155，未完成的集中在
+      # search_index 的 state_* 与并行度较高的用例）。取证与排除记录：
+      # - 串行跑整个 core 套件（RUST_TEST_THREADS=1）**通过**（诊断步 A）；
+      # - 同一 exe 直接跑（4/6 线程、全量/6 条/152 条对照）全绿；
+      # - `cargo test --workspace --no-fail-fast -p dd-ext --bin dd-ext-search`
+      #   单独跑（默认线程/串行）全绿（诊断步 B/C）；
+      # - WER LocalDumps 已开但无 dump，事件日志无 1000/1001；
+      # - windows-2022 与 win25-vs2026 同样崩 → 与镜像无关。
+      # 结论：与「整仓测试套件 + 并行测试线程」这个组合相关，根因未定位。
+      # 处置：该步串行执行（仍跑全部用例，只是不并发），把门禁从「随机红」
+      # 恢复为可用；根因按已知问题继续查（诊断步保留，下次红会自动取证）。
       - name: Core tests (unified runner)
+        env:
+          RUST_TEST_THREADS: "1"
         run: node tools/test-suite.mjs run core --platform windows
 
       - name: CLI integration (unified runner)
