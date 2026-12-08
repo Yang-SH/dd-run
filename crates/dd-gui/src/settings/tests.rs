@@ -1695,8 +1695,11 @@ fn parse_index_roots_rejects_empty_relative_and_unc() {
         Err(IndexRootsError::Unc),
         "UNC"
     );
+    // 前缀取平台各自的绝对形式：`C:\Work` 在 Linux/macOS 上不是绝对路径，
+    // 会先命中 NotAbsolute，测不到「混入正斜杠 UNC」这条判据。
+    let absolute = if cfg!(windows) { "C:\\Work" } else { "/work" };
     assert_eq!(
-        parse_index_roots("C:\\Work; //server/share"),
+        parse_index_roots(&format!("{absolute}; //server/share")),
         Err(IndexRootsError::Unc),
         "正斜杠 UNC"
     );
