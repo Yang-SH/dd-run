@@ -52,21 +52,31 @@ pub fn pending_count(trust: &HashMap<String, Assessment>) -> usize {
 /// （没有「允许 / 阻止」），用户只能重启宿主才能批准——2026-12-08 真机走查
 /// 撞到的就是这一条。进入设置页「扩展」栏时调用本函数重判一次即可。
 ///
-/// 判定口径与 [`load_extension_sources`] 完全一致：随包首方 id 走
+/// 判定口径与 [`load_extension_sources`] 完全一致：内置 id 命中即判
+/// [`ExtOrigin::Builtin`]（其 `dir` 是名义空路径，[`origin_of`] 认不出来，
+/// 漏判会让内置扩展显示成假「待批准」）；随包首方 id 走
 /// [`trust::assess_sidecar`]（R-12 三态），其余走 [`trust::assess`]。
-/// `origin` 取自上轮判定（`prev`），缺失时按目录关系现算——避免为内置扩展
-/// 重扫目录，也避免把用户目录里的同名扩展误判成随包。
+/// `origin` 优先取自上轮判定（`prev`），缺失时按目录关系现算——避免为每个
+/// 扩展重扫目录，也避免把用户目录里的同名扩展误判成随包。
 pub fn reassess_trust(
     exts: &[LoadedExtension],
     prev: &HashMap<String, Assessment>,
 ) -> (HashMap<String, Assessment>, LedgerState) {
     let (ledger, ledger_state) = trust::TrustLedger::load_with_state();
+    // 与扫描期同源的「内置 id 集合」：内置恒注册、不进台账、免批准。
+    let builtin_ids: std::collections::HashSet<String> = dd_ext::builtins::builtin_specs()
+        .into_iter()
+        .map(|s| s.id.to_string())
+        .collect();
     let mut map = HashMap::with_capacity(exts.len());
     for ext in exts {
-        let origin = prev
-            .get(&ext.manifest.id)
-            .map(|a| a.origin)
-            .unwrap_or_else(|| origin_of(ext));
+        let origin = if builtin_ids.contains(&ext.manifest.id) {
+            ExtOrigin::Builtin
+        } else {
+            prev.get(&ext.manifest.id)
+                .map(|a| a.origin)
+                .unwrap_or_else(|| origin_of(ext))
+        };
         let a = if origin == ExtOrigin::Sidecar && trust::is_first_party_id(&ext.manifest.id) {
             trust::assess_sidecar(ext, HOST_VERSION)
         } else {
@@ -371,6 +381,20 @@ mod tests {
             .map(|(ext, _)| ext.manifest.id)
             .collect();
         assert_eq!(active, ["com.ddrun.calc", "com.third.party"]);
+    }
+
+    /// 上一轮判定表缺项时（内置的 `dir` 是名义空路径，`origin_of` 认不出来），
+    /// 重判不得把内置扩展误判成用户目录（→ 假「待批准」+ 多出「允许」按钮）。
+    #[test]
+    fn reassess_trust_keeps_builtins_trusted_without_prev() {
+        let exts = dd_host::builtin::builtin_registrations();
+        assert!(!exts.is_empty());
+        let (map, _) = reassess_trust(&exts, &HashMap::new());
+        for ext in &exts {
+            let a = &map[&ext.manifest.id];
+            assert_eq!(a.origin, ExtOrigin::Builtin, "{} 来源", ext.manifest.id);
+            assert!(a.is_trusted(), "{} 应免批准", ext.manifest.id);
+        }
     }
 
     fn write_manifest(dir: &std::path::Path, id: &str, frozen: bool) {
