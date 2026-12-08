@@ -160,10 +160,25 @@ jobs:
           Get-ChildItem "$env:RUNNER_TEMP\crashes" -Filter *.dmp -ErrorAction SilentlyContinue |
             ForEach-Object { Write-Host "$($_.Name) $($_.Length) bytes" }
 
-          Write-Host "==== 2) locate the --workspace build of dd-ext-search"
-          # 关键差异：`cargo test --workspace` 与 `-p dd-ext` 是两个不同二进制
-          # （特性统一后体积差 ~13MB）。上一轮诊断步用的是后者，三次全绿；
-          # 崩溃只发生在 core 步的 --workspace 构建里 → 先用同一个二进制复现。
+          Write-Host "==== 2) reproduce through cargo (same build, same env, same cwd)"
+          # 2026-12-08 前四轮：崩溃只在 core 步的 `cargo test --workspace` 里出现；
+          # 直接跑同一个 exe（同 4 线程、同镜像）五次全绿 → 复现必须走 cargo。
+          $rc = 1
+          for ($try = 1; $try -le 2; $try++) {
+            cargo test --workspace --bin dd-ext-search -- -q *> "$env:RUNNER_TEMP\cargo-ws-$try.log"
+            $rc = $LASTEXITCODE
+            Write-Host "cargo --workspace --bin dd-ext-search try $try exit = $rc"
+            if ($rc -ne 0) { break }
+          }
+          if ($rc -eq 0) { Write-Host "==== not reproduced via cargo either; stopping"; exit 0 }
+
+          Write-Host "==== 3) narrow: --test-threads=1 / 2 / 4 (same cargo invocation)"
+          foreach ($t in 1, 2, 4) {
+            cargo test --workspace --bin dd-ext-search -- -q --test-threads=$t *> "$env:RUNNER_TEMP\cargo-tt-$t.log"
+            Write-Host "test-threads=$t exit = $LASTEXITCODE"
+          }
+
+          Write-Host "==== 4) same binary directly, 4 threads x3 (control)"
           $artifacts = cargo test --workspace --no-run --message-format=json 2>$null |
             ForEach-Object { try { $_ | ConvertFrom-Json } catch {} } |
             Where-Object { $_.reason -eq 'compiler-artifact' -and $_.executable -and $_.executable -match 'dd_ext_search' }
@@ -181,7 +196,7 @@ jobs:
           $rc = 1
           for ($try = 1; $try -le 3; $try++) {
             $rc = Test-Set $names 4
-            Write-Host "workspace-build full set try $try exit = $rc"
+            Write-Host "direct exe full set try $try exit = $rc"
             if ($rc -ne 0) { break }
             Start-Sleep -Milliseconds 300
           }
@@ -198,20 +213,21 @@ jobs:
               'search_index::tests::state_warm_start_with_reaches_ready'
             )
             $rc = Test-Set $six 6
-            Write-Host "workspace-build six-set (6 threads) exit = $rc"
-            if ($rc -eq 0) {
-              # 再试「除这 6 条之外的全部」，判断是它们自己崩还是与其它用例互扰
-              $rest = @($names | Where-Object { $six -notcontains $_ })
-              $rc = Test-Set $rest 4
-              Write-Host "workspace-build complement ($($rest.Count) tests) exit = $rc"
-              if ($rc -eq 0) { Write-Host "==== not reproduced in any subset; stopping"; exit 0 }
-              $names = $rest
-            } else {
+            Write-Host "direct exe six-set (6 threads) exit = $rc"
+            if ($rc -ne 0) {
               $names = $six
+            } else {
+              Write-Host "==== 直接跑不崩，但 cargo 跑崩：差异在调用层（cwd/env/父进程）"
+              # 打印 cargo 可比对的现场信息，便于下次直接锁定
+              Write-Host "cwd=$((Get-Location).Path) cores=$env:NUMBER_OF_PROCESSORS"
+              Get-ChildItem Env: | Where-Object { $_.Name -match 'CARGO|RUST' } |
+                ForEach-Object { Write-Host "env $($_.Name)=$($_.Value)" }
+              Get-Content "$env:RUNNER_TEMP\cargo-ws-1.log" -Tail 15
+              exit 0
             }
           }
 
-          Write-Host "==== 3) bisect"
+          Write-Host "==== 5) bisect"
           $cur = $names
           for ($depth = 0; $depth -lt 7 -and $cur.Count -gt 1; $depth++) {
             $half = [int][math]::Floor($cur.Count / 2)
