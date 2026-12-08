@@ -2000,6 +2000,16 @@ mod tests {
             let mut all = std::fs::read_to_string(&path).unwrap_or_default();
             all.push_str(&text);
             let _ = std::fs::write(&path, all.as_bytes());
+            // 同时写到 CI 会上传的 artifact 目录（`target/test-results/**`）：
+            // 崩溃线程的被捕获输出拿不回来，只能靠落盘文件取证。
+            let ci = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/test-results/_av-probe.txt");
+            if let Some(dir) = ci.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let mut all = std::fs::read_to_string(&ci).unwrap_or_default();
+            all.push_str(&text);
+            let _ = std::fs::write(&ci, all.as_bytes());
             eprint!("{text}");
             EXCEPTION_CONTINUE_SEARCH
         }
