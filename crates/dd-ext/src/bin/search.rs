@@ -1991,6 +1991,43 @@ mod tests {
                     String::from_utf16_lossy(&buf[..n.min(buf.len())])
                 ));
             }
+            // `GetModuleHandleExW` 在 CI 里回 0（拿不到模块名），改用 Toolhelp 模块快照
+            // 按 **[base, base+size)** 命中，顺带给出 offset——offset 与 ASLR 无关，
+            // 多个 run 之间可直接比对。
+            {
+                use windows_sys::Win32::Foundation::CloseHandle;
+                use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+                    CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, MODULEENTRY32W,
+                    TH32CS_SNAPMODULE,
+                };
+                use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+
+                let snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+                if snap != windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+                    let mut me: MODULEENTRY32W = std::mem::zeroed();
+                    me.dwSize = std::mem::size_of::<MODULEENTRY32W>() as u32;
+                    let mut more = Module32FirstW(snap, &mut me) != 0;
+                    while more {
+                        let base = me.modBaseAddr as usize;
+                        let end = base + me.modBaseSize as usize;
+                        let at = addr as usize;
+                        let name_len = me
+                            .szModule
+                            .iter()
+                            .position(|c| *c == 0)
+                            .unwrap_or(me.szModule.len());
+                        let name = String::from_utf16_lossy(&me.szModule[..name_len]);
+                        if at >= base && at < end {
+                            text.push_str(&format!(
+                                "hit module={name} base={base:#x} offset={:#x}\n",
+                                at - base
+                            ));
+                        }
+                        more = Module32NextW(snap, &mut me) != 0;
+                    }
+                    CloseHandle(snap);
+                }
+            }
             for (idx, arg) in (*rec).ExceptionInformation.iter().enumerate() {
                 if *arg != 0 {
                     text.push_str(&format!("info[{idx}]=0x{arg:x}\n"));
