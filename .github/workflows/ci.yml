@@ -17,7 +17,15 @@ env:
 jobs:
   check:
     name: build / test / clippy / fmt (windows-gnu)
-    runs-on: windows-latest
+    # 钉 windows-2022（2026-12-08）：`windows-latest` 已轮换到
+    # `win25-vs2026`（Windows Server 2025）镜像，该镜像上 `dd-ext --bin
+    # dd-ext-search` 的测试进程稳定收到 STATUS_ACCESS_VIOLATION
+    # （0xc0000005；四轮 CI 都恰好跑完 95/158 条，未完成的永远是
+    # 3×perf_* + 3×state_*；同 commit、同命令、同 4 线程在 windows-2022
+    # 上绿，直接跑同一个 exe 在 2025 上也不崩——只在整仓 cargo test 里崩，
+    # 却无法用 WER 抓到 dump）。与 snapshot job 钉 2022 同源（镜像轮换导致
+    # 的环境差异），先钉扎稳住门禁，崩溃本身按已知问题单独查。
+    runs-on: windows-2022
     timeout-minutes: 30
     env:
       # A1：仓库 rust-toolchain.toml（channel 1.95.0 = MSRV）优先级高于
