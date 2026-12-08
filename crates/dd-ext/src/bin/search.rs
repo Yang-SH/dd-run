@@ -15,10 +15,11 @@
 //!   目录（扩展进程直接 `explorer /select`）/ `files.copy.{pid}` 复制路径
 //!   （`ShowToast` + `host/set_clipboard`）。
 //!
-//! 图标（2026-09-19）：文件结果**优先显示 Windows Shell 真实图标**——`dd_ext::shell_icon`
-//! 抽 32×32 → PNG 落盘缓存（`%APPDATA%\dd-run\cache\file-icons\`），经协议**零改动**的
-//! `Icon::Path` 回传宿主；抽取失败回落**按扩展名的 12 类 Segoe glyph**（`entry_glyph`，
-//! 零退化）。缓存键分级见 [`icon_cache_key_for`]。引导/入口项统一搜索图标。
+//! 图标（2026-09-19；2026-12-07 修 COM 口径）：文件结果**优先显示 Windows Shell 真实图标**
+//! ——`dd_ext::shell_icon` 抽 32×32 → PNG 落盘缓存（`%APPDATA%\dd-run\cache\file-icons-v2\`），
+//! 经协议**零改动**的 `Icon::Path` 回传宿主；抽取失败回落**按扩展名的 12 类 Segoe glyph**
+//! （`entry_glyph`，零退化）。缓存键分级见 [`icon_cache_key_for`]；抽图前每线程做一次
+//! COM 初始化（缺则真实路径静默降级为「通用空白页」图标）。引导/入口项统一搜索图标。
 //!
 //! 速度打磨（扩展侧，零宿主改动即可生效）：
 //! 1. **探测缓存**：`available()` 探测结果按 TTL 缓存（默认 3s），避免每次按键
@@ -905,7 +906,7 @@ fn entry_glyph(entry: &FileEntry) -> &'static str {
 /// - 无扩展名 → `noext`。
 fn icon_cache_key_for(path: &str, is_dir: bool) -> String {
     if is_dir {
-        return "dir".to_string();
+        return shell_icon::FILE_ICON_KEY_DIR.to_string();
     }
     let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
     let ext = match name.rsplit_once('.') {

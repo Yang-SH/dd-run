@@ -45,6 +45,7 @@ use crate::app::toast_state::ConfirmExit;
 use crate::app::toast_state::ToastExit;
 use crate::app::toast_state::ToastState;
 use crate::ext_client::ExtClient;
+use crate::fast_path::FastCtx;
 use crate::hotkey::HotkeyThread;
 use crate::navigation::PageStack;
 use crate::navigation::PageState;
@@ -60,7 +61,6 @@ use dd_protocol::messages::InvokeParams;
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::Instant;
@@ -326,6 +326,13 @@ pub(crate) struct SettingsDraft {
     /// 设置页「添加搜索引擎」输入缓冲与校验错误（绘制层状态跨帧存活）。
     pub(crate) engine_url_buf: String,
     pub(crate) engine_add_err: Option<String>,
+    /// 索引范围下拉的**待应用**选择（2026-12-08）：Custom 需点「应用」且校验
+    /// 通过才写入 `settings.index_scope`；三个预设档选择即生效。
+    pub(crate) index_scope_ui: crate::settings::IndexScope,
+    /// 自定义索引根输入缓冲（`; ` 连接；仅 UI 使用，落盘走 `settings.index_roots`）。
+    pub(crate) index_roots_buf: String,
+    /// 自定义索引根校验错误（`None` = 无错误）。
+    pub(crate) index_roots_err: Option<crate::settings::IndexRootsError>,
     /// 设置页「自定义命令」卡的输入缓冲、类型选择与校验错误（N1，2026-10-04；
     /// 绘制层状态跨帧存活）。
     pub(crate) custom_title_buf: String,
@@ -501,39 +508,63 @@ pub(crate) struct WindowState {
     /// 托盘 Toggle 点击在途旗标（tray.rs 置位 / 本模块消费后复位）：
     /// 失焦自动隐藏遇旗标跳过一次，避免「闪黑又展示」竞态（真机 2026-09-05）。
     pub(crate) tray_click_flag: Arc<AtomicBool>,
-    /// 隐藏当帧是否仍需绘制面板内容一次。
+    /// 隐藏当帧是否仍需绘制面板内容一次（**首帧隐藏收尾**标记）。
     ///
-    /// eframe 0.36 在**应用 `ViewportCommand::Visible(false)` 之前**会先
-    /// `clear(clear_color)` + present 一帧；若此时 `ui()` 空帧返回，present 的
-    /// 就是纯色底（暗色主题下 = 黑）→ 肉眼「先变黑再隐藏」闪一下（真机反馈）。
-    /// `hide()` 置位后，下一帧仍绘制一次真实面板内容（不做交互处理），
-    /// present 完再被隐藏，消除闪黑。
+    /// eframe 0.36 每帧先 clear + present 再跑应用逻辑；隐藏期若 `ui()` 直接
+    /// 早返回，present 的就是纯色底（暗色主题下 = 黑）。`hide()` 置位后，
+    /// 下一帧仍绘制一次真实面板内容（不做交互处理）——这也是「就绪帧」的
+    /// 唯一绘制时机；画完才做图标纹理释放 + 工作集修剪（内存口径不变）。
     pub(crate) paint_hide_frame: bool,
-    /// 唤起亮窗闸门（`DWMWA_CLOAK`）：窗口对 DWM 隐藏但仍算「可见」，
-    /// 因此 eframe 正常出帧绘制，只是用户看不到——等**新尺寸的内容帧 present
-    /// 完**再揭开，第一眼就是完整面板。
+    /// 唤起亮窗闸门（`DWMWA_CLOAK`）——**仅 fallback 路径使用**（方案 §4.4）。
+    ///
+    /// 常驻窗口方案下窗口自首帧起一直 `WS_VISIBLE`，显隐只切 cloak；正常
+    /// 唤起由热键线程走快速路径（P1），本闸门只在「没有有效就绪帧 / 尺寸
+    /// 不符 / cloak 调用失败」时兜底：保持 cloak on → 画满一帧 → 再解开。
     ///
     /// 缘起（真机 2026-12-07「启动后有一瞬间白色空白面板」）：eframe 0.36 每帧
     /// 先 `paint_and_update_textures`（present）再 `handle_viewport_output`（应用
-    /// 视口命令），且**窗口不可见时整帧跳过 ui()、只跑 logic()**（glow_integration
-    /// `show_ui = is_visible`）。旧实现在 `show()` 同帧发 `Close… InnerSize(532) +
-    /// Visible(true)`：命令在 present 之后才落地，窗口一亮出来呈现的就是「按旧尺寸
-    /// （650×440）画、或干脆从未画过」的表面，新增加的区域无任何一帧覆盖 → 整块
-    /// 均匀浅色。真机采样（`ComboProbe`，~6ms 粒度）：3133ms 窗口已在屏内 `IsWindowVisible=1`
-    /// 但整块 242/254 灰白、零深色像素，3346ms 才出现首屏内容——空白约 220ms
-    /// （首帧含字体图集上传，远长于一格）。
-    /// 故 `show()` 先 cloak，`ui()` 按目标尺寸画满一帧后置 `show_cloak_painted`，
-    /// 下一帧 `logic()`（此时上一帧已 present）再解 cloak。
+    /// 视口命令），同帧 `Visible+InnerSize` 会先亮出未绘制的表面（实测 220ms
+    /// 均匀灰白）。
     pub(crate) show_cloak_pending: bool,
     /// 已按目标尺寸画满的帧数（`logic()` 据此解 cloak）。
     ///
-    /// 要求 **2 帧**而不是 1 帧：`ShowWindow` 之后 DWM 会为新可见状态准备
-    /// 新的重定向表面，第一帧 present 只是把它填上，合成器那一拍仍可能拿到
-    /// 空表面（实测：1 帧判据下唤起瞬间有 1 帧 ~254 纯白，13ms）。多等一帧，
-    /// 揭开时上一帧已经落进合成缓存，第一眼即完整面板。
+    /// 判据已从 `IsWindowVisible` 换成「本帧确实画满目标尺寸」：常驻窗口下
+    /// 前者恒真，统计会失真（见方案 §8 C1）。
     pub(crate) show_cloak_painted_frames: u8,
     /// cloak 起始时刻：兜底截止，杜绝「解不开 → 面板永不出现」。
     pub(crate) show_cloak_since: Instant,
+    /// DWM cloak 是否可用（首帧一次探测）。`false` = 本机 DWM 不支持 cloak
+    /// （极老系统/特殊策略）→ **回退旧 `ViewportCommand::Visible` 显隐路径**，
+    /// 行为与 v0.3 一致（方案 §7 #12）。
+    pub(crate) cloak_supported: bool,
+    /// `DDRUN_LEGACY_HIDE=1`（方案 §11 运行时回滚）：整体走旧 `Visible` 显隐，
+    /// 等价于「cloak 不可用」分支，但不做 cloak 探测、不做首帧显形调用。
+    /// 进程启动读一次（`PaletteApp::new`），运行期不可变。
+    pub(crate) legacy_hide: bool,
+    /// 应用侧期望的 cloak 状态（真 = 对 DWM 隐藏）。`logic()` 每秒读回校验一次。
+    pub(crate) cloaked: bool,
+    /// 首次 `ui()` 是否已完成「cloak + 一次性 SW_SHOWNOACTIVATE」。
+    pub(crate) shown_once: bool,
+    /// `DWMWA_CLOAK` 读回是否可用（非文档化 API）：一旦不可用即永久跳过校验。
+    pub(crate) cloak_readback_ok: bool,
+    /// cloak 读回校验的上次时刻（1Hz 节流）。
+    pub(crate) cloak_check_at: Option<Instant>,
+    /// 就绪帧尺寸（物理像素）：上次隐藏期绘制的「下次唤起该看到的那一帧」。
+    /// P0 仅登记与日志；P1 快速路径以它做尺寸准入判定（方案 D3/D4）。
+    pub(crate) ready_frame: Option<(u32, u32)>,
+    /// 隐藏期需要重绘就绪帧（`hide()` 末尾或隐藏期外观变更时置位）。
+    pub(crate) ready_dirty: bool,
+    /// 与热键线程共享的快速路径上下文（§6.3）。
+    pub(crate) fast: Arc<FastCtx>,
+    /// 外观指纹（主题/高对比度/密度/材质/透明度/背景图/DPI）：变化即递增
+    /// `READY_EPOCH` 并作废就绪帧（D6 的全部写点统一挂在这里）。
+    pub(crate) appearance_fp: u64,
+    /// 本次 `hide()` 是否来自扩展 `Hide`（保留状态）：影响外观复位与
+    /// `reset_on_show`，必须在 `hide()` 之前置位（`hide_keep_state`）。
+    pub(crate) keep_state_on_next_show: bool,
+    /// `show()` 之前的系统前台窗口：`hide()` 时归还前台用（cloak 不改变焦点，
+    /// 不补这一步用户按 Esc 后键盘输入会落到隐形窗口里）。
+    pub(crate) foreground_before_show: Option<isize>,
     /// 最近一次「失焦自动隐藏」的时刻。托盘 Toggle 到达时若面板刚因失焦隐藏
     /// （<300ms，即本次托盘点击夺焦抢先触发），隐藏意图已由失焦路径完成，
     /// 维持隐藏不再 show——兜底鼠标按下（夺焦）早于抬起（WM_LBUTTONUP）的时序。
@@ -601,12 +632,13 @@ pub(crate) struct WindowState {
     /// （`Visible(false)` 在 SC_MOVE 循环内会被 Windows 静默忽略 → 应用态
     /// 与 OS 态脱钩）；循环结束后由 `chrome_begin` 补执行。
     pub(crate) hide_pending: bool,
-    /// v4.16 真机修复（拖拽后面板空白）：`visible=false` 但窗口 OS 可见的
-    /// 脱钩起始时刻（自愈宽限计时，见 `logic()` 可见性自愈）。
-    pub(crate) hide_desync_since: Option<Instant>,
     /// v4.16 真机修复（拖拽后面板空白）：面板「应用态打开」共享旗标——
     /// 看门狗线程仅在其为真期间 1Hz 强制重绘（自愈模态循环内 present
     /// 失败遗留的空白表面）；隐藏期间零唤醒。
+    ///
+    /// 常驻窗口方案（2026-12-07）起它同时是热键线程判断「当前是否已打开」
+    /// 的唯一真相：`show()` 置 true、`hide()` 置 false（旧实现只在自愈块里
+    /// 写过 true，看门狗实际从未工作——方案 D1 的修复点）。
     pub(crate) panel_open: Arc<AtomicBool>,
     /// v4.11 修正：拖拽候选起点。在「空白区」按下主键时记录起点，指针移动
     /// 超过阈值后发 `StartDrag`；落在前台交互控件或缩放热区时不记录，从而
@@ -649,6 +681,22 @@ pub struct PaletteApp {
     pub(crate) hc_poll_at: f64,
 }
 
+/// `DDRUN_LEGACY_HIDE` → 运行时回滚到旧 `Visible` 显隐路径（方案 §11）。
+///
+/// 只在构造期读一次；除空串 / `0` / `false` 外都算开启（`set DDRUN_LEGACY_HIDE=1`
+/// 是最常见写法，但任何真值都应生效）。用于「快速路径在个别机器上有回归时
+/// 不重装即可退回」——代价是回到每帧 `Visible` 显隐的旧时序。
+fn legacy_hide_from_env() -> bool {
+    std::env::var_os("DDRUN_LEGACY_HIDE")
+        .is_some_and(|raw| legacy_flag_truthy(&raw.to_string_lossy()))
+}
+
+/// 回滚开关取值判定：空串 / `0` / `false` 视为关闭，其余视为开启。
+fn legacy_flag_truthy(v: &str) -> bool {
+    let v = v.trim();
+    !(v.is_empty() || v == "0" || v.eq_ignore_ascii_case("false"))
+}
+
 impl PaletteApp {
     /// 捕获主面板窗口 Win32 HWND（v4.7 D31：DWM 材质调用句柄）。
     /// 仅在 `hwnd` 尚空时执行（首个 ui 帧）；非 Win32 平台保持 None。
@@ -663,6 +711,61 @@ impl PaletteApp {
         if let raw_window_handle::RawWindowHandle::Win32(w) = handle.as_raw() {
             self.window.hwnd = Some(w.hwnd.get());
         }
+    }
+
+    /// 外观指纹（D6 的统一写点）：主题、高对比度、密度、材质、透明度、
+    /// 背景图、DPI 任一项变化 → 递增 `READY_EPOCH` 并作废就绪帧。
+    ///
+    /// 为什么不是逐个 UI 写点挂钩：外观有十几个入口（设置页 pill、系统主题、
+    /// 系统 HC、DPI 迁移、背景图选择、面板尺寸），漏一个就会出现「揭开旧
+    /// 外观」的脏帧。这里只在每帧比较一个哈希指纹，代价是 10 次字段读取。
+    fn appearance_fingerprint(&self, ctx: &egui::Context) -> u64 {
+        let s = &self.draft.settings;
+        let ppp = ctx.pixels_per_point();
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325; // FNV-1a
+        let mut mix = |v: u64| {
+            h ^= v;
+            h = h.wrapping_mul(0x100_0000_01b3);
+        };
+        mix((ctx.theme() == egui::Theme::Dark) as u64);
+        mix(crate::theme::high_contrast().is_some() as u64);
+        mix(s.theme as u64);
+        mix(s.backdrop as u64);
+        mix(s.density as u64);
+        mix(s.material_opacity as u64);
+        mix(s.background_image_opacity as u64);
+        mix(s.background_image_path.is_some() as u64);
+        mix(self.window.backdrop_active as u64);
+        mix(match s.panel_size {
+            Some((w, h)) => ((w as u64) << 32) | h as u64,
+            None => 0,
+        });
+        mix(ppp.to_bits() as u64);
+        h
+    }
+
+    /// 每帧同步外观代号（D6）：变化 → 作废就绪帧 + 隐藏期预约重画。
+    pub(crate) fn sync_appearance_epoch(&mut self, ctx: &egui::Context) {
+        let fp = self.appearance_fingerprint(ctx);
+        let prev = std::mem::replace(&mut self.window.appearance_fp, fp);
+        if prev == 0 || prev == fp {
+            // 首帧只登记基线（此帧内容本身就是按当前外观画的）。
+            return;
+        }
+        let epoch = crate::fast_path::bump_ready_epoch();
+        self.window.fast.invalidate_ready();
+        self.window.ready_frame = None;
+        if !self.window.visible {
+            self.window.ready_dirty = true;
+            ctx.request_repaint();
+        }
+        log::debug!("[dd-gui] 外观变化 → READY_EPOCH={epoch}，就绪帧作废并重画");
+    }
+
+    /// 测试：外观指纹是否只随外观变化而变（不含逐帧抖动）。
+    #[cfg(test)]
+    pub(crate) fn appearance_fp_for_test(&self, ctx: &egui::Context) -> u64 {
+        self.appearance_fingerprint(ctx)
     }
 
     /// bench / 外部测试钩子：置面板窗口可见。`window` 字段为 `pub(crate)`，
@@ -684,6 +787,7 @@ impl PaletteApp {
         cache: Option<FrozenCache>,
         settings: crate::settings::Settings,
         panel_open: Arc<AtomicBool>,
+        fast: Arc<FastCtx>,
     ) -> Self {
         // FollowSystem 在此一次性解析为具体语言（每帧取用零探测开销）。
         let lang_effective = Self::resolve_lang(&settings);
@@ -691,6 +795,10 @@ impl PaletteApp {
         let (clipboard_tx, clipboard_rx) = clipboard_worker::spawn();
         // `settings` 值移入 draft 前先取 warm_capacity（LruWarmSet 容量）。
         let warm_capacity = settings.warm_capacity;
+        // 2026-12-08 索引范围：`draft` 是结构体字面量，字段间不能插 `let`，
+        // 待应用值与输入缓冲必须在 `Self {` 之前算好。
+        let index_scope_ui = settings.index_scope;
+        let index_roots_buf = settings.index_roots.join("; ");
         Self {
             hotkeys: HotkeyState {
                 hotkey,
@@ -721,6 +829,9 @@ impl PaletteApp {
                 lang_dirty: false,
                 engine_url_buf: String::new(),
                 engine_add_err: None,
+                index_scope_ui,
+                index_roots_buf,
+                index_roots_err: None,
                 custom_title_buf: String::new(),
                 custom_keyword_buf: String::new(),
                 custom_target_buf: String::new(),
@@ -779,6 +890,18 @@ impl PaletteApp {
                 show_cloak_pending: false,
                 show_cloak_painted_frames: 0,
                 show_cloak_since: Instant::now(),
+                cloak_supported: true, // 首帧实际调用后按结果改写（失败即回退 Visible 路径）
+                legacy_hide: legacy_hide_from_env(),
+                cloaked: false, // 创建时未 cloak；首帧手动 cloak(on) 后再显形
+                shown_once: false,
+                cloak_readback_ok: true,
+                cloak_check_at: None,
+                ready_frame: None,
+                ready_dirty: false,
+                fast,
+                appearance_fp: 0,
+                keep_state_on_next_show: false,
+                foreground_before_show: None,
                 visible: false,
                 want_focus: true,
                 ever_focused: false,
@@ -797,7 +920,6 @@ impl PaletteApp {
                 native_resize: false,
                 native_resize_since: None,
                 hide_pending: false,
-                hide_desync_since: None,
                 panel_open,
                 drag_candidate: None,
                 mouse_hide: None,
@@ -976,32 +1098,38 @@ impl eframe::App for PaletteApp {
         self.poll_tray(ctx);
         self.poll_update_check(ctx); // §5.2：检查更新结果 → toast
         self.handle_focus_loss(ctx);
-        // v4.16 真机修复（拖拽后面板空白）：可见性自愈。拖拽/缩放原生模态
-        // 循环内若失焦触发 hide()，`Visible(false)`（ShowWindow SW_HIDE）在
-        // SC_MOVE 循环内会被 Windows 静默忽略 → 应用态 visible=false 而窗口
-        // 仍可见：ui() 早返回每帧只呈现透明帧（= 纯材质空白底，用户截图
-        // 形态）。此处检测该脱钩并恢复绘制；500ms 宽限避开正常 hide 的命令
-        // 生效间隙（hide 当帧命令在帧末应用，下一帧逻辑时窗口已真隐藏）。
-        if !self.window.visible {
-            if let Some(hwnd) = self.window.hwnd {
-                if crate::platform::is_window_visible(hwnd) {
-                    let since = *self.window.hide_desync_since.get_or_insert(Instant::now());
-                    if since.elapsed() >= std::time::Duration::from_millis(500) {
-                        log::debug!(
-                            "[dd-gui] 可见性自愈：visible=false 但窗口 OS 可见 >500ms（疑似模态循环内 hide 被忽略）→ 恢复绘制"
-                        );
-                        self.window.hide_desync_since = None;
-                        self.window.visible = true;
-                        self.window.panel_open.store(true, Ordering::Relaxed);
-                        self.refresh_backdrop(ctx);
-                        ctx.request_repaint();
+        // 常驻窗口方案（2026-12-07）：窗口自首帧起恒为 `WS_VISIBLE`，
+        // `is_window_visible` 恒真——旧的「可见性自愈」判据（`!visible &&
+        // IsWindowVisible` 持续 500ms 即强行恢复）在新模型下必然误触发，已
+        // 删除（方案 §8 C3）。取而代之的是 cloak 状态读回校验：
+        self.verify_cloak_state();
+        // Win+D / 系统最小化会销毁 DWM 重定向表面（方案 §7 #21，常驻窗口
+        // 引入的新风险）：检测到最小化立即恢复，并作废就绪帧（缓冲已丢，
+        // 下次唤起必须走 fallback 闸门重新画满）。
+        if let Some(hwnd) = self.window.hwnd {
+            if crate::platform::is_window_iconic(hwnd) {
+                log::warn!("[dd-gui] 窗口被系统最小化（Win+D？）→ 恢复 + 就绪帧作废");
+                if self.window.visible {
+                    // 用户按 Win+D 想要「看桌面」：面板不参与桌面，视同隐藏。
+                    // 走完整 hide()（落盘尺寸/记历史/复位/归还前台），但窗口
+                    // 已最小化，位置类命令先跳过，恢复后由下次 show 统一定位。
+                    self.hide(ctx);
+                }
+                if crate::platform::restore_iconic_window(hwnd) {
+                    self.window.ready_frame = None;
+                    self.window.ready_dirty = true;
+                    self.window.paint_hide_frame = true;
+                    // SW_SHOWNOACTIVATE 会让窗口重新参与合成：必须重新 cloak
+                    if self.window.cloak_supported {
+                        self.set_cloaked(hwnd, true);
                     }
+                    ctx.request_repaint();
                 } else {
-                    self.window.hide_desync_since = None;
+                    // 恢复失败（极罕见）：1s 后重试，避免逐帧空转
+                    log::warn!("[dd-gui] 恢复最小化窗口失败（1s 后重试）");
+                    ctx.request_repaint_after(std::time::Duration::from_secs(1));
                 }
             }
-        } else {
-            self.window.hide_desync_since = None;
         }
         // 唤起亮窗闸门解扣（见 `WindowState::show_cloak_pending`）：上一帧的
         // `ui()` 已按目标尺寸画满并 present，此刻解 cloak——用户第一眼即完整
@@ -1010,14 +1138,25 @@ impl eframe::App for PaletteApp {
         // 露出旧内容，也绝不能留下一个永远不显示的面板。
         if self.window.show_cloak_pending {
             let painted = self.window.show_cloak_painted_frames;
-            let forced = self.window.show_cloak_since.elapsed()
-                >= std::time::Duration::from_millis(600);
-            if painted >= SHOW_CLOAK_READY_FRAMES || forced || !self.window.visible {
+            let forced =
+                self.window.show_cloak_since.elapsed() >= std::time::Duration::from_millis(600);
+            if !self.window.visible {
+                // 唤起途中被隐藏（Esc/失焦早于内容帧）：撤销闸门但保持 cloak on
                 self.window.show_cloak_pending = false;
                 self.window.show_cloak_painted_frames = 0;
-                if let Some(hwnd) = self.window.hwnd {
-                    crate::platform::set_window_cloaked(hwnd, false);
+                log::debug!("[dd-gui] 亮窗闸门撤销（面板已隐藏，保持 cloak on）");
+            } else if painted >= SHOW_CLOAK_READY_FRAMES || forced {
+                self.window.show_cloak_pending = false;
+                self.window.show_cloak_painted_frames = 0;
+                if self.window.cloak_supported {
+                    if let Some(hwnd) = self.window.hwnd {
+                        self.set_cloaked(hwnd, false);
+                    }
                 }
+                // 焦点必须在 cloak off **之后**要（方案 D7：cloaked 窗口无法被
+                // 激活）。P0 的 cloak off 发生在 logic，故这里补一次 Focus；
+                // P1 由热键线程 activate_window 接手。
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 log::debug!(
                     "[dd-gui] 亮窗闸门解开（painted={painted}, forced={forced}）→ cloak off，耗时 {}ms",
                     self.window.show_cloak_since.elapsed().as_millis()
@@ -1075,28 +1214,77 @@ impl eframe::App for PaletteApp {
                 .request_repaint_after(std::time::Duration::from_secs(1));
         }
         if !had_hwnd && self.window.hwnd.is_some() {
+            if let Some(hwnd) = self.window.hwnd {
+                if !self.window.shown_once {
+                    if self.window.legacy_hide {
+                        // 运行时回滚（方案 §11）：不做 cloak、不做首帧显形调用，
+                        // 整体退回 v0.3 的 `ViewportCommand::Visible` 显隐。
+                        self.window.cloak_supported = false;
+                        self.window.cloaked = false;
+                        log::warn!(
+                            "[dd-gui] DDRUN_LEGACY_HIDE 生效 → 显隐走旧 ViewportCommand::Visible（回滚路径）"
+                        );
+                    } else {
+                        // 常驻窗口启动（方案 §4.3）：**先 cloak 再显形**。
+                        // 窗口创建属性仍是 `with_visible(false)`（开机自启不抢焦），
+                        // eframe 首帧后会自行 set_visible(true)；这里在首帧内抢先
+                        // cloak，再显式 `SW_SHOWNOACTIVATE`（全流程唯一一次显形调用），
+                        // 用户一像素也看不到（位置还在屏幕外）。
+                        let ok = crate::platform::set_window_cloaked_verified(hwnd, true);
+                        self.window.cloak_supported = ok;
+                        self.window.cloaked = ok;
+                        if ok {
+                            crate::platform::show_without_activate(hwnd);
+                        } else {
+                            // DWM 不可用：回退旧 Visible 显隐路径（方案 §7 #12）。
+                            log::warn!(
+                                "[dd-gui] DWMWA_CLOAK 不可用 → 显隐回退为 ViewportCommand::Visible（旧路径）"
+                            );
+                        }
+                    }
+                    self.window.shown_once = true;
+                    // 快速路径（P1）：把 HWND 与 cloak 探测结果公布给热键线程。
+                    self.window
+                        .fast
+                        .publish_window(hwnd, self.window.cloak_supported);
+                }
+            }
             self.refresh_backdrop(ui.ctx());
         }
+        // 外观指纹（D6 统一写点）：主题/高对比度/密度/材质/透明度/DPI/面板
+        // 尺寸任一变化 → 递增 READY_EPOCH 并作废就绪帧。放在隐藏分支之前，
+        // 保证隐藏期变化也能当帧重画（`ready_dirty`）。
+        self.sync_appearance_epoch(ui.ctx());
         if !self.window.visible {
-            // 隐藏当帧：仍绘制一次面板内容（纯色空帧 = 闪黑），不做任何交互处理。
-            if !self.window.paint_hide_frame {
-                log::debug!("[dd-gui] ui()：早返回（visible=false 且非隐藏帧）→ 本帧不绘制");
+            // 真隐藏路径（`DDRUN_LEGACY_HIDE` 回滚 / DWM 不支持 cloak）：窗口是
+            // `Visible(false)`，DWM 里没有「就绪帧」可揭开，隐藏帧画了也没人看到。
+            if !self.window.cloak_supported {
                 return;
             }
-            self.window.paint_hide_frame = false;
+            // 隐藏期每个被唤醒的帧都重画「就绪帧」。
+            //
+            // 为什么不早返回：eframe 每帧先 clear + present 再跑 ui()，早返回
+            // 会把缓冲 present 成纯色空表面——DWM 里那张「就绪帧」就被换掉了，
+            // 快速路径揭开时用户会看到空白（P0 真机已验证该风险，见方案 §15.4）。
+            // 隐藏期本来只在有唤醒源时出帧（聚合 tick / warm 回收 tick /
+            // 外观变更），多这一次 1ms 级绘制不新增唤醒。
+            let paint_hide_frame = std::mem::take(&mut self.window.paint_hide_frame);
+            self.window.ready_dirty = false;
+            let ctx = ui.ctx().clone();
             self.draw_panel(ui);
+            self.mark_ready_frame(&ctx);
             self.e2e_report(); // E2E：隐藏帧同样结算，避免隐藏期计入下次可见帧
-                               // 内存优化 M3+M1（docs/memory-optimization-plan.md §3）：隐藏帧已画完，
-                               // 此后整个隐藏期无绘制——图标纹理全部释放（下次唤起仅对可见行惰性
-                               // 重解码，读的是落盘 PNG 缓存）+ 修剪工作集（页按需软故障回）。
-                               // 挂在 paint_hide_frame 消费点而非 hide()：hide() 之后还要绘一帧
-                               // 真实内容，先清会被复绘立即重填。
+                               // 内存优化 M3+M1（docs/memory-optimization-plan.md §3）：每张隐藏帧画完
+                               // 立即释放图标纹理（下一张从落盘 PNG 惰性重解码，读的是缓存）；
+                               // 工作集修剪只在 hide() 的收尾帧做，避免聚合/回收 tick 反复 trim。
             let icon_n = self.view.icon_cache.len();
             if icon_n > 0 {
                 self.view.icon_cache.clear();
-                log::debug!("[dd-gui] 隐藏收尾：icon_cache 清空（{icon_n} 项纹理）");
+                log::debug!("[dd-gui] 隐藏帧收尾：icon_cache 清空（{icon_n} 项纹理）");
             }
-            crate::platform::trim_working_set();
+            if paint_hide_frame {
+                crate::platform::trim_working_set();
+            }
             return;
         }
         let ctx = ui.ctx().clone();
@@ -1277,14 +1465,11 @@ impl eframe::App for PaletteApp {
                     // 取不到尺寸信息时不阻塞亮窗（宁可露出旧内容，也不能不显示）
                     _ => true,
                 };
-                // 只统计「窗口已在屏上」的帧：ShowWindow 之前 eframe 也会跑 ui()，
-                // 那些 present 进的是旧的重定向表面，不算数。
-                let on_screen = self
-                    .window
-                    .hwnd
-                    .map(|hwnd| crate::platform::is_window_visible(hwnd))
-                    .unwrap_or(false);
-                if sized && on_screen {
+                // 判据（方案 §8 C1）：不再用 `IsWindowVisible`（常驻窗口下恒真），
+                // 改为「本帧确实画满了目标尺寸」+「闸门仍持有 cloak」——后者保证
+                // 统计的是 cloak 期间画进去的帧，而不是揭开后的旧表面帧。
+                let gate_held = !self.window.cloak_supported || self.window.cloaked;
+                if sized && gate_held {
                     self.window.show_cloak_painted_frames += 1;
                     if let Some(t0) = prime_frame_t0 {
                         log::debug!(
@@ -1301,6 +1486,66 @@ impl eframe::App for PaletteApp {
 }
 
 /// v4.12 D37 尺寸纯函数单测（设计稿 G1–G4 的可量化口径）。
+#[cfg(test)]
+mod legacy_hide_tests {
+    /// §11 回滚开关取值口径：只有明确关闭值才算关闭，避免 `=false` 误开。
+    #[test]
+    fn legacy_flag_parsing() {
+        for off in ["", "0", " false ", "FALSE"] {
+            assert!(!super::legacy_flag_truthy(off), "{off:?} 应为关闭");
+        }
+        for on in ["1", "true", "yes", " 1 "] {
+            assert!(super::legacy_flag_truthy(on), "{on:?} 应为开启");
+        }
+    }
+}
+
+#[cfg(test)]
+mod appearance_epoch_tests {
+    /// D6：外观指纹只随外观设置变，不随逐帧抖动；变化时才作废就绪帧。
+    #[test]
+    fn fingerprint_is_stable_until_appearance_changes() {
+        let app = crate::test_support::make_app();
+        let ctx = crate::test_support::ctx();
+        let fp = app.appearance_fp_for_test(&ctx);
+        assert_eq!(fp, app.appearance_fp_for_test(&ctx), "同帧两次取样必须一致");
+        let mut changed = crate::test_support::make_app();
+        changed.draft.settings.density = crate::settings::ListDensity::Compact;
+        assert_ne!(fp, changed.appearance_fp_for_test(&ctx), "密度档必须进指纹");
+        let mut tinted = crate::test_support::make_app();
+        tinted.draft.settings.material_opacity =
+            tinted.draft.settings.material_opacity.wrapping_add(1);
+        assert_ne!(
+            fp,
+            tinted.appearance_fp_for_test(&ctx),
+            "材质不透明度必须进指纹"
+        );
+    }
+
+    /// D6：变化 → 递增 READY_EPOCH + 作废就绪帧 + 隐藏期预约重画。
+    #[test]
+    fn change_bumps_epoch_and_drops_ready_frame() {
+        let mut app = crate::test_support::make_app();
+        let ctx = crate::test_support::ctx();
+        app.window.visible = false;
+        app.sync_appearance_epoch(&ctx); // 首帧登记基线
+        let base = crate::fast_path::ready_epoch();
+        app.window.fast.publish_ready((650, 532), base);
+        app.window.ready_frame = Some((650, 532));
+        // 未变化：不推进、不作废
+        app.sync_appearance_epoch(&ctx);
+        assert_eq!(crate::fast_path::ready_epoch(), base);
+        assert!(app.window.fast.has_ready());
+        // 变化：推进 + 作废 + 预约重画
+        app.draft.settings.density = crate::settings::ListDensity::Compact;
+        app.sync_appearance_epoch(&ctx);
+        assert_ne!(crate::fast_path::ready_epoch(), base);
+        assert!(!app.window.fast.has_ready());
+        assert_eq!(app.window.ready_frame, None);
+        assert!(app.window.ready_dirty);
+    }
+}
+
 #[cfg(test)]
 mod size_tests {
     use super::*;

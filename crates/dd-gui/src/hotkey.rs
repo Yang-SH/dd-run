@@ -116,6 +116,11 @@ impl HotkeyCommand {
 pub enum HotkeyEvent {
     /// 按下唤起/隐藏组合键 → 切换面板可见性。
     Toggle,
+    /// 快速路径（2026-12-07 常驻窗口）：热键线程已把面板**定位 + cloak off +
+    /// 抢前台**（§4.1）。UI 线程只需做状态复位，**不再碰 cloak/位置/尺寸**。
+    ///
+    /// 若快速路径准入失败，热键线程回发 `Toggle`（`panel_open` 已回滚）。
+    FastPresent,
     /// 重注册结果：`seq` 对应请求序号（0 = 启动注册结果）；`ok` = 新热键是否
     /// 已生效（false 时设置保持不变）；`rolled_back` = ok=false 时旧键是否
     /// 回滚成功——false 表示**当前无任何生效热键**（旧键回滚也失败，UI 须
@@ -178,14 +183,19 @@ impl HotkeyThread {
     /// 发 [`HotkeyEvent::ReRegistered`](false)，可在设置页换键修复。
     /// 线程创建失败同口径（R-05）：`log::error!` + 回发失败事件后继续。
     #[cfg(windows)]
-    pub fn spawn(ctx: eframe::egui::Context, mods: u32, vk: u32) -> Self {
+    pub fn spawn(
+        ctx: eframe::egui::Context,
+        mods: u32,
+        vk: u32,
+        fast: std::sync::Arc<crate::fast_path::FastCtx>,
+    ) -> Self {
         let (tx, rx) = mpsc::channel::<HotkeyEvent>();
         let (id_tx, id_rx) = mpsc::channel::<u32>();
         // 失败通知用克隆（tx 随闭包移交线程，创建失败时闭包被丢弃）
         let fail_tx = tx.clone();
         match thread::Builder::new()
             .name("dd-hotkey".into())
-            .spawn(move || message_loop(tx, ctx, id_tx, mods, vk))
+            .spawn(move || message_loop(tx, ctx, id_tx, mods, vk, fast))
         {
             Ok(handle) => {
                 // 线程启动即回发自身 id（阻塞等待，微秒级）
@@ -268,7 +278,12 @@ impl HotkeyThread {
     /// 真实现，语义与 Windows 侧逐位对齐——启动失败降级发
     /// [`HotkeyEvent::ReRegistered`](false)，线程创建失败同口径 R-05）。
     #[cfg(not(windows))]
-    pub fn spawn(ctx: eframe::egui::Context, mods: u32, vk: u32) -> Self {
+    pub fn spawn(
+        ctx: eframe::egui::Context,
+        mods: u32,
+        vk: u32,
+        _fast: std::sync::Arc<crate::fast_path::FastCtx>,
+    ) -> Self {
         let (tx, rx) = mpsc::channel::<HotkeyEvent>();
         let (cmd_tx, cmd_rx) = mpsc::channel::<UnixHotkeyCmd>();
         // 失败通知用克隆（tx 随闭包移交线程，创建失败时闭包被丢弃）
@@ -370,6 +385,7 @@ fn message_loop(
     id_tx: Sender<u32>,
     mods: u32,
     vk: u32,
+    fast: std::sync::Arc<crate::fast_path::FastCtx>,
 ) {
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -436,7 +452,25 @@ fn message_loop(
                     // 热键槽（宿主按绑定表分发执行自定义命令，面板隐藏态亦生效）。
                     let slot = (msg.wParam as i32 - HOTKEY_ID) as u32;
                     if slot == 0 {
-                        let _ = tx.send(HotkeyEvent::Toggle);
+                        // 快速路径（§4.1）：热键线程直接完成「定位 + cloak off +
+                        // 抢前台」，UI 线程只做状态复位；任一条准入失败则回发
+                        // Toggle 走原 show()（含 fallback 闸门）。
+                        let revealed = fast.try_reveal();
+                        let _ = tx.send(if revealed {
+                            HotkeyEvent::FastPresent
+                        } else {
+                            HotkeyEvent::Toggle
+                        });
+                        if revealed {
+                            // 揭示瞬间窗口刚从 cloak 里出来，eframe 的第一次
+                            // `request_redraw` 有可能落在「尚未恢复合成」的窗口上
+                            // 而被丢弃（真机 2026-12-07 首次唤起实测 530ms 才
+                            // 跑 fast_show）。这里 12ms 后再补一次唤醒——热键线程
+                            // 此后本就空闲，代价可忽略；只为消除「窗口已可见但
+                            // 键盘无交互」的窗口期。
+                            ctx.request_repaint();
+                            std::thread::sleep(std::time::Duration::from_millis(12));
+                        }
                     } else {
                         let _ = tx.send(HotkeyEvent::Trigger { slot });
                     }

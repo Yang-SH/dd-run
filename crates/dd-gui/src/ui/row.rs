@@ -93,23 +93,17 @@ pub(crate) fn draw_item_row(
                 //    `docs/icons-typography-plan.md` §5.3 明确不采纳。
                 // 非文件结果：维持类别标签（「应用 / 网页 / 系统」等）不变。
                 let file_item = is_file_item(item);
+                let hint_item = is_hint_item(item);
                 // 加固④：失效直达行（"invalid" tag，数据层 items.rs 打标）→ 右列
                 // danger「路径不存在」（文案取副标题首段 = 数据层已本地化前缀，
                 // 与 tooltip 同源、免 lang 透传）；invoke 拒绝 toast 双层保留。
-                let invalid_trail = invalid_direct_trail(item);
-                let invalid_direct = invalid_trail.is_some();
-                let trail_full: Option<String> = if invalid_direct {
-                    invalid_trail
-                } else if file_item {
-                    // 只显示父目录——文件名已在标题，右列重复无意义；中段省略
-                    // 后首段保留盘符、尾段保留最靠近文件的父目录，定位信息最大化。
-                    Some(file_location(&item.subtitle).to_string())
-                } else {
-                    item.result_category.clone()
-                };
-                // 右列宽：路径上限 = 可用宽 × 45%（下限 120px，窄面板下不退化
-                // 成空串）；类别标签沿用 90px 截断。
-                let trail_cap = if file_item {
+                let invalid_direct = invalid_direct_trail(item).is_some();
+                // 右列口径统一在 `trail_full_for` 里：失效直达 → 提示行副标题 →
+                // 文件项所在文件夹 → 类别标签。
+                let trail_full: Option<String> = trail_full_for(item);
+                // 右列宽：路径 / 提示副标题上限 = 可用宽 × 45%（下限 120px，窄面板下
+                // 不退化 成空串）；类别标签沿用 90px 截断。
+                let trail_cap = if file_item || hint_item {
                     (ui.available_width() * FILE_PATH_W_FRACTION).max(FILE_PATH_MIN_W)
                 } else {
                     CAT_LABEL_MAX_W
@@ -158,7 +152,7 @@ pub(crate) fn draw_item_row(
                     );
                 }
                 // 右列：文件结果 = 所在文件夹路径（**中段省略**，无论文件名多长
-                // 都可见）；其余 = 类别标签。贴右最右。
+                // 都可见）；提示行 = 副标题里的操作提示；其余 = 类别标签。贴右最右。
                 if let Some(trail) = trail_full {
                     if trail_w > 0.0 {
                         let disp = if file_item {
@@ -265,6 +259,33 @@ pub(crate) fn draw_item_row(
 /// 但副标题是说明文案（「输入关键词搜索本地文件」）而非路径，不能误判。
 fn is_file_item(item: &PanelItem) -> bool {
     item.tags.iter().any(|t| t == "files") && looks_like_path(&item.subtitle)
+}
+
+/// 是否「提示行」（宿主下发的说明 / 可重试行，`tags` 含 `"hint"`）。
+///
+/// 目前唯一来源是内联文件查询失败的占位行（`app/inline_files.rs::failed_item`）。
+/// 这类行的副标题就是操作提示（「按 Enter 重试，或按 Ctrl+F 打开文件搜索页」），
+/// 只进 tooltip 等于没提示，故右列改显副标题而非类别标签。
+fn is_hint_item(item: &PanelItem) -> bool {
+    item.tags.iter().any(|t| t == "hint")
+}
+
+/// 行内右列文本口径（纯函数，可单测）：失效直达 → 提示行副标题 →
+/// 文件项所在文件夹 → 类别标签；全都不适用 → None（右列为空）。
+fn trail_full_for(item: &PanelItem) -> Option<String> {
+    if let Some(prefix) = invalid_direct_trail(item) {
+        // 失效直达行：只给本地化前缀（「路径不存在」），完整原因留在 tooltip。
+        return Some(prefix);
+    }
+    if is_hint_item(item) {
+        return (!item.subtitle.is_empty()).then(|| item.subtitle.clone());
+    }
+    if is_file_item(item) {
+        // 只显示父目录——文件名已在标题，右列重复无意义；中段省略后首段保留
+        // 盘符、尾段保留最靠近文件的父目录，定位信息最大化。
+        return Some(file_location(&item.subtitle).to_string());
+    }
+    item.result_category.clone()
 }
 
 /// 加固④：失效直达行右列文本（"invalid" tag + 副标题首段已本地化前缀；
@@ -474,6 +495,42 @@ mod tests {
         hit.tags.push("files".into());
         hit.subtitle = "C:\\Users\\me\\Documents\\report-2026.pdf".into();
         assert!(is_file_item(&hit), "files 标签 + 路径副标题 → 文件结果");
+    }
+
+    #[test]
+    fn hint_row_puts_subtitle_in_trail_column() {
+        // 提示行（内联文件查询失败的占位行）：右列 = 副标题里的操作提示，
+        // 而不是类别标签——否则「按 Enter 重试」只藏在 tooltip 里。
+        let mut hint = PanelItem::new("文件搜索没有响应");
+        hint.tags.push("hint".into());
+        hint.subtitle = "按 Enter 重试，或按 Ctrl+F 打开文件搜索页".into();
+        hint.result_category = Some("文件".into());
+        assert_eq!(
+            trail_full_for(&hint).as_deref(),
+            Some("按 Enter 重试，或按 Ctrl+F 打开文件搜索页"),
+            "提示行右列 = 副标题"
+        );
+
+        // 空副标题 → 右列留空，不塞空串
+        let mut bare = PanelItem::new("文件搜索没有响应");
+        bare.tags.push("hint".into());
+        bare.result_category = Some("文件".into());
+        assert_eq!(trail_full_for(&bare), None);
+
+        // 普通命令行不受影响：仍取类别标签（副标题不进右列）
+        let mut cmd = PanelItem::new("打开设置");
+        cmd.subtitle = "打开设置页".into();
+        cmd.result_category = Some("命令".into());
+        assert_eq!(trail_full_for(&cmd).as_deref(), Some("命令"));
+
+        // 文件行口径不变：父目录
+        let mut hit = PanelItem::new("report-2026.pdf");
+        hit.tags.push("files".into());
+        hit.subtitle = "C:\\Users\\me\\Documents\\report-2026.pdf".into();
+        assert_eq!(
+            trail_full_for(&hit).as_deref(),
+            Some("C:\\Users\\me\\Documents")
+        );
     }
 
     #[test]

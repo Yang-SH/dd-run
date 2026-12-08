@@ -117,6 +117,15 @@ pub struct Settings {
     /// 约 250ms 后在命令结果之后追加「文件」分组（最多 5 条 + 查看更多）。
     /// 默认开；Everything 不可用 / 扩展禁用或未信任时静默省略。
     pub inline_file_search: bool,
+    /// 本地索引扫描范围（2026-12-08，搜索设置 v1.4）：默认桌面 / 文档 / 下载。
+    /// 经 `ext_settings_with_index_scope` 注入 sidecar 的
+    /// `DD_EXT_CFG_INDEX_SCOPE`；与 Everything 开关正交（开关只决定走不走
+    /// Everything，范围只在回落本地索引时生效）。
+    pub index_scope: IndexScope,
+    /// 自定义索引根（仅 `IndexScope::Custom` 使用）：JSON 存数组，注入 sidecar
+    /// 时以 `;` 连接。切到非 Custom 时**不清空**，便于切回；上限
+    /// [`MAX_INDEX_ROOTS`]（解析时 clamp）。
+    pub index_roots: Vec<String>,
     /// warm 进程池 LRU 保活容量（N4，2026-10-03；1–16，默认 8 = 原
     /// `LRU_WARM_CAPACITY` 编译期常量值）。超出容量时最久未用的扩展被
     /// close + 回落 stub；运行时调小经 `LruWarmSet::set_capacity` 立即驱逐。
@@ -305,6 +314,8 @@ impl Default for Settings {
             search_apps: true,
             search_steam_games: false,
             inline_file_search: true,
+            index_scope: IndexScope::Default,
+            index_roots: Vec::new(),
             warm_capacity: WARM_CAPACITY_DEFAULT,
             custom_commands: Vec::new(),
             pinned_keys: Vec::new(),
@@ -405,6 +416,8 @@ impl Settings {
             "search_apps",
             "search_steam_games",
             "inline_file_search",
+            "index_scope",
+            "index_roots",
             "warm_capacity",
             "custom_commands",
             "pinned_keys",
@@ -629,6 +642,23 @@ impl Settings {
         if let Some(b) = v.get("inline_file_search").and_then(|b| b.as_bool()) {
             s.inline_file_search = b;
         }
+        // 索引范围（2026-12-08）：字段缺失（旧版本配置）/ 类型损坏 / 未知值 →
+        // 默认三根（行为与旧版逐位一致）；自定义根缺失 → 空，去空串后 clamp 16。
+        if let Some(scope) = v.get("index_scope").and_then(|x| x.as_str()) {
+            if let Some(scope) = IndexScope::parse(scope) {
+                s.index_scope = scope;
+            }
+        }
+        if let Some(arr) = v.get("index_roots").and_then(|x| x.as_array()) {
+            s.index_roots = arr
+                .iter()
+                .filter_map(|x| x.as_str())
+                .map(str::trim)
+                .filter(|x| !x.is_empty())
+                .take(MAX_INDEX_ROOTS)
+                .map(str::to_string)
+                .collect();
+        }
         // warm 保活容量（N4，2026-10-03）：字段缺失（旧版本配置）/ 类型损坏 →
         // 默认 8；数值越界 clamp 到 1–16（与 material_opacity 同口径）。
         s.warm_capacity = v
@@ -779,6 +809,8 @@ impl Settings {
             "search_apps": self.search_apps,
             "search_steam_games": self.search_steam_games,
             "inline_file_search": self.inline_file_search,
+            "index_scope": self.index_scope.as_str(),
+            "index_roots": self.index_roots,
             "warm_capacity": self.warm_capacity,
             "custom_commands": self
                 .custom_commands
@@ -839,6 +871,38 @@ impl Settings {
                 .collect(),
         )
         .to_string()
+    }
+
+    /// 返回带文件搜索索引范围覆盖的 `ext_settings` 副本（2026-12-08）。
+    ///
+    /// 只影响聚合 / 复热注入，不写回用户持久化的 `ext_settings`；
+    /// `INDEX_SCOPE` / `INDEX_ROOTS` 由设置页独占，覆盖同名扩展配置。
+    /// 注入侧（`aggregator::inject_ext_settings`）把它们映射为
+    /// `DD_EXT_CFG_INDEX_SCOPE` / `DD_EXT_CFG_INDEX_ROOTS`。
+    pub fn ext_settings_with_index_scope(&self) -> BTreeMap<String, BTreeMap<String, String>> {
+        let mut cfg = self.ext_settings.clone();
+        // 字面量而非 `app::FILE_SEARCH_EXT_ID`：settings 是更底层模块，不反向
+        // 依赖 app；扩展 id 与清单 `com.ddrun.filesearch` 一致。
+        let entry = cfg.entry("com.ddrun.filesearch".to_string()).or_default();
+        // 用户手改 ext_settings 可能留下 index_scope / Index_Roots 等大小写变体；
+        // 它们与 canonical 键映射到同一个 DD_EXT_CFG_* 变量，后写入者会覆盖。
+        // 设置页独占这两个键：先清掉所有大小写变体，再写 canonical。
+        entry.retain(|k, _| {
+            !k.eq_ignore_ascii_case("INDEX_SCOPE") && !k.eq_ignore_ascii_case("INDEX_ROOTS")
+        });
+        entry.insert(
+            "INDEX_SCOPE".to_string(),
+            self.index_scope.as_str().to_string(),
+        );
+        entry.insert(
+            "INDEX_ROOTS".to_string(),
+            if self.index_scope == IndexScope::Custom {
+                self.index_roots.join(";")
+            } else {
+                String::new()
+            },
+        );
+        cfg
     }
 
     /// 从 [`config_file`] 读配置；文件缺失/读盘失败/解析失败 → 默认。

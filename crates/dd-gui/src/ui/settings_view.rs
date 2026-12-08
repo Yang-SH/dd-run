@@ -72,12 +72,13 @@ const NAV_CATS: [(SettingsCategory, char, &str); 4] = [
     (SettingsCategory::Extensions, '\u{E74E}', "nav.extensions"),
 ];
 
-/// 左栏几何（§08.1 v4.6，B4 像素规格）：宽 168、项高 40、项间距 4、分栏间距 8。
+/// 左栏几何（§08.1 v4.6，B4 像素规格）：宽 168、项高 40、项间距 4。
+/// 栏与内容区的横向间隔不再单列常量：由 `SETTINGS_PAD_X`（24）一次承担
+/// （S-10 修正：旧 `SPLIT_GAP 8` 与 24 叠加 → 左 32 / 右 36 不对称）。
 /// S-08：图标 20 / 图标-文字距 16 / 选中 600 / 指示条 4×20（G-07：项高 40）。
 const NAV_W: f32 = 168.0;
 pub(crate) const NAV_ITEM_H: f32 = 40.0;
 const NAV_GAP: f32 = 4.0;
-const SPLIT_GAP: f32 = 8.0;
 /// 导航图标边长（S-08：16 → 20）。
 pub(crate) const NAV_ICON: f32 = 20.0;
 /// 导航图标-文字间距（S-08：12 → 16）。
@@ -190,24 +191,24 @@ impl PaletteApp {
             ui.add_space(8.0);
         }
 
-        // ── 左右分栏（§08 v4.6 D27）：[左栏 168][间距 8][内容区 flex 1] ──
-        // 顶行与左栏固定、内容区独立滚动（B6）；右/下留 12px（.settings-split
-        // padding 口径）。ctx 句柄预克隆：引擎卡片的 |card| 闭包内不能再用外层
-        // `ui`（已被 draw_settings_card_frame 的 &mut 借用），改用克隆的 Context
-        // 句柄（廉价，egui::Context 内部 Arc），避免 ui 借用冲突。
+        // ── 左右分栏（§08 v4.6 D27）：[左栏 168][24 内容边距][内容区 flex 1] ──
+        // 顶行与左栏固定、内容区独立滚动（B6）；底部留 12px。横向不再另加 8/12 的
+        // 壳层留白：内容边距只由 SETTINGS_PAD_X 计一次，两侧净边距才相等
+        // （旧口径左 32 = 8+24 / 右 36 = 12+24，卡片左紧右松、宽少 20）。
+        // ctx 句柄预克隆：引擎卡片的 |card| 闭包内不能再用外层 `ui`（已被
+        // draw_settings_card_frame 的 &mut 借用），改用克隆的 Context 句柄
+        // （廉价，egui::Context 内部 Arc），避免 ui 借用冲突。
         let ctx = ui.ctx().clone();
         let split = ui.available_rect_before_wrap();
-        let split_rect = egui::Rect::from_min_max(
-            split.min,
-            egui::pos2(split.right() - 12.0, split.bottom() - 12.0),
-        );
+        let split_rect =
+            egui::Rect::from_min_max(split.min, egui::pos2(split.right(), split.bottom() - 12.0));
         let nav_rect = egui::Rect::from_min_size(split.min, egui::vec2(NAV_W, split_rect.height()));
         let content_rect = egui::Rect::from_min_max(
             egui::pos2(
-                split.min.x + NAV_W + SPLIT_GAP + theme::SETTINGS_PAD_X,
+                split.min.x + NAV_W + theme::SETTINGS_PAD_X,
                 split.min.y + 4.0,
             ),
-            egui::pos2(split_rect.right() - theme::SETTINGS_PAD_X, split_rect.max.y),
+            egui::pos2(split.right() - theme::SETTINGS_PAD_X, split_rect.max.y),
         );
 
         // ── 左栏：四类栏目（NavigationView pane 语义，§08.1 v4.6）──
@@ -402,6 +403,9 @@ impl PaletteApp {
                 SettingsCategory::Search => {
                     self.draw_search_behavior_card(ui, &p);
                     ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
+                                                            // 2026-12-08：索引范围（独立卡，避免行为卡继续膨胀）。
+                    self.draw_index_scope_card(ui, &p);
+                    ui.add_space(theme::SETTINGS_CARD_GAP);
                     self.draw_search_engine_card(ui, &p, &ctx);
                     // N20：搜索历史卡（记录开关 + 清空）。
                     ui.add_space(8.0);

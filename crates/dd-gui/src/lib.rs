@@ -40,6 +40,9 @@ pub mod ext_client;
 /// M9 B2：内置扩展 in-process 适配器（直接 `serve_line`，不 spawn 子进程）。
 pub mod ext_inprocess;
 pub mod fallback;
+/// 2026-12-07：热键线程快速路径（常驻窗口 + DWM cloak，见
+/// `docs/cloak-launcher-2026-12-07.md`）。跨线程共享上下文 + 准入判定。
+pub mod fast_path;
 /// P2-5.3①：日志落盘双后端（stderr 口径不变 + 文件滚动 5×1MB，仅 bin 入口装配）。
 pub mod file_log;
 pub mod fuzzy;

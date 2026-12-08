@@ -4,6 +4,56 @@
 
 ## [Unreleased]
 
+- **搜索设置新增「索引范围」四档（2026-12-08）**：搜索页在「搜索行为」与「搜索引擎」之间新增独立卡片，可选 **默认（桌面 / 文档 / 下载）/ 用户目录 / 所有本地固定盘 / 自定义目录**；三档预设点选即生效，自定义档用分号分隔的绝对路径文本框（上限 16 项、拒绝 UNC 与相对路径、`C:\Work` 与 `C:/Work/` 归一去重），校验失败只显示错误行、不落盘。设置持久化到 `Settings.index_scope` / `index_roots`（`SCHEMA_VERSION` 不变，旧 `config.json` 缺字段即默认档），经既有 `ext_settings` 通道注入 `DD_EXT_CFG_INDEX_SCOPE` / `DD_EXT_CFG_INDEX_ROOTS`——**零新增注入通道、零协议 / 清单 / 依赖改动**。
+  范围语义在 sidecar 落地：`all_fixed` 用 `GetLogicalDrives` ∩ `DRIVE_FIXED` 按盘符升序枚举，并自动追加 `Windows` / `Windows.old` / `Program Files` / `Program Files (x86)` / `ProgramData` 五个系统目录排除（幂等、不受用户 32 项排除上限约束，最终最多 37）；`home` = `%USERPROFILE%`；`custom` 经 `read_dir` 过滤不可读根后按 `root_key` 排序扫描；三档过滤后为空一律回落默认三根；未下发档位保持旧语义（不施加过滤）。范围变化经既有 `scope_sig` 使缓存未命中重建；宿主在 Meta / Full 覆盖 `pool.exts` 后各补一次注入，复热不回旧范围；切换后驱逐 warm 并清内联，避免旧范围结果残留。
+  门禁：`dd-gui --lib` **509 passed / 0 failed / 18 ignored**、`dd-ext --bin dd-ext-search` **154 passed / 0 failed / 3 ignored**、clippy 两侧 `-D warnings` 零告警、`fmt --check` 通过。真实冒烟（sidecar 直驱，`DDRUN_DISABLE_LOCAL_INDEX=1`）：`custom` → roots=1；`all_fixed` → roots=3（本机 C/E/G）；`default` → 3；旧注入（无 `INDEX_SCOPE`）→ 3 且不加系统排除；`custom` 指向不存在路径 → 「忽略 1 个不可用索引根（隐私：不记路径）」后回落 3。
+  **未完成**：`settings_search.png` 金图须由 CI 正典流程重生成（本地比对已证实环境漂移：未改动的 `settings_general` 也失配 27,092 px，故不本地 `UPDATE_SNAPSHOTS=1`）；真机四档走查未做。**仅源码，未出包**。方案、偏差与实施记录见 `docs/file-search-index-scope-plan-2026-12-08.md` §11.7。
+
+- **提示行副标题进右列（2026-12-07）**：内联文件查询失败的留痕行此前只在标题里说「文件搜索没有响应」，真正的操作提示（「按 Enter 重试，或按 Ctrl+F 打开文件搜索页」）藏在 tooltip 里。改为 `failed_item` 打 `hint` 标签，`ui/row.rs` 的右列口径收敛成纯函数 `trail_full_for`（失效直达 → **提示行副标题** → 文件项父目录 → 类别标签），提示行右列上限与文件路径同档（可用宽 45%、下限 120px）。单测 +1（`hint_row_puts_subtitle_in_trail_column`）：`dd-gui --lib` **498 passed / 0 failed / 18 ignored**，clippy / rustfmt 干净。真机（release，`target/verify-row`）：挂起 sidecar 造超时后提示行右列显示完整提示；普通文件行（父路径）、应用行（应用）、文件入口行（文件）无回归。**仅源码，未出包**。
+
+- **设置页左右间距复位为单一 24 内容边距（2026-12-07）**：`draw_settings` 的分栏壳层把「内容边距 24」与旧壳层留白重复叠加——左 `NAV_W + SPLIT_GAP(8) + 24`、右 `split_rect.right() − 12 − 24`。真机实测（780×700 面板、1:1，选中项正好 168×40）：导航栏↔卡片 **32**、卡片右缘距窗 **48**，卡片左紧右松、比规范位窄 20。改为边距只计一次：内容左缘 `split.min.x + NAV_W + SETTINGS_PAD_X`、右缘 `split.right() − SETTINGS_PAD_X`（`split_rect` 只保留底部 12px），`SPLIT_GAP` 常量随之删除（全仓唯一引用）。修后实测卡片 **204..740**：导航↔卡片 24、右侧净边距 24（12 面板 frame + 24，另 3–4px 为滚动条占位，非边距），两侧内容边距相等。验收：`dd-gui --lib` **497 passed / 0 failed / 18 ignored**、`clippy -p dd-gui --all-targets -D warnings` 零告警、本文件 `rustfmt --check` 干净；截图 `target/gui-10-settings-pad.png`（改前同机位 `target/gui-09-settings-pad.png` 为键盘焦点态）。**出包（同日 21:48，只重打宿主）**：只改 `crates/dd-gui`，sidecar 源码未动、重编后字节不变（`09f539857c90257d…` / 1,003,008 B）→ `trust.json` 不必重新批准（实测启动即 `文件搜索 warm`，无「哈希不符」）。宿主 9,734,144 → **9,738,240 B**（`2ee0e5262d3b6160…`），`dd-run-0.4.0-portable.zip` 重出 4,909,515 B（`e11e822efdb3ec80…`），`SHA256SUMS.txt` 四行重算；旧 dist 备份 `target/dist-backup-20261207-2143/`，旧宿主备份 `target/install-backup/dd-run-0.4.0.exe.20261207-2148`，`G:\Program Files\dd-run\` 已替换并重启。冒烟（已装版）：卡片左缘 204 / 右缘 740，截图为证。
+
+- **文件图标改为真正的系统图标（COM 口径修复，2026-12-07）**：`SHGetFileInfoW` 传**真实路径**时依赖 COM，而 `dd-ext-search` 的主线程与 4 个图标 worker 从未初始化 COM → 普通文件静默返回「通用空白页」图标（`.txt` 最明显），目录与走注册表默认图标的类型仍正确，掩盖了问题。`shell_icon.rs` 新增 thread-local `ensure_com()`（**MTA**、每线程一次、不配对 `CoUninitialize`——抽图线程无消息泵，STA 无泵时跨套间调用可能永久挂起），在 `shfileinfo_png` 取图前调用。
+  连带两处必须同步的改动：① `dir` 键改走 `SHGFI_USEFILEATTRIBUTES + FILE_ATTRIBUTE_DIRECTORY`——COM 修好后真实路径会对 Downloads / Pictures / 驱动器返回**专用**图标，而 `dir` 是「全目录共用一张图」，不拦就会串位（实测三者哈希互不相同，属性口径与普通文件夹逐字节一致）；② 缓存目录升版 `file-icons` → **`file-icons-v2`**（旧目录 97 张 PNG 含空白页坏图，键空间不变会永久命中；只换目录不改 key，避免破坏 `key_needs_background` 的 `path:` 判据、把 `.exe`/`.lnk` 从后台抽退化成同步抽）。宿主 / 协议 / 依赖零改动。
+  真机（debug sidecar 直驱 + 像素分析）：`ext:txt` 由 204 B 空白页 → 827 B「页面 + 7 行文字」；`path:cmd.exe` 抽出黑色 cmd 窗口；`dir` 与旧通用文件夹 PNG **逐字节一致**（`Downloads`/`Pictures` 查询下仍是黄文件夹）。`icon_ms` 冷首抽 106 / 125 ms（旧）vs 124 / 104 ms（新；新码是 debug，对拍占便宜的是旧 release），同查询二次 35 / 25 vs 23 / 18 ms，热缓存 0.1 vs 0.3 ms——无回退。单测 +3（取图模式判据 / 缓存版本位 / `ensure_com` 幂等）：`dd-ext --lib` **168 passed / 0 failed / 3 ignored**，`clippy -D warnings` 与 `rustfmt --check` 干净。
+  **出包（同日 21:19，只重打扩展）**：宿主 `dd-run-0.4.0.exe` 字节不变（`a102b233…`），sidecar 1,002,496 → **1,003,008 B**（`09f539857c90257d…`），`dist/dd-run-0.4.0-portable.zip` 重出（4,907,346 B，`32d027c97a9813e0…`），`dev/dd-run-cli.exe` 同步；已覆盖 `G:\Program Files\dd-run\extensions.d\`（旧件备份 `target/install-backup/dd-ext-search.exe.prev`）。冒烟：`.txt` 重抽 827 B / 7 行文字，`cmd.exe` 首屏 glyph → 3s 后 path（596 B 黑色 cmd 窗口）= worker 线程 MTA COM 生效。sidecar 哈希变化 → 首启需再点一次 Allow。
+
+- **内联文件查询失败自动重试一次 + 失败留痕（2026-12-07）**：`get_items` 超时（宿主侧硬超时 2000ms，典型是 Everything 忙、扩展主循环卡一下）不再把同一查询永久标成「已查过」。首次失败隔 1500ms **自动补发一次**；重试仍失败才落一条可点提示行「文件搜索没有响应」（副标题「按 Enter 重试，或按 Ctrl+F 打开文件搜索页」），按 Enter 立即重试（清痕迹、重置调度与冷却），改查询也会自然重新武装。进程已挂/崩溃仍走原崩溃-桩与 60s 冷启动冷却，不与重试混用。`inline_files.rs` 新增 `schedule_retry`/`retry_inline_files`/`failed_item`，`text.rs` 新增 `inline.search_failed*` 与 `section.files`，并补 2 条单测（只重试一次、提示行可走宿主分发）。真机：挂起 `dd-ext-search.exe` 模拟超时 → 日志 `超时 → 1500ms 后自动重试（第 1 次）→ 再次超时 → 出现提示行`，恢复进程后按 Enter 重试成 30 条文件结果。
+  **进安装件（同日 21:48）**：改动全在 `crates/dd-gui`，随「设置页左右间距」那次宿主重打一并进入 `dd-run-0.4.0.exe`（`2ee0e526…`），sidecar 未动。已装版复验（挂 `NtSuspendProcess`）：`readme` 基线正常 → 挂起 sidecar 后连续两条 `内联文件查询失败：get_items 超时（2000 ms）`，间隔 **3.5s = 2s 超时 + 1.5s 自动重试**（release 构建不写 DEBUG 行，故「1500ms 后自动重试」这条只在 debug 版日志可见）→ 结果区出现「文件搜索没有响应」行 → 恢复进程后改查询即恢复文件结果，无粘滞。~~已知瑕疵：该行的副标题「按 Enter 重试，或按 Ctrl+F 打开文件搜索页」行内不显示~~ → **已修**（同日 22:33，见上条「提示行副标题进右列」）。另一条「Enter 重试顺带收起面板」经三次真机复现**不成立**（挂起时按 Enter、恢复 sidecar 后再按 Enter，面板均保持打开，行被清掉、重试照常发出；`confirm_selected` 路径里没有 hide，只有 `com.ddrun.apps` 走「激活先收起」），已加回归测试 `inline_failed_row_retries_without_hiding_panel` 锁死。
+
+- **根页文件结果改为混排（2026-12-07）**：内联文件行不再固定追加在命令结果之后，改与命令行**同榜排序**——两者过同一个 `FuzzyMatcher`（标题 → 拼音 → 副标题路径 → 标签逐层），文件名命中可以与命令争排序位；Everything 语法命中但本地模糊未中的文件行给地板分保留在列（不丢行），同分时命令行在前、文件保持扩展返回顺序。有查询时列表**扁平渲染**（不按 section 分组，行右侧类别徽标标识来源），分组标题只留给空查询首屏——避免「文件行没到时有标题、到了标题又消失」的跳动。`state.rs` 新增 3 条单测（混排、地板分不丢行、交错位置）。
+
+### 常驻窗口（DWM Cloak）P2 收尾：回滚开关、抢前台重排、探针入库（2026-12-07）
+
+- **回滚开关**：`DDRUN_LEGACY_HIDE`（非空且不为 `0`/`false` 才生效）→ 首帧不做 cloak、不做 `SW_SHOWNOACTIVATE`，`cloak_supported=false`，显隐整体退回 v0.3 的 `ViewportCommand::Visible(true/false)`；`prime_ready_frame` 直接跳过（不留就绪帧、不起隐藏期重画）。开关只在构造期读一次，日志明示 `DDRUN_LEGACY_HIDE 生效`。用于线上单进程回滚，无需重装。
+- **性能**：`activate_window` 重排为「`SetForegroundWindow`（+最多 2ms 轮询确认）→ `BringWindowToTop`/`SetActiveWindow` → 最后才 `AttachThreadInput`（带耗时与 `attached` 日志）」。原实现在 `SetForegroundWindow` 后立刻读 `GetForegroundWindow`，因前台切换是异步的而必然落到 `AttachThreadInput`——该 API **同步阻塞前台线程**，实测抢前台 27–32ms、整条快速路径 22–34ms。重排后前端线程空闲时**抢前台 1.6–2.3ms、整条快速路径 2.0–2.8ms**。
+- **修复**：`ui/panel.rs` 骨架分支不再为「隐藏期重画就绪帧」特殊化。就绪帧要反映用户真正看到的内容（聚合未完成时是骨架），故隐藏帧照常绘制；隐藏期 33ms 级重绘脉冲的真实来源是聚合在途（`pool.aggregating` 骨架 + `aggregate_rx` 在途时每帧续约），随聚合完成自止——实测冷启后首 3s 约 76 帧、此后 **1 帧/15s**，非稳态自唤醒循环。
+- **探针**：新增 `tools/probes/measure-show.ps1`（屏幕采样，不读日志）：`keybd_event` 注入热键、`CopyFromScreen`+`LockBits` 抓屏、C# 侧抽样比对（避开 PowerShell 逐点 `GetPixel` 带来的 10ms+ 开销），以「与隐藏基线像素差异 ≥ 阈值」判上屏，同时输出前景进程/窗口矩形/颜色种类/白帧结论；`-ProcessName` 兼容开发版与已装版。用于 §9.2 的 V1/V3 取证。
+- **口径修正**：屏幕采样读到的「首次上屏」为 **27–52ms**，其中**单次抓屏本身就要 25–30ms**（`CopyFromScreen` 会强制同步合成），即该量已是量程下限而非真实呈现延迟。验收改为「**应用侧 handoff ≤3ms + 合成器一帧**」：应用侧实测 2.0–2.8ms，屏幕侧取证只作为「无白帧、≤1–2 帧」的旁证。
+- **验证**：`dd-gui --lib` **493 passed / 0 failed / 18 ignored**；`clippy -D warnings` 零告警；本任务文件 `rustfmt --check` 零差异。真机：回滚模式下日志出现 `DDRUN_LEGACY_HIDE 生效` + `启动 prime 跳过`，热键显隐与前台归还正常；正常模式下快速路径 6 连测命中率 6/6、`fast_show()` 每轮跟进、白帧 0。
+- **隐藏期开销（V4，release 构建实测）**：warm 池清空后 60s CPU 增量 **0.000s**、0 帧；warm 池驱逐期（每个 15s tick 驱逐 1 个扩展）60s 增量 0.13–0.19s，来源是 `health.rs` 驱逐后的 `trim_working_set()`（~45ms/次），**不是**隐藏帧绘制（release 0.4–0.5ms/帧）。工作集 7–10MB、私有 99MB，无增长。注意 V4 必须用 release 构建测：debug 单帧 4.5ms，同场景会被放大到 0.14–0.17s/60s。
+- **新增探针**：`tools/probes/p3-curves.ps1`（P3 观察期单次采样：一条命令同时出 V1 应用侧/屏幕侧、V3 白帧、V4 CPU·内存，追加一行到 `docs/p3-curves.csv`）。
+- **出包（同日）**：`dist/` 已用 P2 代码重打（`dd-run-0.4.0.exe` 9,733,632 B / `dd-run-0.4.0-portable.zip` 4,906,031 B + `extensions.d/` + `dev/` + `SHA256SUMS.txt`），冒烟通过（启动、热键唤起命中快速路径、Esc 收起、退出 0 残留）。本机 `tools/package.sh` 因工具链环境跑不通（裸 `ld.exe` 被塞进 PATH 导致找不到 `-luser32`；`dlltool` 缺 `as.exe`），改用 `RUSTFLAGS="-C link-self-contained=yes -C dlltool=<stable-gnu self-contained>"` 直接构建后手工归集；配方见方案 §18.2。已将旧 `dist/` 备份至 `target/dist-backup-20261207/`。
+
+### 常驻窗口（DWM Cloak）P1 热键线程快速路径（2026-12-07）
+
+- **行为变更**：`slot 0` 热键不再只投 `Toggle`。热键线程先用 `panel_open` 做 `false→true` CAS 抢显示方向，再按 D3 四条准入（有就绪帧 / 目标物理尺寸 == 就绪尺寸 / 外观代号未过期 / `DWMWA_CLOAK(off)` 成功）直接在**线程内**定位 + 揭开 + 抢前台；全部通过 → 回发 `FastPresent`，UI 线程只做状态复位（`fast_show()`，不发 `InnerSize`/`OuterPosition`、不重新居中）。任一条失败回发 `Toggle`，仍走原 `show()` + fallback 闸门（宁慢不脏）。
+- **新增**：`fast_path.rs`（`FastCtx` 共享原子量、`READY_EPOCH`、准入判定、`place_window_verified` 3ms 落地确认）、`platform/dwm.rs::activate_window`（SetForegroundWindow → AttachThreadInput → BringWindowToTop/SetActiveWindow 三级降级，判定一律看 `GetForegroundWindow`）、`platform/window.rs::cursor_point/target_rect/place_window/rect_at_area`（与 UI 线程同一居中口径，D5）。
+- **修复**：隐藏期不再早返回。eframe 每帧先 clear + present 再跑 `ui()`，隐藏期任何被唤醒的帧（聚合 tick、15s warm 回收 tick）早返回都会把 DWM 里的「就绪帧」换成空表面（P0 实测）；现改为**每个隐藏帧都重画就绪帧**并登记，画完立即释放图标纹理（内存口径不变），工作集修剪仍只在 `hide()` 收尾帧执行。
+- **修复**：外观变化统一收口。新增每帧外观指纹（主题 / 高对比度 / 密度 / 材质 / 透明度 / 背景图 / DPI / 面板尺寸），变化时递增 `READY_EPOCH` + 作废就绪帧 + 隐藏期预约重画——不再依赖十几个分散的写点逐个挂钩。
+- **健壮性**：`IsIconic`（Win+D）与「`SetWindowPos(SWP_ASYNCWINDOWPOS)` 尚未落地」都判为快速路径拒绝，保持 cloak on 交回 `show()`；`Toggle` 方向改用 `visible || panel_open`，覆盖「快速揭示已发生但 UI 线程尚未处理时再按热键」的窗口期。
+- **验证**：`dd-gui --lib` **492 passed / 0 failed / 18 ignored**（新增 2 条外观指纹/代号用例、4 条快速路径准入用例）；fmt 零差异；clippy `-D warnings` 零告警。真机（停掉已安装实例后跑 debug 构建）：`快速路径命中：650x532 @ (635,250)`，`fast_show()` 在 2–14ms 内跟进（首次冷启后有一次 530ms 离群），前台进程切为 `dd-run`；按键后 **8ms** 屏幕采样即见完整内容（17 种颜色，无空白帧），随后多次循环稳定复现（该 8ms 含探针自身抓屏开销，P2 已改口径，见上方 P2 条目）。
+
+### 常驻窗口（DWM Cloak）P0 骨架（2026-12-07）
+
+- **行为变更**：面板不再用 `ShowWindow(SW_HIDE/SW_SHOW)` 显隐，改为窗口自首帧起恒 `WS_VISIBLE`、以 `DWMWA_CLOAK`（默认开启）整体隐藏。首帧在 cloak 之后执行**唯一一次** `SW_SHOWNOACTIVATE`（不激活、不抢焦点）；运行期不再发 `ViewportCommand::Visible`。
+- **修复**：删除 v4.16「可见性自愈」块——新模型下 `IsWindowVisible` 恒真，旧判据会必然误触发；改以 1Hz `DWMWA_CLOAK` 读回校验兜底（读回失败自动降级为不校验）。
+- **修复**：`panel_open` 在 `show()`/`hide()` 真正写入（旧实现只在自愈块写 true，看门狗从未生效）。
+- **就绪帧**：`hide()` 先 cloak、再前置外观复位、再画「干净首页」并登记物理尺寸；启动聚合后 `prime_ready_frame` 按光标屏工作区尺寸在屏幕外预画一帧（首帧 + 1 次补画解决 `InnerSize` 帧末生效的尺寸偏差）。
+- **新增**：隐藏时归还系统前台（cloak 不像 `SW_HIDE` 那样自动交还焦点，否则 Esc 后键盘输入会落进隐形面板）；`IsIconic` 检测（Win+D / 最小化销毁 DWM 表面）——非激活恢复（`SW_SHOWNOACTIVATE`）+ 就绪帧作废 + 重新 cloak。
+- **验证**：`dd-gui --lib` **484 passed / 0 failed / 18 ignored**；fmt 零差异；clippy `-D warnings` 零告警。真机启动探测：窗口 `(-20000,-20000)` 屏幕外、`fg=False`（未抢焦点）、就绪帧两帧后登记 650×532；本机 `DWMWA_CLOAK` 读回 `E_INVALIDARG` → 按设计降级。
+- **范围**：仅 P0（骨架 + fallback 闸门）；热键线程快速路径（P1）未实现，唤起时延与旧版同量级。详见 `docs/cloak-launcher-2026-12-07.md` §15。
+
 ### 确认框键盘陷阱修复与走查补测（2026-12-06）
 
 - **修复**：确认框（C3）原先把 `Enter` 一律当作「确认」，而 `Tab` 能把焦点移到「取消」——用户 Tab 到「取消」再按 Enter 会直接执行危险命令。`app/keys/page_keys.rs` 改为「Enter 激活当前焦点按钮」：焦点在「取消」时 Enter 取消，其余情况仍是确认（默认焦点仍在主按钮，保持既有 `Enter=确认` 口径）。

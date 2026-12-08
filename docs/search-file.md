@@ -14,7 +14,7 @@
 - **用户承诺口径（2026-09-19 定稿）**：A-33-06 已通过 → A-33 承诺红线**仅剩 A-33-08 的跨环境覆盖**；P2-6“IPC 探活真但查询失败且 es 失败”特殊分支已于 2026-11-27 闭环，不再作为未测项。**`es.exe` 前置表述已解除**（用户决策）：`search.md` 改为「**Everything 在运行即可用，`es.exe` 为可选回落通道**」；A-33-08 未覆盖的环境（提升权限 / 命名实例 / Everything 1.5）以「直连不可用时回落」表述承接，**不作全覆盖承诺**。
 - **依赖与超时（唯一正确值，详见 §2）**：`everything-ipc = "=0.1.4"`（`default-features = false`）、`fuzzy-matcher`、`chrono`、`windows-sys 0.61`；**无 `windows 0.62`、无 `reqwest`/`urlencoding`/`tokio`/`async-trait`**；超时统一 `ES_TIMEOUT = 1200ms`（≤ 宿主 `get_items` 2000ms）。
 - **进入方式与图标（v3.7，2026-09-19）**：进入文件搜索共**三条**路径——顶层入口项 / 兜底模板 / **面板内 `Ctrl+F` 一键直达**（任意页生效、栈深恒 2、仅 Root 查询带入、扩展不可用给 Toast）；**原「根页 `f ` 前缀自动进页」已移除**（`f ` 回归普通搜索词，见 §6.1 / §8 v3.7）；文件结果图标由「按扩展名的 12 类 glyph」升级为 **Windows Shell 真实图标**（协议零改动走 `IconKind::Path`，落盘缓存 `file-icons/`），抽取失败回落类别 glyph。细则见 **§10**（含 E1/E2 未达标与处置记录）。
-- **根页内联文件预览（2026-12-03）**：根页输入任意非空查询，停止输入约 250ms 后复用**同一个**文件搜索客户端查询，命令结果之后追加「文件」分组（最多 5 条，过滤目录行），末尾附「查看更多文件结果」入口（Enter = 带当前查询执行 `Ctrl+F`）。设置页可关闭；扩展禁用或未信任时静默省略；Everything 不可用时，本地索引可用则照常显示（首次建索引期间暂无该分组，下一次输入恢复）。内联请求在途时 `Ctrl+F` 页面请求延迟补发，不报「扩展忙」。该预览不显示目录行、不保证路径型图标（exe/lnk 等）即时为真实图标，完整结果与目录浏览仍以 `Ctrl+F` 文件页为准。
+- **根页内联文件预览（2026-12-03，2026-12-07 改为混排）**：根页输入任意非空查询，停止输入约 250ms 后复用**同一个**文件搜索客户端查询，结果与命令结果**同榜排序**（最多 5 条，过滤目录行），末尾附「查看更多文件结果」入口（Enter = 带当前查询执行 `Ctrl+F`）。同榜口径：文件行与命令行过同一个 `FuzzyMatcher`（标题 → 拼音 → 副标题路径 → 标签逐层），因此文件名命中可以与命令争排序位；本地模糊未中的文件行（Everything 靠 `ext:`/`dm:` 等语法命中）给地板分保留在列、排在命中之后，不丢行；同分时命令行在前、文件保持扩展返回顺序。有查询时列表**扁平渲染**（不再按 section 分组，行右侧类别徽标标识来源），分组标题只留给空查询的首屏启动器。设置页可关闭；扩展禁用或未信任时静默省略；Everything 不可用时，本地索引可用则照常显示（首次建索引期间暂无文件行，下一次输入恢复）。内联请求在途时 `Ctrl+F` 页面请求延迟补发，不报「扩展忙」。**失败处置（2026-12-07）**：`get_items` 超时（2s）先隔 1.5s 自动补发同一查询**一次**；仍失败则在结果区落一条可点提示行「文件搜索没有响应」（Enter 立即重试，改查询也会重新武装），不再把同一查询静默标记为已查过；进程已挂/崩溃仍走崩溃-桩 + 60s 冷却，不参与重试。该预览不显示目录行、不保证路径型图标（exe/lnk 等）即时为真实图标，完整结果与目录浏览仍以 `Ctrl+F` 文件页为准。
 - **本地索引回落（v3.18，2026-12-04）**：`dd-ext-search` sidecar 内新增只读、范围受限、可落盘缓存的本地索引，**仅当 Everything 的 IPC 与 `es.exe` 都不可用时**接管文件搜索。默认根 = 桌面 / 文档 / 下载，深度 4，条目上限 30,000，缓存 60 分钟；可用 `DDRUN_INDEX_*` 环境变量覆盖，`DDRUN_DISABLE_LOCAL_INDEX=1` 关闭。达到条目上限时结果末尾追加 `files.index_truncated` 提示项。Everything 可用时**不读索引、不扫描、排序不变**。细则见 **§11**。
 - **目录导航（v3.14，2026-11-22，N12）**：搜索框输入「**存在的目录路径**」（尾部 `\` 可省）→ 返回该目录**直接子项**（纯 `read_dir`，条目上限沿用 `RESULT_LIMIT = 30`；目录子项携带 `dir` 标签[协议零改动，tags 既有字段]）。**目录行 `Enter` 语义由「资源管理器打开」改为「进入该目录浏览」**（宿主把路径写入搜索框补尾 `\` 并按去抖重拉）；「打开目录」语义保留于右键「显示所在目录」（`files.reveal.<pid>`）；文件行 `Enter` 打开行为不变。辅助键位（仅文件搜索页生效）：`Ctrl+Backspace` = 搜索框删除最后一段路径（盘符根 / UNC share 根 / 退无可退 → 清空查询）；`Right` = 选中行名追加进搜索框（目录自动补 `\`；仅在路径浏览形态[查询以分隔符结尾]消费，自由文本态 `Right` 保留输入框光标移动）。`Tab` 保持列表导航、`Backspace` 单键保持输入编辑（批次 4.0 决策不动）；`Ctrl+F` 页与常规 Everything 查询行为零变化。
 
@@ -967,7 +967,7 @@ Win10/11 × Everything 1.4/1.5 分别执行：运行/退出、IPC 可用/不可�
 
 ### 10.2 图标：Shell 真实图标 → glyph 回落
 
-- **优先**：`dd_ext::shell_icon::file_type_icon_png` 抽 32×32 Shell 图标（`SHGetFileInfoW(SHGFI_ICON|SHGFI_LARGEICON)`，传**真实路径**）→ PNG 落盘缓存 `%APPDATA%\dd-run\cache\file-icons\file-<hash16>-32.png` → 经协议**零改动**的 `IconKind::Path` 回传；宿主既有 path 图标链路（读盘 → PNG/ICO 解码 → 纹理缓存 → 暗色本体检测）原样复用。
+- **优先**：`dd_ext::shell_icon::file_type_icon_png` 抽 32×32 Shell 图标（`SHGetFileInfoW(SHGFI_ICON|SHGFI_LARGEICON)`，传**真实路径**；`dir` 键走 `SHGFI_USEFILEATTRIBUTES` 的属性口径，见 §10.8）→ PNG 落盘缓存 `%APPDATA%\dd-run\cache\file-icons-v2\file-<hash16>-32.png` → 经协议**零改动**的 `IconKind::Path` 回传；宿主既有 path 图标链路（读盘 → PNG/ICO 解码 → 纹理缓存 → 暗色本体检测）原样复用。
 - **缓存键分级**（`icon_cache_key_for`，纯函数）：目录 → `dir`；`.exe`/`.lnk`/`.msi`/`.url` → **真实路径**（每个程序 / 快捷方式自身图标）；其余 → `ext:<小写扩展名>`；无扩展名（含前导点文件）→ `noext`。进程内另有 `ICON_CACHE`（含**负缓存**），同一进程内同键零磁盘访问。
 - **回落**：抽取 / 编码 / 写盘任一失败 → 既有 12 类 Segoe glyph（`entry_glyph`）；非 Windows 目标编译通过且恒走 glyph。
 - **共享管线（去重）**：`HICON/HBITMAP → PNG`（掩码 alpha、掩码行 DWORD 对齐、`GetDIBits` 负高 top-down）与缓存三函数（目录 / 键 / PNG 魔数自愈）自 `builtins/apps.rs` **上移**为 `dd-ext/src/shell_icon.rs`——app 图标（48px，`IShellItemImageFactory` 优先）与文件图标（32px）共用一份实现；apps 行为逐字段不变（仅可见性与位置变化）。
@@ -1094,9 +1094,37 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 
 **验证**：`cargo test --workspace` **465 passed / 0 failed**（462 + 3）；`fmt` 无差异 / `clippy --workspace --all-targets` **0 告警** / release 构建 exit 0。
 
+### 10.8 图标口径修复：COM 初始化 + `dir` 键属性口径 + 缓存版本位（2026-12-07）
+
+**症状**：面板里 `.txt`（及部分类型）显示成**通用空白页**，与资源管理器不一致；`.md`/`.svg`/目录正常。
+
+**根因**（实证）：`SHGetFileInfoW` 传**真实路径**时走 Shell 项解析，**依赖当前线程已初始化 COM**；`dd-ext-search` 的主线程与 4 个 `icon_worker_loop` 线程都没调过 `CoInitializeEx`，于是对普通文件**静默降级**为「通用文件」图标（不报错、无日志）。走注册表默认图标的类型（VS Code 注册的 `.md`、彩色 `.svg`）与目录本来就正确，所以只有部分类型露馅。取证链：同一段 Rust 取图加一行 `CoInitializeEx` 后，DIB 像素立刻从空白页变回「页面 + 7 行文字」；`CoInitializeEx` 由 PowerShell（进程自带 MTA）直调 `SHGetFileInfoW` 亦正常。
+
+**落点**（全部在 `crates/dd-ext/src/shell_icon.rs`，宿主/协议/依赖零改动）：
+
+| 改动 | 内容 | 为什么必须 |
+| --- | --- | --- |
+| A | thread-local `COM_READY` + `ensure_com()`（**MTA**、每线程一次、不配对 `CoUninitialize`），在 `shfileinfo_png` 取图前调用 | 根因。选 MTA 而非 `builtins::apps` 的 STA：抽图线程**没有消息泵**，STA 无泵时跨套间调用可能永久挂起，键会卡在 `ICON_INFLIGHT` 不再重试 |
+| B | `dir` 键改走 `SHGFI_USEFILEATTRIBUTES + FILE_ATTRIBUTE_DIRECTORY`（`IconLookup` 纯函数判据） | **修 A 才会暴露的新坑**：COM 就绪后真实路径对 Downloads / Pictures / 驱动器返回**专用**图标（实测三者哈希互不相同），而 `dir` 是「全目录共用一张图」，首个命中项会污染所有目录行 |
+| C | 缓存子目录 `file-icons` → `file-icons-v2` | 旧目录 97 张 PNG 含空白页坏图，键空间不变会永久命中。**换目录不改 key**：`path:` 前缀是 `key_needs_background` 的判据，改 key 会让 `.exe`/`.lnk` 从后台抽退化为同步抽（30 新键 191–704 ms） |
+
+**验收（真机，debug sidecar 直驱 + 像素分析）**：
+
+| 项 | 结果 |
+| --- | --- |
+| `ext:txt` | 204 B / 9 色 / 空白页（无文字行）→ **827 B / 94 色 / 7 行文字 + 折角** |
+| `path:cmd.exe` | 抽出黑色 cmd 终端窗口（每程序自身图标，`path:` 键仍按文件区分） |
+| `dir` | 与旧通用文件夹 PNG **逐字节一致**；`Downloads` / `Pictures` 查询下仍是黄文件夹（B 生效） |
+| `icon_ms`（30 条/查询，冷缓存） | 冷首抽 106 / 125 ms（旧 release）vs 124 / 104 ms（新 debug）、同查询二次 35 / 25 vs 23 / 18 ms、热缓存 0.1 vs 0.3 ms——**无回退**（对拍吃亏的是新码：debug 对 release） |
+| 冷缓存首屏 | 全是 `ext:`/`dir` 键的查询 30/30 条直接给 path 图标（同步预算内抽完）；`path:` 键仍先 glyph、后台落盘后经 `items_changed` 补齐 |
+
+**门禁**：`dd-ext --lib` **168 passed / 0 failed / 3 ignored**（+3：取图模式判据、缓存版本位、`ensure_com` 幂等）；`clippy -p dd-ext --all-targets -- -D warnings` 零告警；`rustfmt --check` 对改动文件零差异。
+
+**已知边界**：① 旧目录 `file-icons/` 不自动删除（不再被读取、也不会增长，可手删）；② 只重打 sidecar 即生效，但 sidecar 二进制哈希变化会让 `%APPDATA%\dd-run\trust.json` 的 `exe_sha256` 失效 → 首启需再点一次 Allow；③ 根页仍不吃 `files.results` 的 `items_changed`（§11 既有口径），升级后**首个**含 `.exe` 的查询在根页可能先 glyph，第二次输入起正常。
+
 ---
 
-## 11. 本地索引回落（v3.18，2026-12-04）
+## 11. 本地索引回落（v3.18，2026-12-04；v3.19，2026-12-08 增索引范围）
 
 > **决策与任务来源**：[file-search-local-index-plan-2026-12-03.md](./file-search-local-index-plan-2026-12-03.md) v0.4 · [file-search-local-index-implementation-2026-12-04.md](./file-search-local-index-implementation-2026-12-04.md)。本节为**生效口径**；状态机与边界以本节为准。
 
@@ -1126,6 +1154,7 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 ### 11.3 扫描范围与规则
 
 - 默认根 = 桌面 / 文档 / 下载（不含 `%USERPROFILE%` 本身）；Windows 经 `SHGetKnownFolderPath` 解析，失败回落 `%USERPROFILE%\Desktop` 等。
+- **范围档位（v3.19，2026-12-08，设置页「索引范围」）**：根集合由设置决定，共四档——`默认`（即上条桌面 / 文档 / 下载）/ `用户目录`（`%USERPROFILE%` 本身）/ `所有本地固定盘`（`GetLogicalDrives` 掩码 ∩ `DRIVE_FIXED`，按盘符升序；自动追加 `Windows`、`Windows.old`、`Program Files`、`Program Files (x86)`、`ProgramData` 五个目录名排除，**不受用户 32 项排除上限约束**，最终最多 37）/ `自定义`（分号分隔绝对路径，最多 16 项，拒绝 UNC 与相对路径，`read_dir` 过滤不可读项后按 `root_key` 排序扫描）。`用户目录` / `所有固定盘` / `自定义` 三档过滤后为空时**回落默认三根**；未下发档位（旧配置 / 旧注入 / 未知值）保持既有语义——直接用 `INDEX_ROOTS` 或默认三根，不施加上述过滤。
 - 深度默认 4（根的直接子项为深度 0，根下最多收录 4 级名称）；条目上限默认 30,000（范围 1,000–200,000）。
 - 跳过：隐藏 / 系统属性项、目录 reparse point（junction / symlink 环）、排除表命中的目录名（大小写不敏感）、不可读子目录（计数后继续）、非 UTF-8 或含控制字符名称。文件级 reparse（如 OneDrive 占位符）仍收录。
 - 排除默认表：`node_modules`、`.git`、`.svn`、`.hg`、`__pycache__`、`.venv`、`venv`、`.tox`、`.cache`、`.idea`、`.vs`、`$RECYCLE.BIN`；显式 `DDRUN_INDEX_EXCLUDE=none` 表示不排除。
@@ -1156,23 +1185,25 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `DDRUN_DISABLE_LOCAL_INDEX` / `DD_EXT_CFG_INDEX_DISABLE` | 未设 | 置 `1` 关闭本地索引，回到旧引导项行为 |
-| `DDRUN_INDEX_ROOTS` / `DD_EXT_CFG_INDEX_ROOTS` | 桌面 / 文档 / 下载 | `;` 分隔；仅展开 `~/`；拒绝 UNC 与相对路径 |
+| `DDRUN_INDEX_SCOPE` / `DD_EXT_CFG_INDEX_SCOPE` | 未设（旧语义） | `default` / `home` / `all_fixed` / `custom`；大小写与首尾空白不敏感，未识别值按旧语义（只用 `INDEX_ROOTS` 或默认三根，不加系统目录排除） |
+| `DDRUN_INDEX_ROOTS` / `DD_EXT_CFG_INDEX_ROOTS` | 桌面 / 文档 / 下载 | `;` 分隔；仅展开 `~/`；拒绝 UNC 与相对路径。`custom` 档才作为根集合，`all_fixed` / `home` 档忽略 |
 | `DDRUN_INDEX_DEPTH` / `DD_EXT_CFG_INDEX_DEPTH` | 4 | 钳制 1–16 |
 | `DDRUN_INDEX_MAX_ENTRIES` / `DD_EXT_CFG_INDEX_MAX_ENTRIES` | 30000 | 钳制 1,000–200,000 |
 | `DDRUN_INDEX_REFRESH_MINUTES` / `DD_EXT_CFG_INDEX_REFRESH_MINUTES` | 60 | 钳制 5–10,080 |
 | `DDRUN_INDEX_EXCLUDE` / `DD_EXT_CFG_INDEX_EXCLUDE` | 默认表 | `;` 分隔目录名，最多 32 项、每项 ≤64 字符；`none` 表示不排除 |
 
-> `DD_EXT_CFG_INDEX_*` 为宿主预留通道，优先级高于 `DDRUN_INDEX_*`。
+> `DD_EXT_CFG_INDEX_*` 为宿主预留通道，优先级高于 `DDRUN_INDEX_*`。**2026-12-08 起宿主按下发范围写 `INDEX_SCOPE`**（默认 `default`），因此显式设置过 `DDRUN_INDEX_ROOTS` 的高级用户升级后会被默认档覆盖——需在设置页改用「自定义」录入同一批目录（口径见 [file-search-index-scope-plan-2026-12-08.md](./file-search-index-scope-plan-2026-12-08.md) §3.8）。
 
 ### 11.7 日志（前缀 `dd-ext-filesearch`）
 
 - 启动 → 缓存 `hit` / `miss` / `invalid(reason)`；扫描 `roots/depth/max/entries/dirs/truncated/unreadable/elapsed_ms`。
+- 范围（v3.19）：`[dd-ext-filesearch] 本地索引范围 scope=default|home|all_fixed|custom|legacy roots=N`——未下发 / 未知值记 `legacy`；自定义根不可读只记「忽略 N 个」，**不记路径**。
 - 取消原因、就绪 `cache_saved`；搜索 `tokens/candidates/returned/limit/elapsed_ms`。
 - **隐私口径**：只记计数、耗时与状态，不记文件名或路径。
 
 ### 11.8 限制与明确不做
 
-- 首版不做：拼音匹配、全盘索引 / NTFS MFT、内容搜索、Everything 语法、父目录路径匹配、实时目录监视、设置页 UI、网络 / UNC 根、首次建索引期间根页内联自动刷新（下一次输入恢复）。
+- 首版不做：拼音匹配、全盘索引 / NTFS MFT、内容搜索、Everything 语法、父目录路径匹配、实时目录监视、网络 / UNC 根、首次建索引期间根页内联自动刷新（下一次输入恢复）。**「设置页无 UI」已解除**（v3.19，2026-12-08）：范围改由设置页「索引范围」卡承担，但仍不做根目录逐项浏览 / 文件夹选择器（自定义目录靠文本框录入）。
 - 已知限制：根页内联在首次建索引完成前暂无文件分组；缓存新鲜度受 `refresh_minutes` 约束（默认 60 分钟），过期后按需后台重建。
 
 ### 11.9 测试矩阵与门禁

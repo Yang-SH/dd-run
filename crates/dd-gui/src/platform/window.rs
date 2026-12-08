@@ -39,6 +39,143 @@ fn viewport_position(physical: (f32, f32), window_ppp: f32) -> (f32, f32) {
     (physical.0 / window_ppp, physical.1 / window_ppp)
 }
 
+/// 工作区 + 逻辑尺寸 → 物理窗口矩形（纯函数，热键线程与 UI 线程同一口径）。
+#[cfg(any(windows, test))]
+fn rect_at_area(area: TargetWorkArea, logical: (f32, f32)) -> (i32, i32, i32, i32) {
+    let (w_px, h_px) = physical_window_size(logical, area.ppp);
+    let (x, y) = centered_position(area.work, w_px, h_px);
+    let xi = x.round() as i32;
+    let yi = y.round() as i32;
+    (
+        xi,
+        yi,
+        xi + w_px.round().max(1.0) as i32,
+        yi + h_px.round().max(1.0) as i32,
+    )
+}
+
+/// 光标点 + 逻辑尺寸 → 目标屏居中的物理窗口矩形。
+///
+/// 热键线程（快速路径定位）与 UI 线程（fallback 定位）**必须**共用本函数，
+/// 否则出现"快速路径按 A 口径放、show() 又按 B 口径搬"的抖动（方案 D5）。
+#[cfg(windows)]
+pub fn target_rect(
+    cursor: (i32, i32),
+    logical: (f32, f32),
+    fallback_ppp: f32,
+) -> Option<(i32, i32, i32, i32)> {
+    target_work_area_at(cursor, fallback_ppp).map(|area| rect_at_area(area, logical))
+}
+
+#[cfg(not(windows))]
+pub fn target_rect(
+    _cursor: (i32, i32),
+    _logical: (f32, f32),
+    _fallback_ppp: f32,
+) -> Option<(i32, i32, i32, i32)> {
+    None
+}
+
+/// 当前鼠标位置（屏幕物理坐标）；失败返回 `None`。
+#[cfg(windows)]
+pub fn cursor_point() -> Option<(i32, i32)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    let mut point = POINT { x: 0, y: 0 };
+    (unsafe { GetCursorPos(&mut point) } != 0).then_some((point.x, point.y))
+}
+
+#[cfg(not(windows))]
+pub fn cursor_point() -> Option<(i32, i32)> {
+    None
+}
+
+/// 跨线程移动窗口（方案 §6.6）：`SWP_ASYNCWINDOWPOS` 必带——调用方是热键
+/// 线程、窗口归 UI 线程所有；UI 线程处于原生拖拽/缩放模态循环时，同步
+/// `SetWindowPos` 会跨线程阻塞（甚至死锁），异步标志让系统排队后立即返回。
+#[cfg(windows)]
+pub fn place_window(hwnd: isize, rect: (i32, i32, i32, i32)) -> bool {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER,
+    };
+    unsafe {
+        SetWindowPos(
+            hwnd as HWND,
+            std::ptr::null_mut(),
+            rect.0,
+            rect.1,
+            (rect.2 - rect.0).max(1),
+            (rect.3 - rect.1).max(1),
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS,
+        ) != 0
+    }
+}
+
+#[cfg(not(windows))]
+pub fn place_window(_hwnd: isize, _rect: (i32, i32, i32, i32)) -> bool {
+    false
+}
+
+/// 当前窗口矩形（屏幕物理坐标，`GetWindowRect`）。跨线程只读，安全。
+#[cfg(windows)]
+pub fn window_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect;
+
+    let mut rect: RECT = unsafe { std::mem::zeroed() };
+    (unsafe { GetWindowRect(hwnd as HWND, &mut rect) } != 0).then_some((
+        rect.left,
+        rect.top,
+        rect.right,
+        rect.bottom,
+    ))
+}
+
+#[cfg(not(windows))]
+pub fn window_rect(_hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    None
+}
+
+/// 跨线程定位并**确认落地**（最多等 `budget_ms`）。
+///
+/// `SetWindowPos(SWP_ASYNCWINDOWPOS)` 只是排队给窗口所属线程（§6.6 的防死锁
+/// 要求），返回时位置/尺寸可能还没生效。快速路径在 cloak off 之后立刻就会被
+/// DWM 合成，若此刻位置还是旧的，用户会看到面板先出现在上一次的位置再跳。
+/// 这里以毫秒级预算轮询 `GetWindowRect`：落地即返回 true；超预算说明 UI 线程
+/// 正卡在原生模态循环里，调用方应保持 cloak on 交回 fallback（宁慢不脏）。
+#[cfg(windows)]
+pub fn place_window_verified(hwnd: isize, rect: (i32, i32, i32, i32), budget_ms: u32) -> bool {
+    let want_w = (rect.2 - rect.0).max(1);
+    let want_h = (rect.3 - rect.1).max(1);
+    let matches = |got: (i32, i32, i32, i32)| {
+        (got.0 - rect.0).abs() <= 1
+            && (got.1 - rect.1).abs() <= 1
+            && (got.2 - got.0 - want_w).abs() <= 1
+            && (got.3 - got.1 - want_h).abs() <= 1
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget_ms as u64);
+    loop {
+        let _ = place_window(hwnd, rect);
+        if window_rect(hwnd).is_some_and(matches) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            log::warn!(
+                "[dd-gui] 快速路径：窗口定位 {budget_ms}ms 内未落地 → 保持 cloak，交 fallback"
+            );
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[cfg(not(windows))]
+pub fn place_window_verified(_hwnd: isize, _rect: (i32, i32, i32, i32), _budget_ms: u32) -> bool {
+    false
+}
+
 #[cfg(windows)]
 fn target_work_area_at(point: (i32, i32), fallback_ppp: f32) -> Option<TargetWorkArea> {
     use windows_sys::Win32::Foundation::POINT;
@@ -88,15 +225,11 @@ fn target_work_area_at(point: (i32, i32), fallback_ppp: f32) -> Option<TargetWor
 
 #[cfg(windows)]
 fn cursor_target_work_area(fallback_ppp: f32) -> Option<TargetWorkArea> {
-    use windows_sys::Win32::Foundation::POINT;
-    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
-
-    let mut point = POINT { x: 0, y: 0 };
-    if unsafe { GetCursorPos(&mut point) } == 0 {
+    let Some(point) = cursor_point() else {
         log::warn!("[dd-gui] 窗口定位：GetCursorPos 失败，保持原位显示");
         return None;
-    }
-    target_work_area_at((point.x, point.y), fallback_ppp)
+    };
+    target_work_area_at(point, fallback_ppp)
 }
 
 impl PaletteApp {
@@ -120,9 +253,9 @@ impl PaletteApp {
         let Some(area) = cursor_target_work_area(window_ppp) else {
             return;
         };
-        let (win_w, win_h) = physical_window_size(target, area.ppp);
-        let (cx, cy) = centered_position(area.work, win_w, win_h);
-        let (x, y) = viewport_position((cx, cy), window_ppp);
+        // 与热键线程同一个矩形函数（方案 D5）：两处口径必须完全一致。
+        let rect = rect_at_area(area, target);
+        let (x, y) = viewport_position((rect.0 as f32, rect.1 as f32), window_ppp);
         log::debug!(
             "[dd-gui] 唤起居中：目标屏 ppp={:.2} 窗口 ppp={:.2} 工作区={:?} 目标={}x{} → ({}, {})",
             area.ppp,

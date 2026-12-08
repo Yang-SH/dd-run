@@ -216,6 +216,11 @@ impl PaletteApp {
                 self.open_file_search_from_panel();
                 return;
             }
+            // 内联文件失败的占位行 → 立即重试同一查询（清痕迹、重置调度）。
+            if params.id == crate::app::inline_files::INLINE_FAILED_ITEM_ID {
+                self.retry_inline_files();
+                return;
+            }
             // N18（2026-11-22）：文本片段条目（id = `snippet:<关键词>`）→ 剪贴板
             // 队列（R-07 工作线程同径；S-07 上限/溯源语义沿用）。
             if let Some(kw) = params.id.strip_prefix("snippet:") {
@@ -392,6 +397,31 @@ mod tests {
         app.confirm_selected(&c);
 
         assert!(!app.window.visible, "应用激活应第一时间收起面板");
+    }
+
+    /// 内联文件失败的留痕行：Enter 只做「重试」（清痕迹 + 重置额度 + 重新派发），
+    /// **不得收起面板**——用户要能当场看到重试结果，而不是重开面板才知道。
+    /// 回归锁定：[`INLINE_FAILED_ITEM_ID`] 走宿主内部分发，与「应用激活先收起」
+    /// 那条规则无关，别被后续改动并进「激活即隐藏」。
+    #[cfg(windows)]
+    #[test]
+    fn inline_failed_row_retries_without_hiding_panel() {
+        let c = ctx();
+        let mut app = make_app();
+        app.window.visible = true;
+        let item = crate::app::inline_files::failed_item(crate::settings::Lang::ZhCn);
+        app.view.stack.root_mut().list = crate::state::PanelState::new(vec![item]);
+        app.pool.inline_files.applied_query = Some("readme".to_string());
+        app.pool.inline_files.retries = 1;
+
+        app.confirm_selected(&c);
+
+        assert!(app.window.visible, "Enter 重试不得收起面板");
+        assert_eq!(app.pool.inline_files.retries, 0, "重试须重置自动重试额度");
+        assert!(
+            app.pool.inline_files.applied_query.is_none(),
+            "痕迹须清空，下一次 sync 才会重新派发"
+        );
     }
 
     /// 乐观隐藏后，扩展返回需要 UI 的结果（如启动失败 `ShowToast`）→ 面板

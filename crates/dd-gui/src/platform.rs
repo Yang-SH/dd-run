@@ -22,13 +22,17 @@ pub use autostart::set_autostart;
 pub use contrast::high_contrast_colors;
 pub use cursor::{MouseHideScope, CURSOR_IDLE_HIDE};
 pub use dwm::{
-    apply_system_backdrop, apply_window_chrome, is_window_visible, set_immersive_dark,
-    set_window_border, set_window_cloaked, system_accent_color, SystemBackdrop,
+    activate_window, apply_system_backdrop, apply_window_chrome, foreground_window,
+    get_window_cloaked, is_window_iconic, restore_foreground_if_ours, restore_iconic_window,
+    set_immersive_dark, set_window_border, set_window_cloaked, set_window_cloaked_verified,
+    show_without_activate, system_accent_color, SystemBackdrop,
 };
 #[cfg(test)]
 pub(crate) use fonts::install_test_fonts;
 pub use fonts::{setup_cjk_fonts, trim_working_set};
 pub use lang::system_ui_lang;
+/// 快速路径（热键线程）共用的窗口定位/移动。
+pub use window::{cursor_point, place_window, place_window_verified, target_rect, window_rect};
 
 pub(crate) use paths::resolve_file_url_to_path;
 pub(crate) use shell::{is_allowed_open_url, open_path, reveal_in_folder, run_as_admin};

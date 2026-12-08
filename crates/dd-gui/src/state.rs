@@ -714,6 +714,20 @@ impl PanelState {
         // 得分降序（稳定排序）；§5.1：得分同分时以使用计数降序 tiebreak，
         // 仍同分保持原始顺序。`usage = None` 时行为与本功能引入前逐字节一致。
         let usage = self.usage.clone();
+        // 内联文件行与命令行**同榜排序**（2026-12-07 用户口径：查询结果是合并的，
+        // 不是文件结果到达后单独覆盖/堆在尾部）。文件行仍走同一 `FuzzyMatcher`
+        // （标题 → 拼音 → 副标题路径 → 标签逐层），因此「文件名命中」可以与命令
+        // 同场竞争排序位。
+        //
+        // 两个必须保住的边界：
+        // 1. **不丢行**：Everything 常靠语法命中（`ext:ps1` / `dm:` / 通配符），宿主
+        //    本地模糊可能完全不中——此时给地板分 0 保留在列（排在所有命中之后），
+        //    由扩展返回顺序兜底；
+        // 2. **稳定序**：同分时命令行在前、文件保持扩展返回顺序（`scored` 先命令
+        //    后文件，`sort_by` 是稳定排序）。
+        if inline_len > 0 {
+            scored.extend((command_end..n).map(|i| (i, fm.score(&self.items[i]).unwrap_or(0))));
+        }
         scored.sort_by(|a, b| {
             b.1.cmp(&a.1).then_with(|| match &usage {
                 Some(u) => u
@@ -729,10 +743,6 @@ impl PanelState {
             })
         });
         self.visible = scored.into_iter().map(|(i, _)| i).collect();
-        // 内联文件尾区：不参与评分，按扩展返回顺序追加在全部命令结果之后。
-        if inline_len > 0 {
-            self.visible.extend(command_end..n);
-        }
         // N6：标题高亮二遍算（仅可见行；评分路径未动）。title 直接命中 →
         // title 字符下标；拼音命中 → 经 `pinyin_spans` 映射回源汉字；附属层
         // 命中（title 与拼音均未中）→ 空表（不高亮标题）。空命中（visible 空）
@@ -907,10 +917,9 @@ mod tests {
         }
     }
 
-    /// 内联文件尾区：非空查询下不参与评分、保持扩展顺序追加在命令结果之后；
-    /// 空查询不显示。
+    /// 内联文件行：非空查询下与命令行**同榜排序**（合并），空查询不显示。
     #[test]
-    fn inline_items_append_after_scored_and_hide_on_empty_query() {
+    fn inline_items_merge_with_commands_and_hide_on_empty_query() {
         let mut s = PanelState::new(sample_items());
         s.set_query("open");
         let commands = s.visible_count();
@@ -918,12 +927,11 @@ mod tests {
             inline_file_item("files.open.1", "report.txt", r"C:\report.txt"),
             inline_file_item("files.open.2", "notes.md", r"C:\notes.md"),
         ]);
-        assert_eq!(s.visible_count(), commands + 2, "尾部追加 2 条文件结果");
+        assert_eq!(s.visible_count(), commands + 2, "文件行全部在列（不丢行）");
         let titles: Vec<&str> = s.filtered().map(|(_, it)| it.title.as_str()).collect();
-        assert_eq!(
-            titles[titles.len() - 2..],
-            ["report.txt", "notes.md"],
-            "文件结果保持扩展顺序、位于全部命令结果之后"
+        assert!(
+            titles.contains(&"report.txt") && titles.contains(&"notes.md"),
+            "文件行必须可见：{titles:?}"
         );
         assert_eq!(s.inline_len(), 2);
 
@@ -931,7 +939,48 @@ mod tests {
         assert_eq!(
             s.visible_count(),
             sample_items().len(),
-            "空查询不显示内联文件尾区"
+            "空查询不显示内联文件行"
+        );
+    }
+
+    /// 合并语义的核心断言：文件名命中时与命令行**交错**排序，而不是被钉在
+    /// 全部命令结果之后（旧行为）。
+    #[test]
+    fn inline_items_interleave_with_command_rows() {
+        let mut s = PanelState::new(sample_items());
+        s.set_query("open");
+        assert!(s.visible_count() > 0, "前置：open 应命中命令行");
+
+        s.set_inline_items(vec![inline_file_item(
+            "files.open.1",
+            "open.txt",
+            r"C:\deep\dir\open.txt",
+        )]);
+        let titles: Vec<&str> = s.filtered().map(|(_, it)| it.title.as_str()).collect();
+        let file_pos = titles
+            .iter()
+            .position(|t| *t == "open.txt")
+            .expect("文件行在列");
+        assert!(
+            file_pos + 1 < titles.len(),
+            "文件行应插进命令结果中间而不是固定在末尾：{titles:?}"
+        );
+    }
+
+    /// Everything 语法命中但本地模糊不中的文件行不得被丢弃（地板分兜底）。
+    #[test]
+    fn inline_items_kept_even_without_local_match() {
+        let mut s = PanelState::new(sample_items());
+        s.set_query("open");
+        s.set_inline_items(vec![inline_file_item(
+            "files.open.1",
+            "zzz.dat",
+            r"C:\zzz.dat",
+        )]);
+        let titles: Vec<&str> = s.filtered().map(|(_, it)| it.title.as_str()).collect();
+        assert!(
+            titles.contains(&"zzz.dat"),
+            "本地不中也要保留（扩展侧命中）：{titles:?}"
         );
     }
 

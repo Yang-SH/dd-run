@@ -1,7 +1,9 @@
 //! 窗口生命周期：显示/隐藏/失焦、热键与托盘事件轮询。
 
 use crate::app::PaletteApp;
-use crate::app::{root_panel_size, settings_panel_size, APP_H, APP_W, SIZE_EPSILON};
+use crate::app::{
+    root_panel_size, settings_panel_size, APP_H, APP_W, PANEL_MIN_H, PANEL_MIN_W, SIZE_EPSILON,
+};
 use crate::hotkey::HotkeyEvent;
 use crate::tray::TrayEvent;
 use eframe::egui;
@@ -17,30 +19,40 @@ impl PaletteApp {
     // ── 窗口可见性 ───────────────────────────────────────────
 
     pub(crate) fn show(&mut self, ctx: &egui::Context) {
-        log::debug!("[dd-gui] show()：visible→false→true，重置状态并唤起");
+        log::debug!("[dd-gui] show()：可见 + 状态复位 + 定位（cloak 由 fallback 闸门控制）");
+        // 隐藏期零唤醒意味着「Win+D / 最小化」可能直到本次唤起才被发现：
+        // 最小化窗口不产帧、egui 也不会应用位置/尺寸命令。必须**先**恢复
+        // （cloak 仍为 on，用户看不到），否则下面的闸门永远等不到绘制帧。
+        if let Some(hwnd) = self.window.hwnd {
+            if crate::platform::is_window_iconic(hwnd) {
+                log::warn!("[dd-gui] show()：窗口处于系统最小化（隐藏期 Win+D）→ 先恢复再呈现");
+                if !crate::platform::restore_iconic_window(hwnd) {
+                    log::warn!("[dd-gui] show()：SW_SHOWNOACTIVATE 恢复最小化窗口失败");
+                }
+                self.window.ready_frame = None;
+            }
+        }
         self.window.visible = true;
         self.window.paint_hide_frame = false; // 显示时清掉可能残留的隐藏帧标记
+        self.window.ready_dirty = false; // 即将呈现真实内容，就绪帧交棒给真实帧
         self.window.ever_focused = false;
         self.window.want_focus = true;
+        // 常驻窗口 + cloak 不改变键盘焦点（方案 §4.2 的隐含前提）：记录唤起
+        // 前的系统前台窗口，`hide()` 时归还，否则用户按 Esc 后输入会落进
+        // 已经隐形的面板。只在本次唤起记录一次。
+        if self.window.foreground_before_show.is_none() {
+            self.window.foreground_before_show = crate::platform::foreground_window();
+        }
         // 复位语义（协议 §8.3 Hide/Dismiss 区分）：
         // - 用户主动隐藏（Esc/热键/失焦）→ 复位（M1 §4 清单第 10 项）；
         // - 扩展 `Hide` → 保留状态不复位（再次唤起仍在当前页/查询）；
         // - 扩展 `Dismiss` → 已在 dismiss() 清空，复位为空操作。
+        //
+        // v0.4 cloak 常驻（方案 D4）：复位的外观部分已**前置到 hide() 末尾**
+        // 画进就绪帧，这里的调用只是幂等确认（快速路径揭开时缓冲里已是干净
+        // 首页，不能再等到 show 才复位，否则会看到上一次查询结果跳变）。
         if self.window.reset_on_show {
-            // 嵌套页一并出栈回 Root：设置页打开时失焦/Esc 之外路径隐藏（热键
-            // Toggle）后再次唤起，必须回到首屏而非停留在设置页（真机反馈）。
-            self.view.stack.go_home();
-            self.view.stack.root_mut().list.reset();
-            // 复位后选中已归零，恢复滚动跟随：首帧 `scroll_to_me(选中项 0)` 把
-            // 列表滚回顶部。否则 egui ScrollArea 状态按 widget Id 跨隐藏周期
-            // 持久化，上次鼠标滚动/悬停选留下的 `scroll_follow=false` 会让重开
-            // 面板停留在旧滚动位置（真机反馈 2026-10-16）。扩展 `Hide`（保留
-            // 状态，`reset_on_show=false`）不进此分支，滚动保留语义不变。
-            self.window.scroll_follow = true;
-            // 2026-12-03 真机反馈：仅靠 `scroll_to_me` 会从上次底部偏移**带动画**
-            // 滚回顶部（「滚到底部关闭再打开，从下面滚到上面」）。预约下一次
-            // 实际绘制时把 ScrollArea 偏移直接置 0，首帧即从第一项呈现。
-            self.window.scroll_reset_instant = true;
+            self.apply_ready_appearance();
         } else {
             // 保留态（扩展 `Hide`）：清掉可能残留的预约（例如上次 show 后
             // 列表尚未绘制就被隐藏），避免保留态被误强制回顶。
@@ -90,40 +102,56 @@ impl PaletteApp {
             )
         };
         self.window.shown_size = Some((w, h));
+        // 快速路径（P1）：公布「下一次唤起的目标逻辑尺寸」，热键线程据此
+        // 判断目标物理尺寸是否与就绪帧一致（D3 第二条）。
+        self.window.fast.publish_size_snapshot((w, h));
         // 按**目标尺寸**居中（不再读 stale `inner_rect`）：重开设置页后回到根页
         // 时，用根页尺寸定位而非残留的设置页大尺寸，消除位置跳动（issue：
         // 「切换设置项后关闭重开面板位置变化」）。位置记忆已移除：每次用户
         // 唤起一律按目标尺寸在光标所在屏重新居中。
         self.center_on_cursor(ctx, (w, h));
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
-        // 亮窗闸门（见 `WindowState::show_cloak_pending`）：先让 DWM 把窗口藏起来，
-        // 等新尺寸的内容帧 present 完再揭开——否则「同帧 Visible + InnerSize」
-        // 会让未绘制的表面先亮出来（真机 2026-12-07 的 220ms 空白面板）。
-        // hwnd 未取到（启动极早期）时不 cloak，退化为旧行为而不是不显示。
-        self.window.show_cloak_pending = true;
-        self.window.show_cloak_painted_frames = 0;
-        self.window.show_cloak_since = Instant::now();
-        if let Some(hwnd) = self.window.hwnd {
-            crate::platform::set_window_cloaked(hwnd, true);
+        // 面板「应用态打开」：热键线程判断当前是否已显示的唯一真相（方案 D1，
+        // 看门狗也以它为口径）。修复旧实现从不在此写入、看门狗从未工作的问题。
+        self.window.panel_open.store(true, Ordering::Relaxed);
+        if self.window.cloak_supported {
+            // fallback 闸门（方案 §4.4）：**保持 cloak on**，等新尺寸的内容
+            // 帧画满、`logic()` 下一拍再揭开——第一眼即完整面板，绝不先亮出
+            // 未绘制的表面（真机 2026-12-07 的 220ms 灰白空白）。
+            // P0 无快速路径：每次唤起都走这条兜底；P1 由热键线程提前 cloak off
+            // 并投 `FastPresent`，本函数届时只做状态复位。
+            if let Some(hwnd) = self.window.hwnd {
+                self.set_cloaked(hwnd, true);
+            }
+            self.window.show_cloak_pending = true;
+            self.window.show_cloak_painted_frames = 0;
+            self.window.show_cloak_since = Instant::now();
+        } else {
+            // DWM cloak 不可用（老系统/特殊策略）：回退旧 `Visible` 显隐路径，
+            // 行为与 v0.3 一致（方案 §7 #12 的运行时降级）。
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        // 显式约一帧：`Visible(true)`/`InnerSize` 本身不保证换来一次重绘（真机
-        // 2026-12-07 实测有一次整段 637ms 没有任何 ui() 帧，闸门只能等兜底超时
-        // 才解开，面板迟迟不出）。这里补一次重绘请求，`logic()` 的闸门每帧还会
-        // 继续续约，直到真正画满。
+        // 显式约一帧：`Focus`/`InnerSize` 本身不保证换来一次重绘（真机
+        // 2026-12-07 实测有一次整段 637ms 没有任何 ui() 帧，闸门只能等兜底
+        // 超时）。这里补一次重绘请求，`logic()` 的闸门每帧还会继续续约。
         ctx.request_repaint();
         // v4.17a 真机修复：唤起时重置指针基准 + hover 基准。
-        // 面板隐藏期间指针可能已移到别处，若沿用上次遗留坐标，首帧
-        // `last_pointer_pos != current_hover_pos` 会被判成"鼠标移动过"→ hover
-        // 行接管选中，表现为「输入文字时鼠标在面板中，默认选中了鼠标所在项」
-        // 而非第一项。置 `None` = 首帧只采样不判活动（见 `draw_list` 的
-        // `pointer_moved` 匹配分支）。
+        self.reset_pointer_baseline();
+    }
+
+    /// v4.17a 真机修复：唤起时重置指针与 hover 基准 + 重新接管鼠标隐藏。
+    /// 隐藏期间指针可能已移到别处，若沿用上次遗留坐标，首帧
+    /// `last_pointer_pos != current_hover_pos` 会被判成"鼠标移动过" → hover
+    /// 行接管选中，表现为「输入文字时鼠标在面板中，默认选中了鼠标所在项」
+    /// 而非第一项。置 `None` = 首帧只采样不判活动（见 `draw_list` 的
+    /// `pointer_moved` 匹配分支）。`show()` 与快速路径 `fast_show()` 共用。
+    fn reset_pointer_baseline(&mut self) {
         self.window.last_pointer_pos = None;
         self.window.last_hovered_index = None;
-        // v4.17a：面板唤起后默认隐藏鼠标（静止 → 隐藏，鼠标一动即恢复，
-        // 由 `MouseHideScope::apply` 每帧按闲置时长判定）。take() 兜底：
-        // 若守卫意外残留（旧 show 未配对 hide），先释放再构造新的。
+        // 面板唤起后默认隐藏鼠标（静止 → 隐藏，鼠标一动即恢复，由
+        // `MouseHideScope::apply` 每帧按闲置时长判定）。take() 兜底：若守卫
+        // 意外残留（旧 show 未配对 hide），先释放再构造新的。
         if let Some(stale) = self.window.mouse_hide.take() {
             stale.release();
         }
@@ -135,25 +163,52 @@ impl PaletteApp {
         // `Visible(false)`（ShowWindow SW_HIDE）会被 Windows 静默忽略 →
         // 应用态 visible=false 而窗口仍可见，ui() 早返回只呈现透明帧 =
         // 纯材质空白底（真机截图形态）。故循环在途时推迟 hide，由
-        // `chrome_begin` 在循环结束后补执行。
+        // `chrome_begin` 在循环结束后补执行。cloak 不受模态循环影响，但仍
+        // 保留推迟语义：隐藏要落盘尺寸/记历史，不能在半完成态执行。
         if self.window.native_resize {
             self.window.hide_pending = true;
             log::debug!("[dd-gui] hide()：原生模态循环在途 → 推迟至循环结束后执行");
             return;
         }
-        log::debug!("[dd-gui] hide()：visible→false（Visible(false) 排队）");
-        // 唤起闸门在途就被隐藏（失焦/ESC 早于内容帧）：撤销并立刻解除 cloak，
-        // 隐藏态无需再藏，也避免残留状态影响下次唤起。
-        if self.window.show_cloak_pending {
-            self.window.show_cloak_pending = false;
-            self.window.show_cloak_painted_frames = 0;
-            if let Some(hwnd) = self.window.hwnd {
-                crate::platform::set_window_cloaked(hwnd, false);
+        // 扩展 `Hide`（保留状态）必须在任何复位前取走；用户路径恒 false。
+        let keep_state = std::mem::take(&mut self.window.keep_state_on_next_show);
+        log::debug!(
+            "[dd-gui] hide()：{}（keep_state={keep_state}）",
+            if self.window.cloak_supported {
+                "cloak on"
+            } else {
+                "Visible(false)（回滚/降级路径）"
             }
-            log::debug!("[dd-gui] hide()：撤销在途的唤起亮窗闸门（cloak off）");
+        );
+        // 就绪帧从这一刻起作废：热键线程若在本帧重画完成前抢读，会拒绝快速
+        // 路径（`ready_tick == 0`），不会揭开一张过期的旧内容（D3 第一条）。
+        self.window.fast.invalidate_ready();
+        // **第一步就隐形**：用户立即看到消失，且此后本帧绘制不会外泄。
+        // 顺序要点（方案 §4.2）：必须先 cloak on 再画就绪帧——反过来用户会
+        // 看到「内容瞬间被清空」再消失。
+        if self.window.cloak_supported {
+            if let Some(hwnd) = self.window.hwnd {
+                self.set_cloaked(hwnd, true);
+            }
+            // 唤起闸门在途就被隐藏：撤销闸门并保持 cloak on（方案 §8 C4：
+            // 旧实现此处是 cloak off，语义反了）。
+            if self.window.show_cloak_pending {
+                self.window.show_cloak_pending = false;
+                self.window.show_cloak_painted_frames = 0;
+                log::debug!("[dd-gui] hide()：撤销在途的唤起亮窗闸门（保持 cloak on）");
+            }
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+        // 归还前台：cloak 不像 SW_HIDE 那样把前台交还给上一个窗口，不补这
+        // 一步用户按 Esc 后键盘输入会落进隐形面板（详见该函数文档）。
+        if let Some(hwnd) = self.window.hwnd {
+            crate::platform::restore_foreground_if_ours(
+                hwnd,
+                self.window.foreground_before_show.take(),
+            );
         }
         self.window.panel_open.store(false, Ordering::Relaxed);
-        self.window.hide_desync_since = None;
         // v4.17 亚克力体验优化：面板关闭时 take 鼠标守卫并**立即恢复默认光标**。
         // 主动恢复是因为面板隐藏后 ui() 早返回（`paint_hide_frame` 之后不再
         // 调 apply），单靠下一帧 apply() 兜底不够稳。模态循环在途的 hide() 已
@@ -169,13 +224,16 @@ impl PaletteApp {
         let query = self.view.stack.current().list.query().to_owned();
         self.record_query_history(&query);
         self.view.history_nav = None;
-        // 隐藏当帧继续绘制真实内容一次，避免 present 纯色空帧的「闪黑」
-        // （见 `paint_hide_frame` 字段注释）。
-        self.window.paint_hide_frame = true;
         self.window.visible = false;
         self.window.want_focus = false;
-        self.window.reset_on_show = true; // 用户主动隐藏：默认下次唤起复位
-                                          // 右键菜单随窗口隐藏一并关闭（浮层不跨隐藏周期存活）
+        // 外观复位前置到 hide（方案 D4）：就绪帧必须是「下次唤起第一眼该看到
+        // 的样子」。扩展 `Hide` 保留查询与页面栈，原样绘制就绪帧。
+        if !keep_state {
+            self.apply_ready_appearance();
+        }
+        // 与今天一致的语义：用户主动隐藏后，下次唤起复位；扩展 Hide 保留。
+        self.window.reset_on_show = !keep_state;
+        // 右键菜单随窗口隐藏一并关闭（浮层不跨隐藏周期存活）
         self.overlay.ctx_menu = None;
         // F-04：面板整体隐藏/重开时不做菜单淡出（副本一并丢弃）。
         self.overlay.ctx_menu_exit = None;
@@ -184,7 +242,145 @@ impl PaletteApp {
         // 按 Win 弹开始菜单 → 失焦 hide → 再唤起仍卡在捕获态）。`capture_hook`
         // 置 None 同时卸载 LL 钩子（守卫 Drop）——失焦隐藏是钩子的逃生出口。
         self.end_hotkey_capture();
-        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        // 预约就绪帧：下一帧 ui() 在 cloak 之后画一次真实内容（含内存口径的
+        // 图标释放 + 工作集修剪），画完登记 `ready_frame`。
+        self.window.paint_hide_frame = true;
+        self.window.ready_dirty = true;
+        // 快速路径：公布隐藏后「下一次唤起的目标尺寸」。优先取**当前实际
+        // 内框**（用户可能刚拖拽缩放过，`shown_size` 是程序设定值），这样
+        // 尺寸快照与紧接着绘制的就绪帧一致，下一次唤起才能命中快速路径。
+        let target = ctx
+            .input(|i| i.viewport().inner_rect.map(|r| (r.width(), r.height())))
+            .or(self.window.shown_size)
+            .unwrap_or((PANEL_MIN_W, PANEL_MIN_H));
+        self.window.fast.publish_size_snapshot(target);
+        ctx.request_repaint();
+    }
+
+    /// 设置 cloak 并同步「期望状态」。失败仅告警（调用方按未 cloaked 处理，
+    /// 最坏退化为旧行为，不会不显示）。
+    pub(crate) fn set_cloaked(&mut self, hwnd: isize, cloaked: bool) -> bool {
+        let ok = crate::platform::set_window_cloaked_verified(hwnd, cloaked);
+        if ok {
+            self.window.cloaked = cloaked;
+        } else {
+            log::warn!(
+                "[dd-gui] DWMWA_CLOAK({cloaked}) 未生效（期望状态保持 {}）",
+                self.window.cloaked
+            );
+        }
+        ok
+    }
+
+    /// cloak 状态读回校验（1Hz，方案 §8 C3 的替代物）：常驻窗口下
+    /// `IsWindowVisible` 恒真，无法再用它判断「窗口是否真的隐形」；改读
+    /// `DWMWA_CLOAK`。读回属非文档化行为，不可用即永久降级为不校验。
+    pub(crate) fn verify_cloak_state(&mut self) {
+        if !self.window.cloak_supported || !self.window.cloak_readback_ok {
+            return;
+        }
+        let Some(hwnd) = self.window.hwnd else {
+            return;
+        };
+        let now = Instant::now();
+        if self
+            .window
+            .cloak_check_at
+            .is_some_and(|t| now.duration_since(t) < std::time::Duration::from_secs(1))
+        {
+            return;
+        }
+        self.window.cloak_check_at = Some(now);
+        match crate::platform::get_window_cloaked(hwnd) {
+            None => {
+                self.window.cloak_readback_ok = false;
+                log::debug!("[dd-gui] cloak 读回不可用 → 关闭读回校验（功能不受影响）");
+            }
+            Some(actual) if actual != self.window.cloaked => {
+                let want = self.window.cloaked;
+                log::warn!("[dd-gui] cloak 读回={actual} 与期望={want} 不一致 → 重新设置");
+                self.set_cloaked(hwnd, want);
+            }
+            Some(_) => {}
+        }
+    }
+
+    /// 外观复位（方案 D4）：页面栈回 Root、列表清空、选中归零、滚动跟随恢复。
+    /// 在 `hide()` 末尾调用（就绪帧前置），`show()` 里只做幂等确认。
+    /// 数据复位（`restart_aggregation` / `recent_cache`）仍在 show：需要子进程
+    /// 与 IO，不能在隐藏期白跑。
+    pub(crate) fn apply_ready_appearance(&mut self) {
+        // 嵌套页一并出栈回 Root：设置页打开时失焦/Esc 之外路径隐藏（热键
+        // Toggle）后再次唤起，必须回到首屏而非停留在设置页（真机反馈）。
+        self.view.stack.go_home();
+        self.view.stack.root_mut().list.reset();
+        // 复位后选中已归零，恢复滚动跟随：首帧 `scroll_to_me(选中项 0)` 把
+        // 列表滚回顶部。否则 egui ScrollArea 状态按 widget Id 跨隐藏周期
+        // 持久化，上次鼠标滚动/悬停选留下的 `scroll_follow=false` 会让重开
+        // 面板停留在旧滚动位置（真机反馈 2026-10-16）。扩展 `Hide`（保留
+        // 状态，`reset_on_show=false`）不进此分支，滚动保留语义不变。
+        self.window.scroll_follow = true;
+        // 2026-12-03 真机反馈：仅靠 `scroll_to_me` 会从上次底部偏移**带动画**
+        // 滚回顶部（「滚到底部关闭再打开，从下面滚到上面」）。预约下一次
+        // 实际绘制时把 ScrollArea 偏移直接置 0，首帧即从第一项呈现——就绪帧
+        // 绘制时即消费，揭开时不会看到滚动动画。
+        self.window.scroll_reset_instant = true;
+    }
+
+    /// 登记就绪帧（方案 D4）：记录本帧绘制时的**物理**尺寸，供 P1 快速路径
+    /// 做尺寸准入判定（`目标物理尺寸 == ready_frame.size`）。
+    pub(crate) fn mark_ready_frame(&mut self, ctx: &egui::Context) {
+        let Some(rect) = ctx.input(|i| i.viewport().inner_rect) else {
+            self.window.ready_frame = None;
+            self.window.fast.invalidate_ready();
+            return;
+        };
+        let ppp = ctx.pixels_per_point();
+        let size = (
+            (rect.width() * ppp).round() as u32,
+            (rect.height() * ppp).round() as u32,
+        );
+        self.window.ready_frame = Some(size);
+        // 公布给热键线程（D3 第一条）：就绪帧存在 且有绘制 tick 才允许快速揭示。
+        self.window
+            .fast
+            .publish_ready(size, crate::fast_path::ready_epoch());
+        log::debug!("[dd-gui] 就绪帧登记：{}×{}（物理像素）", size.0, size.1);
+    }
+
+    /// 启动 prime（方案 §4.3 缺口 A2）：现有代码没有任何启动期隐藏帧绘制，
+    /// 若不补这一步 `ready_frame` 恒为空、首次唤起永远走 fallback；且启动窗口
+    /// 是 viewport 默认尺寸，画出来的就绪帧尺寸必然与首次目标不符。
+    /// 此处按「记忆/基准尺寸」定尺寸（窗口仍在屏幕外），预约一帧隐藏期绘制。
+    ///
+    /// `pub`（而非 `pub(crate)`）：调用方是 bin 入口（`main.rs`），在 lib 外——
+    /// 与 `load_usage` / `load_query_history` 同口径。
+    pub fn prime_ready_frame(&mut self, ctx: &egui::Context) {
+        if self.window.legacy_hide {
+            // 回滚路径（§11）下没有就绪帧概念：窗口仍是 `with_visible(false)`
+            // 的真隐藏，eframe 不会跑隐藏帧，预热绘制毫无意义。
+            log::debug!("[dd-gui] 启动 prime 跳过（DDRUN_LEGACY_HIDE 回滚路径）");
+            return;
+        }
+        let row_h = crate::theme::ListMetrics::of(self.draft.settings.density).row_h;
+        // 用光标所在屏工作区算目标尺寸（与 `show()` 同一口径）；取不到时才
+        // 退回无 clamp 的基准尺寸。就绪帧尺寸与首次唤起目标不符会直接导致
+        // 快速路径拒绝（D3 第二条）。
+        let work = self.cursor_work_area(ctx);
+        self.window.last_work_area = work;
+        let (w, h) = root_panel_size(work, self.draft.settings.panel_size, row_h);
+        self.window.shown_size = Some((w, h));
+        self.window.fast.publish_size_snapshot((w, h));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
+        self.window.ready_frame = None;
+        self.window.fast.invalidate_ready();
+        self.window.ready_dirty = true;
+        ctx.request_repaint();
+        // InnerSize 在帧末才被 winit 应用，首帧仍按旧尺寸（650×440）绘制并登记；
+        // 补一次延迟重绘，让下一帧按新尺寸重画就绪帧（真机 2026-12-07：只画
+        // 首帧会登记成 650×440，与首次唤起目标 650×532 不符 → P1 尺寸准入必拒）。
+        ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        log::debug!("[dd-gui] 启动 prime：预约就绪帧 {w:.0}×{h:.0}（窗口仍在屏幕外）");
     }
 
     /// v4.12 D37 ②：把当前窗口尺寸落盘为记忆值（`settings.panel_size`）。
@@ -245,10 +441,84 @@ impl PaletteApp {
 
     /// 扩展请求 `Hide`（协议 §8.3：隐藏但不关闭、保留状态）：
     /// 下次唤起不复位查询与选中，仍回到调用时的页面栈位置。
+    ///
+    /// 常驻窗口方案下复位发生在 `hide()` 内部（就绪帧前置），因此「保留状态」
+    /// 必须在调用 `hide()` **之前**置旗标（否则外观已被复位，就绪帧是首页）。
     pub(crate) fn hide_keep_state(&mut self, ctx: &egui::Context) {
         log::debug!("[dd-gui] Hide：保留状态隐藏（下次唤起不复位）");
+        self.window.keep_state_on_next_show = true;
         self.hide(ctx);
-        self.window.reset_on_show = false;
+    }
+
+    /// 快速路径揭开后的 UI 侧收尾（方案 §4.1、D3）。
+    ///
+    /// 到达这里时窗口已经在屏幕上：热键线程完成了 cloak off + 激活，缓冲里
+    /// 就是那张「就绪帧」（干净首页、复位后的外观、按光标屏算好的位置和
+    /// 尺寸）。本函数**只做状态复位**，绝不发 `InnerSize` / `OuterPosition`
+    /// ——任何 viewport 命令都会在帧末触发一次真实 resize/move，把快速路径
+    /// 省下的时间还回去，还可能闪一帧（方案 D3 第 4 条）。
+    ///
+    /// 与 `show()` 的刻意差异：
+    /// - 不重新居中、不动 `last_work_area`（热键线程按同一 `target_rect`
+    ///   口径定位，UI 侧再算一遍只会引入偏差）；
+    /// - 不复位滚动（`scroll_reset_instant` 已在隐藏收尾帧消费掉）；
+    /// - 不补发 `MinInnerSize`（进/出设置页的 diff 收口点在 `ui()` 里，可见后
+    ///   照常收口）。
+    pub(crate) fn fast_show(&mut self, ctx: &egui::Context) {
+        log::debug!("[dd-gui] fast_show()：快速路径已揭示 → 仅状态复位");
+        // cloak 归零由本线程负责（热键线程只碰 Win32，不碰 UI 状态）；
+        // 失败则退回标准 show()，由 fallback 闸门重新画满再揭开。
+        let Some(hwnd) = self.window.hwnd else {
+            self.show(ctx);
+            return;
+        };
+        if !self.ensure_cloak_off(hwnd) {
+            self.show(ctx);
+            return;
+        }
+        self.window.visible = true;
+        self.window.paint_hide_frame = false;
+        self.window.ready_dirty = false;
+        self.window.ever_focused = false;
+        self.window.want_focus = true;
+        self.reset_pointer_baseline();
+        // 揭示前的系统前台窗口由热键线程在 cloak off 之前取好（现场再取已经
+        // 是我们自己了），取不到才退回现场查询。
+        if self.window.foreground_before_show.is_none() {
+            self.window.foreground_before_show = self
+                .window
+                .fast
+                .take_prev_foreground()
+                .or_else(crate::platform::foreground_window);
+        }
+        if self.window.reset_on_show {
+            self.apply_ready_appearance();
+        } else {
+            self.window.scroll_reset_instant = false;
+        }
+        self.pool.inline_files.on_show();
+        self.view.stack.root_mut().list.clear_inline_items();
+        if should_refresh_on_show(self.window.reset_on_show, self.pool.aggregating) {
+            dd_ext::builtins::apps::request_reenumeration();
+            self.pool.recent_cache = None;
+            self.restart_aggregation();
+        }
+        // 就绪帧已上屏、真实交互从下一帧开始；显式要一帧把焦点交给过滤框。
+        ctx.request_repaint();
+    }
+
+    /// 确保 cloak 已关闭（快速路径的 UI 侧确认）。返回 false 表示 DWM 不可用
+    /// 或关闭失败，调用方应走标准 `show()`。
+    pub(crate) fn ensure_cloak_off(&mut self, hwnd: isize) -> bool {
+        if !self.window.cloak_supported {
+            return false;
+        }
+        if crate::platform::set_window_cloaked(hwnd, false) {
+            self.window.cloaked = false;
+            return true;
+        }
+        log::warn!("[dd-gui] 快速路径：cloak off 失败 → 回落标准 show()");
+        false
     }
 
     pub(crate) fn poll_hotkey(&mut self, ctx: &egui::Context) {
@@ -289,11 +559,27 @@ impl PaletteApp {
                         }
                         continue;
                     }
-                    if self.window.visible {
+                    // 方向判定（D3 补充）：热键线程的快速揭示只在「应该显示」
+                    // 时发生；若它刚揭开而本线程尚未处理（`visible` 仍 false），
+                    // 用户再按一次热键本意是关闭——用 `panel_open` 兜住这个窗口
+                    // 期，否则会再 show() 一次（`show()` 幂等但会重新居中/复位）。
+                    if self.window.visible || self.window.panel_open.load(Ordering::Relaxed) {
                         self.hide(ctx);
                     } else {
                         self.show(ctx);
                     }
+                }
+                HotkeyEvent::FastPresent => {
+                    // 热键线程已在快速路径里 cloak off 并激活窗口；本线程只做
+                    // 状态复位（不发 InnerSize/OuterPosition、不碰 cloak），
+                    // 让下一帧 ui() 直接进入可见分支继续真实交互。
+                    if self.hotkeys.hotkey_capturing || self.window.visible {
+                        log::warn!(
+                            "[dd-gui] FastPresent 到达时状态不符（capturing/visible），忽略"
+                        );
+                        continue;
+                    }
+                    self.fast_show(ctx);
                 }
                 HotkeyEvent::Trigger { slot } => {
                     // N17：命令热键槽触发——按槽位查绑定表执行对应自定义命令
@@ -614,13 +900,15 @@ mod tests {
     /// 2026-12-07 真机反馈「启动后有一瞬间白色空白面板」：`show()` 必须挂起
     /// 亮窗闸门（cloak），等新尺寸的内容帧画满再揭开，否则同帧
     /// `Visible+InnerSize` 会先亮出未绘制的表面（实测 220ms 均匀灰白）。
+    /// 常驻窗口方案（v0.4 P0）下这是 fallback 路径，判据仍成立。
     #[cfg(windows)]
     #[test]
-    fn show_cloaks_window_until_sized_frame_painted() {
+    fn show_arms_fallback_cloak_gate_and_marks_open() {
         let mut app = make_app();
         app.window.visible = false;
         app.window.show_cloak_pending = false;
         app.window.show_cloak_painted_frames = crate::app::SHOW_CLOAK_READY_FRAMES; // 上一轮的残留必须被清掉
+        app.window.panel_open.store(false, Ordering::Relaxed);
 
         app.show(&ctx());
 
@@ -633,11 +921,15 @@ mod tests {
             app.window.show_cloak_painted_frames, 0,
             "新一次唤起的「已画满帧数」必须复位，否则会立刻亮窗"
         );
+        assert!(
+            app.window.panel_open.load(Ordering::Relaxed),
+            "D1：show() 必须写 panel_open（看门狗/热键线程的唯一真相）"
+        );
     }
 
     #[cfg(windows)]
     #[test]
-    fn hide_cancels_pending_show_cloak() {
+    fn hide_clears_pending_gate_and_keeps_cloaked() {
         let mut app = make_app();
         app.window.visible = false;
         app.show(&ctx());
@@ -647,8 +939,70 @@ mod tests {
 
         assert!(
             !app.window.show_cloak_pending,
-            "隐藏时必须撤销在途亮窗闸门，避免隐藏后又 cloak off 点亮窗口"
+            "隐藏时必须撤销在途亮窗闸门（cloak 保持 on，不再 cloak off 点亮窗口）"
         );
+        assert!(
+            !app.window.panel_open.load(Ordering::Relaxed),
+            "D1：hide() 必须清 panel_open，否则看门狗在隐藏期空转"
+        );
+        assert!(app.window.paint_hide_frame, "隐藏后必须预约就绪帧绘制");
+        assert!(
+            app.window.ready_dirty,
+            "隐藏后必须置 ready_dirty（D10 保鲜）"
+        );
+    }
+
+    /// D4：用户主动隐藏时，外观复位必须**前置到 hide 末尾**——就绪帧要是
+    /// 「下次唤起第一眼该看到的样子」，否则快速路径揭开时会看到上次的查询
+    /// 结果跳变（空白→填充才是预期观感）。
+    #[cfg(windows)]
+    #[test]
+    fn hide_frontloads_appearance_reset() {
+        let mut app = make_app();
+        app.window.visible = true;
+        app.draft.settings.record_search_history = false; // 测试不落盘用户历史
+        app.open_settings();
+        app.view.stack.root_mut().list.set_query("残留查询");
+        app.window.scroll_follow = false;
+        app.window.reset_on_show = true;
+
+        app.hide(&ctx());
+
+        assert!(
+            !app.view.stack.current().is_settings,
+            "用户隐藏后页面栈必须回 Root（就绪帧=首页）"
+        );
+        assert!(
+            app.view.stack.root_mut().list.query().is_empty(),
+            "用户隐藏后查询必须清空（就绪帧=空白首页）"
+        );
+        assert!(app.window.scroll_follow, "滚动跟随必须恢复");
+        assert!(
+            app.window.scroll_reset_instant,
+            "就绪帧绘制时滚动偏移必须直接归零（不留动画）"
+        );
+        assert!(app.window.reset_on_show);
+    }
+
+    /// D4 对照：扩展 `Hide` 保留状态——不得前置复位，就绪帧应原样保留当前
+    /// 查询与页面栈；`reset_on_show` 保持 false（下次唤起不复位）。
+    #[cfg(windows)]
+    #[test]
+    fn hide_keep_state_preserves_appearance() {
+        let mut app = make_app();
+        app.window.visible = true;
+        app.draft.settings.record_search_history = false; // 测试不落盘用户历史
+        app.view.stack.root_mut().list.set_query("保留查询");
+        app.window.reset_on_show = false;
+
+        app.hide_keep_state(&ctx());
+
+        assert_eq!(
+            app.view.stack.root_mut().list.query(),
+            "保留查询",
+            "扩展 Hide 保留态不得清空查询"
+        );
+        assert!(!app.window.reset_on_show, "保留态：下次唤起不复位");
     }
 
     #[cfg(windows)]

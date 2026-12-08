@@ -12,19 +12,23 @@
 //! 对外可见性为 `pub`：`bin/*.rs` 是**独立 crate**（同一 package 的 bin target），
 //! 无法访问 lib 的 `pub(crate)` 项。除 dd-ext 自身的 bin 外不预期有其他使用者。
 //!
-//! 缓存布局：`<数据目录>/dd-run/cache/<prefix>-icons/<prefix>-<hash16>-<size>.png`
-//! （与 `dd_host::manifest::cache_dir()` 同源推导，见 [`cache_dir`]）。
+//! 缓存布局：`<数据目录>/dd-run/cache/<prefix>-icons[-vN]/<prefix>-<hash16>-<size>.png`
+//! （与 `dd_host::manifest::cache_dir()` 同源推导，见 [`cache_dir`]；`-vN` 为口径
+//! 版本位，见 [`FILE_ICON_CACHE_SUB`]）。
 //!
 //! PNG 编码交由 [`crate::png`]（零依赖，E2，2026-09-19）——本模块只做 Shell/GDI 抽取、
 //! alpha 修正与缓存落盘，不负责字节流格式。
 
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
 /// PNG 魔数（含前 8 字节）；缓存自愈判据见 [`is_png`]。
 const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
 /// 图标缓存基目录：`%APPDATA%\dd-run\cache\<sub>\`
-/// （`sub` = `apps-icons` / `file-icons` …；与 `dd-host::manifest::cache_dir()` 同源）。
+/// （`sub` = `apps-icons` / `file-icons-v2` …；与 `dd-host::manifest::cache_dir()` 同源）。
 pub fn cache_dir(sub: &str) -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("dd-run").join("cache").join(sub))
 }
@@ -83,9 +87,10 @@ pub fn store_png(dir: &Path, prefix: &str, key: &str, size: u32, png: &[u8]) -> 
 
 /// 文件/目录类型图标入口（文件搜索用）：按缓存键取 32×32 Shell 图标 PNG 路径。
 ///
-/// `key` = 缓存键（扩展名 / 真实路径，见 `dd-ext-search` 的 `icon_cache_key_for`）；
-/// `sample` = 用于取图的实际路径（同键的任一真实文件即可）。
+/// `key` = 缓存键（`dir` / 扩展名 / 真实路径，见 `dd-ext-search` 的
+/// `icon_cache_key_for`）；`sample` = 用于取图的实际路径（同键的任一真实文件即可）。
 ///
+/// 取图模式见 [`icon_lookup`]：`dir` 走属性口径的通用文件夹图标，其余走真实路径。
 /// 失败（无 `APPDATA`、`SHGetFileInfoW` 失败、编码失败、写盘失败）→ `None`，
 /// 调用方回落既有类别 glyph（零退化）。
 pub fn file_type_icon_png(key: &str, sample: &Path, size: u32) -> Option<PathBuf> {
@@ -93,39 +98,104 @@ pub fn file_type_icon_png(key: &str, sample: &Path, size: u32) -> Option<PathBuf
     if let Some(p) = cached_png(&dir, FILE_ICON_CACHE_PREFIX, key, size) {
         return Some(p);
     }
-    let png = extract_png(sample)?;
+    let png = extract_png_for(key, sample)?;
     store_png(&dir, FILE_ICON_CACHE_PREFIX, key, size, &png)
 }
 
 /// 平台抽取入口（非 Windows 恒 `None`——文件搜索的传输通道本身也仅 Windows 可用）。
 #[cfg(windows)]
-fn extract_png(sample: &Path) -> Option<Vec<u8>> {
-    // SAFETY：`shfileinfo_png` 自带安全契约，见其文档。
-    unsafe { shfileinfo_png(sample) }
+fn extract_png_for(key: &str, sample: &Path) -> Option<Vec<u8>> {
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+
+    // SAFETY：两个 `shfileinfo_*` 自带安全契约（不接收裸句柄；HICON 在函数内释放）。
+    unsafe {
+        match icon_lookup(key) {
+            IconLookup::RealPath => shfileinfo_png(sample),
+            IconLookup::GenericFolder => shfileinfo_generic_png(FILE_ATTRIBUTE_DIRECTORY),
+        }
+    }
 }
 
 /// 非 Windows 桩：无 Shell 图标概念，恒 `None`（调用方回落类别 glyph）。
 #[cfg(not(windows))]
-fn extract_png(_sample: &Path) -> Option<Vec<u8>> {
+fn extract_png_for(_key: &str, _sample: &Path) -> Option<Vec<u8>> {
     None
 }
 
 /// 文件图标缓存子目录名（与 apps 图标缓存并列）。
-pub const FILE_ICON_CACHE_SUB: &str = "file-icons";
+///
+/// **版本位**：`-v2` = 2026-12-07 的 COM 修复。旧目录 `file-icons/` 里的 PNG 含
+/// 「通用空白页」坏图（抽图线程未做 COM 初始化时的产物），而缓存键空间未变——不换
+/// 目录就会永久命中坏图。换**目录**而不是改 key：`path:` 前缀是
+/// `dd-ext-search::key_needs_background` 的判据，改 key 会让 `.exe`/`.lnk` 从
+/// 后台抽取退化为同步抽取（实测 30 新键 191–704 ms，首屏直接卡）。
+pub const FILE_ICON_CACHE_SUB: &str = "file-icons-v2";
 /// 文件图标缓存文件名前缀。
 pub const FILE_ICON_CACHE_PREFIX: &str = "file";
+/// 「目录」缓存键（`dd-ext-search::icon_cache_key_for` 产出；与 search 侧共用，
+/// 防字面量漂移——它同时是 [`icon_lookup`] 选择取图模式的判据）。
+pub const FILE_ICON_KEY_DIR: &str = "dir";
 /// 文件搜索图标边长（px）：`SHGFI_LARGEICON` 档 = 32×32；宿主图标格 24 逻辑点，
 /// 32px 源在 100%–150% 缩放下可接受（更大档位见 `shell_icon` 文档「后续可升级」）。
 pub const FILE_ICON_SIZE: u32 = 32;
 
+/// `SHGetFileInfoW` 取图模式（纯函数判据，单测锚点）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IconLookup {
+    /// 真实路径：该文件（或 `.exe`/`.lnk` 指向的程序）自身的图标。
+    RealPath,
+    /// 按文件属性取**通用目录图标**：`dir` 键是「全目录共用一张图」，而 COM 初始化后
+    /// `SHGetFileInfoW` 对真实路径会给出专用图标（Downloads / Pictures / 驱动器，
+    /// 2026-12-07 实测三者哈希互不相同）——首个命中项会污染所有目录行。
+    GenericFolder,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))] // 非 Windows 恒 glyph，判据无人调用
+fn icon_lookup(key: &str) -> IconLookup {
+    if key == FILE_ICON_KEY_DIR {
+        IconLookup::GenericFolder
+    } else {
+        IconLookup::RealPath
+    }
+}
+
 // ────────────────────────────────────────────────────────────────
-// Windows Shell / GDI 抽取（原 `builtins::apps` 实现，逻辑未改动）
+// Windows Shell / GDI 抽取（原 `builtins::apps` 实现；2026-12-07 补 COM 初始化
+// 与 `dir` 键的属性口径，见 `ensure_com` / `shfileinfo_generic_png`）
 // ────────────────────────────────────────────────────────────────
+
+// 每线程一次 COM 初始化：`SHGetFileInfoW` 传**真实路径**时依赖 COM，未初始化会
+// **静默**退回「通用空白页」图标（2026-12-07 真机定位：补上这一行后，同一函数
+// 立刻抽出带文字行的 `.txt` 图标；目录与走注册表默认图标的类型本就正确，掩盖了问题）。
+//
+// 套间选 **MTA** 而非 `builtins::apps` 的 STA：抽图发生在 `dd-ext-search` 的
+// 4 个 `icon_worker_loop` 线程，它们没有消息泵——STA 无泵时跨套间调用可能永久挂起，
+// 一旦挂住该键会留在 `ICON_INFLIGHT` 里不再重试；MTA 无此约束（实测取图一致）。
+// 不配对 `CoUninitialize`：线程与进程同寿；`search_index::known_folder` 的
+// init/uninit 自成对，不受本函数影响。
+#[cfg(windows)]
+thread_local! {
+    static COM_READY: () = unsafe {
+        // SAFETY：无入参指针要求；S_OK / S_FALSE / RPC_E_CHANGED_MODE 都无害
+        //（已初始化或已是别的套间 → 继续用当前套间即可，不重试、不回退）。
+        CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32);
+    };
+}
+
+/// 确保当前线程已初始化 COM（幂等；每线程只在首次调用时真正 `CoInitializeEx`）。
+///
+/// 见上方 `COM_READY` 的注释：真实路径口径的 `SHGetFileInfoW` 缺 COM 会静默降级。
+#[cfg(windows)]
+fn ensure_com() {
+    COM_READY.with(|_| ());
+}
 
 /// 回退链路：`SHGetFileInfoW` 取 32×32 HICON → PNG bytes（不落盘，调用方负责）。
 ///
 /// 传**真实路径**（调用方保证）：`SHGFI_LARGEICON` 档对 `.exe`/`.lnk` 会给出该程序
 /// 自身的图标（与资源管理器一致），对普通文件给出该类型的关联图标。
+///
+/// 调用前先 [`ensure_com`]：真实路径口径要过 Shell 项解析，缺 COM 会静默降级。
 ///
 /// # Safety
 ///
@@ -138,6 +208,7 @@ pub unsafe fn shfileinfo_png(path: &Path) -> Option<Vec<u8>> {
     use windows_sys::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
     use windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon;
 
+    ensure_com();
     let path_wide: Vec<u16> = path
         .as_os_str()
         .encode_wide()
@@ -150,6 +221,41 @@ pub unsafe fn shfileinfo_png(path: &Path) -> Option<Vec<u8>> {
         &mut fi,
         std::mem::size_of::<SHFILEINFOW>() as u32,
         SHGFI_ICON | SHGFI_LARGEICON,
+    );
+    if hr == 0 || fi.hIcon.is_null() {
+        return None;
+    }
+    let png = hicon_to_png(fi.hIcon);
+    DestroyIcon(fi.hIcon);
+    png
+}
+
+/// 按**文件属性**取 32×32 通用图标（`SHGFI_USEFILEATTRIBUTES`：不解析真实路径、
+/// 不碰磁盘；PNG bytes 不落盘，调用方负责）。
+///
+/// 只服务 `dir` 键：属性口径对任何目录都返回同一张普通文件夹图标（2026-12-07 实测
+/// 与普通目录逐字节一致），避免「全目录共用一张图」被 Downloads / Pictures /
+/// 驱动器等专用图标污染。属性口径不走 Shell 项解析，故**不需要** COM。
+///
+/// # Safety
+///
+/// 同 [`shfileinfo_png`]：仅调 Shell / GDI，`HICON` 在本函数内 `DestroyIcon` 释放。
+#[cfg(windows)]
+unsafe fn shfileinfo_generic_png(attributes: u32) -> Option<Vec<u8>> {
+    use windows_sys::Win32::UI::Shell::{
+        SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon;
+
+    // 属性口径下路径不落地：占位名即可（无扩展名 + 调用方给的 DIRECTORY 属性）。
+    let name: Vec<u16> = "folder".encode_utf16().chain(std::iter::once(0)).collect();
+    let mut fi: SHFILEINFOW = std::mem::zeroed();
+    let hr = SHGetFileInfoW(
+        name.as_ptr(),
+        attributes,
+        &mut fi,
+        std::mem::size_of::<SHFILEINFOW>() as u32,
+        SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES,
     );
     if hr == 0 || fi.hIcon.is_null() {
         return None;
@@ -475,5 +581,41 @@ mod tests {
             "非法内容 → 未命中"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn icon_lookup_uses_generic_folder_only_for_dir_key() {
+        assert_eq!(
+            icon_lookup(FILE_ICON_KEY_DIR),
+            IconLookup::GenericFolder,
+            "dir 键全目录共用一张图 → 必须走属性口径，否则专用图标串位"
+        );
+        for key in ["ext:txt", "noext", "path:c:\\a\\b.exe"] {
+            assert_eq!(
+                icon_lookup(key),
+                IconLookup::RealPath,
+                "{key} 要按真实路径取自身图标"
+            );
+        }
+    }
+
+    #[test]
+    fn cache_sub_carries_format_version() {
+        // 口径一变（本次：补 COM 初始化）就必须升版本位——旧目录里的坏图键空间不变，
+        // 不换目录会永久命中。改这个常量时请同步 docs/search-file.md §10。
+        assert_eq!(FILE_ICON_CACHE_SUB, "file-icons-v2");
+        assert!(
+            !FILE_ICON_CACHE_SUB.starts_with("apps"),
+            "不得与 apps 图标缓存目录混用"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ensure_com_is_idempotent_on_a_thread() {
+        // 第二次 CoInitializeEx 返回 S_FALSE，不 panic、不改套间。
+        ensure_com();
+        ensure_com();
+        assert_eq!(icon_lookup(FILE_ICON_KEY_DIR), IconLookup::GenericFolder);
     }
 }

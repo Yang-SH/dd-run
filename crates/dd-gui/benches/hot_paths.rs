@@ -257,6 +257,7 @@ fn build_panel_harness(
         None,
         settings,
         Arc::new(AtomicBool::new(false)),
+        dd_gui::fast_path::FastCtx::new(Arc::new(AtomicBool::new(false))),
     );
     // 构造点 visible = false（等热键唤起）——判定要画首屏，显式置真
     // （字段 pub(crate)，经 doc-hidden 钩子等价于快照的直赋值）。

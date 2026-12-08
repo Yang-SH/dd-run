@@ -194,6 +194,228 @@ pub fn set_window_cloaked(_hwnd: isize, _cloaked: bool) -> bool {
     false
 }
 
+/// 读回 `DWMWA_CLOAK` 当前值（2026-12-07 常驻窗口方案）。
+///
+/// 读回属**非文档化行为**（设置是文档化的，读取在 Win10/11 实测可用）：
+/// 返回 `None` = API 不可用/调用失败 → 调用方把校验降级为「不校验」，
+/// 功能不受影响，只少一层保险。
+#[cfg(windows)]
+pub fn get_window_cloaked(hwnd: isize) -> Option<bool> {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAK};
+    let mut value: i32 = 0;
+    let hr = unsafe {
+        DwmGetWindowAttribute(
+            hwnd as HWND,
+            DWMWA_CLOAK as u32,
+            (&mut value) as *mut i32 as *mut core::ffi::c_void,
+            std::mem::size_of::<i32>() as u32,
+        )
+    };
+    if hr != 0 {
+        log::debug!("[dd-gui] DWMWA_CLOAK 读回失败（hr=0x{hr:x}）→ 校验降级为不校验");
+        return None;
+    }
+    Some(value != 0)
+}
+
+#[cfg(not(windows))]
+pub fn get_window_cloaked(_hwnd: isize) -> Option<bool> {
+    None
+}
+
+/// 设置 cloak 并读回校验（2026-12-07 常驻窗口方案）：读回不可用时按
+/// `DwmSetWindowAttribute` 的返回值判定。返回实际是否处于期望状态。
+#[cfg(windows)]
+pub fn set_window_cloaked_verified(hwnd: isize, cloaked: bool) -> bool {
+    if !set_window_cloaked(hwnd, cloaked) {
+        return false;
+    }
+    match get_window_cloaked(hwnd) {
+        Some(actual) => actual == cloaked,
+        None => true, // 读回不可用：按设置成功处理（少一层保险，不阻断）
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_window_cloaked_verified(_hwnd: isize, _cloaked: bool) -> bool {
+    false
+}
+
+/// 首次显形：`ShowWindow(SW_SHOWNOACTIVATE)`——常驻窗口方案里**唯一**一次
+/// 「把窗口变成可见」的调用（不激活、不抢焦点，开机自启场景必需）。
+///
+/// 调用方（首帧 ui）必须先 cloak 再调用本函数：窗口出生在屏幕外且已 cloak，
+/// 这一步只是让 OS 侧 `WS_VISIBLE` 就位，用户看不到任何像素。
+#[cfg(windows)]
+pub fn show_without_activate(hwnd: isize) -> bool {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+    unsafe { ShowWindow(hwnd as HWND, SW_SHOWNOACTIVATE) != 0 }
+}
+
+#[cfg(not(windows))]
+pub fn show_without_activate(_hwnd: isize) -> bool {
+    false
+}
+
+/// 系统最小化检测（`IsIconic`）：Win+D / 最小化会销毁 DWM 重定向表面，
+/// 常驻窗口方案下必须检测并恢复（见方案 §7 #21）。
+#[cfg(windows)]
+pub fn is_window_iconic(hwnd: isize) -> bool {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsIconic;
+    unsafe { IsIconic(hwnd as HWND) != 0 }
+}
+
+#[cfg(not(windows))]
+pub fn is_window_iconic(_hwnd: isize) -> bool {
+    false
+}
+
+/// 撤销系统最小化（`ShowWindow(SW_SHOWNOACTIVATE)`）。
+///
+/// 刻意不用方案原文的 `SW_RESTORE`：后者**会激活窗口**——常驻窗口在隐藏态
+/// 被 Win+D 最小化后，恢复动作若抢前台会把用户当前窗口踢掉。`SW_SHOWNOACTIVATE`
+/// 同样把最小化窗口还原到最近位置，但不激活（cloak 仍为 on，用户看不到）。
+/// 恢复后表面已重建，调用方必须作废就绪帧（下次唤起走 fallback 闸门）。
+#[cfg(windows)]
+pub fn restore_iconic_window(hwnd: isize) -> bool {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+    unsafe { ShowWindow(hwnd as HWND, SW_SHOWNOACTIVATE) != 0 }
+}
+
+#[cfg(not(windows))]
+pub fn restore_iconic_window(_hwnd: isize) -> bool {
+    false
+}
+
+/// 当前系统前台窗口（HWND），用于 `show()` 记录、「hide()` 归还焦点。
+#[cfg(windows)]
+pub fn foreground_window() -> Option<isize> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let hwnd = unsafe { GetForegroundWindow() };
+    (!hwnd.is_null()).then_some(hwnd as isize)
+}
+
+#[cfg(not(windows))]
+pub fn foreground_window() -> Option<isize> {
+    None
+}
+
+/// 归还前台：仅当**当前前台仍是本窗口**时，把前台交还给 `previous`。
+///
+/// 常驻 + cloak 后 `SW_HIDE` 的副作用（把前台还给上一个窗口）消失了：
+/// 用户按 Esc 隐藏后，键盘焦点仍留在已经隐形的面板上，输入会「掉进空处」。
+/// 这里补回该语义。反向约束同样重要：失焦自动隐藏路径下前台已切走，
+/// 此时**不能**抢回 `previous`，否则会把用户刚切到的窗口踢掉——故先校验
+/// `GetForegroundWindow() == hwnd`。
+#[cfg(windows)]
+pub fn restore_foreground_if_ours(hwnd: isize, previous: Option<isize>) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+    let Some(previous) = previous else {
+        return;
+    };
+    if previous == hwnd {
+        return; // 记录点自身已是本窗口：无可归还
+    }
+    unsafe {
+        if GetForegroundWindow() == hwnd as HWND {
+            let _ = SetForegroundWindow(previous as HWND);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn restore_foreground_if_ours(_hwnd: isize, _previous: Option<isize>) {}
+
+/// 抢前台（方案 D7，三级降级）——**必须在 cloak off 之后调用**：
+/// cloaked 窗口无法被激活。
+///
+/// 顺序（2026-12-07 真机实测后调整，见方案 §17）：先 `SetForegroundWindow`
+/// （WM_HOTKEY 刚投递，系统给前台权限，通常直接成功）再加最多 2ms 的短轮询
+/// 确认——前台切换是**异步**的，立刻读 `GetForegroundWindow` 往往还是旧窗口；
+/// 然后 `BringWindowToTop` + `SetActiveWindow`（同线程，无阻塞）；最后才
+/// `AttachThreadInput` 借用前台线程——**它是同步的**，前台线程忙碌时一次可拖住
+/// 20–30ms（实测：探针进程在前台忙采样时，抢前台耗时 27–32ms），所以只作为
+/// 最后兜底，且前台线程无响应（`IsHungAppWindow`）时跳过。
+///
+/// 判定一律看 `GetForegroundWindow() == hwnd`，不信 `SetForegroundWindow` 的
+/// 返回值（文档明确不可靠）。全失败返回 false，调用方计数 + WARN，UI 线程
+/// 下一帧的 `ViewportCommand::Focus` 作为补偿。
+#[cfg(windows)]
+pub fn activate_window(hwnd: isize) -> bool {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetActiveWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsHungAppWindow,
+        SetForegroundWindow,
+    };
+
+    let is_foreground = || unsafe { GetForegroundWindow() == hwnd as HWND };
+    // 前台切换是异步的：最多等 `budget_ms` 让 `GetForegroundWindow` 追上。
+    let wait_foreground = |budget_ms: u64| -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget_ms);
+        loop {
+            if is_foreground() {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+
+    if is_foreground() {
+        return true;
+    }
+    unsafe {
+        let _ = SetForegroundWindow(hwnd as HWND);
+    }
+    if wait_foreground(4) {
+        return true;
+    }
+    // 二级：同线程激活（无跨线程同步，毫秒级）
+    unsafe {
+        let _ = BringWindowToTop(hwnd as HWND);
+        let _ = SetActiveWindow(hwnd as HWND);
+    }
+    if wait_foreground(4) {
+        return true;
+    }
+    // 三级：借用前台线程输入状态（最后的兜底；前台线程无响应则跳过）。
+    // 这是同步调用，前台线程忙时可能拖住数十毫秒 → 记日志便于排障。
+    let t_attach = std::time::Instant::now();
+    let mut attached = false;
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !fg.is_null() && IsHungAppWindow(fg) == 0 {
+            let mut fg_pid = 0u32;
+            let fg_tid = GetWindowThreadProcessId(fg, &mut fg_pid);
+            let our_tid = GetCurrentThreadId();
+            if fg_tid != 0 && fg_tid != our_tid && AttachThreadInput(fg_tid, our_tid, 1) != 0 {
+                attached = true;
+                let _ = SetForegroundWindow(hwnd as HWND);
+                let _ = AttachThreadInput(fg_tid, our_tid, 0);
+            }
+        }
+    }
+    log::debug!(
+        "[dd-gui] 抢前台降级到 AttachThreadInput：attached={attached} 耗时 {}µs",
+        t_attach.elapsed().as_micros()
+    );
+    wait_foreground(4)
+}
+
+#[cfg(not(windows))]
+pub fn activate_window(_hwnd: isize) -> bool {
+    false
+}
+
 /// 面板外描边（M2，2026-09-13）：`DWMWA_BORDER_COLOR`（= 34，Win11 文档化）。
 /// 材质生效时 1px 实色描边压在窗口边缘——Mica 染色极淡，面板边界与桌面易融，
 /// 描边给出可辨轮廓，且跟随 [`apply_window_chrome`] 的圆角形状（DWM 自绘、
@@ -260,22 +482,6 @@ pub fn system_accent_color() -> Option<egui::Color32> {
 #[cfg(not(windows))]
 pub fn system_accent_color() -> Option<egui::Color32> {
     None
-}
-
-/// 窗口是否 OS 层可见（`IsWindowVisible`）。
-///
-/// v4.16 真机修复（拖拽后面板空白）判据：应用态 `visible=false` 但 OS 可见
-/// ⇒ `Visible(false)` 曾在原生拖拽/缩放模态循环内被 Windows 静默忽略
-/// （SC_MOVE 循环内 ShowWindow 无效），应用态与 OS 态脱钩——宿主据此自愈。
-#[cfg(windows)]
-pub fn is_window_visible(hwnd: isize) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
-    unsafe { IsWindowVisible(hwnd as _) != 0 }
-}
-
-#[cfg(not(windows))]
-pub fn is_window_visible(_hwnd: isize) -> bool {
-    true
 }
 
 /// UTF-16 NUL 结尾宽字符串（windows-sys 0.61 无 wide_string! 宏，本地辅助）。

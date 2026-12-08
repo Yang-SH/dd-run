@@ -60,6 +60,10 @@ const DEFAULT_EXCLUDES: &[&str] = &[
 /// 本方案坚持零 Cargo 变更，故本地声明这个稳定值（4）。
 const DRIVE_REMOTE: u32 = 4;
 
+/// Windows `GetDriveTypeW` 的 `DRIVE_FIXED`（`AllFixed` 只枚举这一类盘）。
+#[cfg(windows)]
+const DRIVE_FIXED: u32 = 3;
+
 const NT_PREFIX: &str = r"\\?\";
 const UNC_PREFIX: &str = r"\\";
 
@@ -82,6 +86,43 @@ pub(super) struct KnownFolders {
     pub desktop: PathBuf,
     pub documents: PathBuf,
     pub downloads: PathBuf,
+}
+
+/// 本地索引扫描范围（2026-12-08，宿主设置页「索引范围」）。
+///
+/// `Legacy` = 未提供 `INDEX_SCOPE`：完全沿用既有 `DDRUN_INDEX_ROOTS` 语义
+/// （独立运行 / 旧宿主）。其余四档由宿主经 `DD_EXT_CFG_INDEX_SCOPE` 下发。
+/// `Config` 不增加 scope 字段——根集合已经承载语义，`scope_sig` 继续按实际
+/// 根集合 + 排除项计算，范围变化自然导致缓存未命中。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IndexScope {
+    Legacy,
+    Default,
+    Home,
+    AllFixed,
+    Custom,
+}
+
+impl IndexScope {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Legacy => "legacy",
+            Self::Default => "default",
+            Self::Home => "home",
+            Self::AllFixed => "all_fixed",
+            Self::Custom => "custom",
+        }
+    }
+}
+
+fn parse_scope(raw: Option<&str>) -> IndexScope {
+    match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("default") => IndexScope::Default,
+        Some("home") => IndexScope::Home,
+        Some("all_fixed") => IndexScope::AllFixed,
+        Some("custom") => IndexScope::Custom,
+        _ => IndexScope::Legacy,
+    }
 }
 
 /// 纯函数：从注入的键值对构造配置（测试不写进程环境）。
@@ -140,17 +181,28 @@ where
         REFRESH_MIN,
         REFRESH_MAX,
     );
-    let excludes = parse_excludes(pick(
-        &map,
-        "DD_EXT_CFG_INDEX_EXCLUDE",
-        "DDRUN_INDEX_EXCLUDE",
-    ));
+    // 范围必须先于排除项解析：`AllFixed` 要给排除表追加系统目录（否则
+    // `C:\Windows` / `Program Files` 会先吃掉 3 万条预算，其它盘轮不到）。
+    let scope = parse_scope(pick(&map, "DD_EXT_CFG_INDEX_SCOPE", "DDRUN_INDEX_SCOPE"));
+    let raw_excludes = pick(&map, "DD_EXT_CFG_INDEX_EXCLUDE", "DDRUN_INDEX_EXCLUDE");
+    let mut excludes = parse_excludes(raw_excludes);
+    if scope == IndexScope::AllFixed
+        && !raw_excludes.is_some_and(|v| v.trim().eq_ignore_ascii_case("none"))
+    {
+        append_all_fixed_system_excludes(&mut excludes);
+    }
 
-    let roots = parse_roots(
+    let roots = resolve_scope_roots(
+        scope,
         pick(&map, "DD_EXT_CFG_INDEX_ROOTS", "DDRUN_INDEX_ROOTS"),
         home,
         known,
         drive_type,
+    );
+    log::info!(
+        "[dd-ext-filesearch] 本地索引范围 scope={} roots={}",
+        scope.as_str(),
+        roots.len()
     );
 
     Config {
@@ -292,6 +344,148 @@ fn expand_tilde(raw: &str, home: &Path) -> PathBuf {
     }
 }
 
+/// `AllFixed` 的系统目录默认排除（按**目录名**大小写不敏感匹配）。
+///
+/// 这些目录不是隐藏项，会先吃掉全局 3 万条预算，使其它固定盘 / 用户目录
+/// 轮不到。`DDRUN_INDEX_EXCLUDE=none` 显式关闭排除时不再追加。
+const ALL_FIXED_SYSTEM_EXCLUDES: [&str; 5] = [
+    "windows",
+    "windows.old",
+    "program files",
+    "program files (x86)",
+    "programdata",
+];
+
+/// 系统目录是 `AllFixed` 语义的一部分，不能被「用户已填满 32 项」悄悄跳过：
+/// 用户项仍受 [`MAX_EXCLUDE_ITEMS`] 限制，系统目录必然追加（最终最多 37 项）。
+fn append_all_fixed_system_excludes(excludes: &mut Vec<String>) {
+    for name in ALL_FIXED_SYSTEM_EXCLUDES {
+        if !excludes.iter().any(|e| e.as_str() == name) {
+            excludes.push(name.to_string());
+        }
+    }
+}
+
+fn resolve_scope_roots(
+    scope: IndexScope,
+    raw_roots: Option<&str>,
+    home: &Path,
+    known: &KnownFolders,
+    drive_type: &dyn Fn(&Path) -> Option<u32>,
+) -> Vec<PathBuf> {
+    let fixed = if scope == IndexScope::AllFixed {
+        fixed_drive_roots()
+    } else {
+        Vec::new()
+    };
+    resolve_scope_roots_with(scope, raw_roots, home, known, &fixed, drive_type)
+}
+
+/// 按范围解析实际根集合（`fixed` 由调用方注入，便于单测不依赖真机盘符）。
+///
+/// `Home` / `AllFixed` / `Custom` 都做 `read_dir` 过滤与「全空回落默认」：
+/// 范围只是**意图**，不可用时必须仍有可用索引，不能静默变成空索引。
+fn resolve_scope_roots_with(
+    scope: IndexScope,
+    raw_roots: Option<&str>,
+    home: &Path,
+    known: &KnownFolders,
+    fixed: &[PathBuf],
+    drive_type: &dyn Fn(&Path) -> Option<u32>,
+) -> Vec<PathBuf> {
+    match scope {
+        IndexScope::Default => default_roots(known, drive_type),
+        IndexScope::Home => {
+            let root = home.to_path_buf();
+            let mut roots = if root.as_os_str().is_empty() {
+                Vec::new()
+            } else {
+                normalize_roots(&[root], drive_type)
+            };
+            retain_readable_roots(&mut roots);
+            if roots.is_empty() {
+                default_roots(known, drive_type)
+            } else {
+                roots
+            }
+        }
+        IndexScope::AllFixed => {
+            let mut roots = normalize_roots(fixed, drive_type);
+            retain_readable_roots(&mut roots);
+            if roots.is_empty() {
+                default_roots(known, drive_type)
+            } else {
+                roots
+            }
+        }
+        IndexScope::Custom => {
+            let mut roots = parse_roots(raw_roots, home, known, drive_type);
+            retain_readable_roots(&mut roots);
+            if roots.is_empty() {
+                default_roots(known, drive_type)
+            } else {
+                // 与 `scope_sig` 的根排序口径一致：扫描顺序不随输入顺序漂移，
+                // 避免「重排后签名相同但截断结果不同」。
+                roots.sort_by_key(|p| root_key(p));
+                roots
+            }
+        }
+        // 旧行为：无 `INDEX_SCOPE` 时完全沿用既有 `DDRUN_INDEX_ROOTS` 解析。
+        IndexScope::Legacy => parse_roots(raw_roots, home, known, drive_type),
+    }
+}
+
+/// 只保留能 `read_dir` 的根；失败只记数量，不记路径（隐私口径：方案 §5.9）。
+fn retain_readable_roots(roots: &mut Vec<PathBuf>) {
+    let before = roots.len();
+    roots.retain(|p| fs::read_dir(p).is_ok());
+    if roots.len() != before {
+        log::warn!(
+            "[dd-ext-filesearch] 忽略 {} 个不可用索引根（隐私：不记路径）",
+            before - roots.len()
+        );
+    }
+}
+
+fn default_roots(known: &KnownFolders, drive_type: &dyn Fn(&Path) -> Option<u32>) -> Vec<PathBuf> {
+    normalize_roots(
+        &[
+            known.desktop.clone(),
+            known.documents.clone(),
+            known.downloads.clone(),
+        ],
+        drive_type,
+    )
+}
+
+/// 枚举有盘符的本地固定盘（`GetLogicalDrives` + `DRIVE_FIXED`）。
+///
+/// 不含网络盘、可移动盘、光驱，也不覆盖无盘符挂载卷 / 存储池。
+#[cfg(windows)]
+fn fixed_drive_roots() -> Vec<PathBuf> {
+    use windows_sys::Win32::Storage::FileSystem::GetLogicalDrives;
+
+    // SAFETY: 无参数、无副作用，仅返回当前逻辑驱动器位掩码。
+    let mask = unsafe { GetLogicalDrives() };
+    let mut roots = Vec::new();
+    for i in 0..26u32 {
+        if mask & (1u32 << i) == 0 {
+            continue;
+        }
+        let letter = char::from(b'A' + i as u8);
+        let root = PathBuf::from(format!("{letter}:\\"));
+        if real_drive_type(&root) == Some(DRIVE_FIXED) {
+            roots.push(root);
+        }
+    }
+    roots
+}
+
+#[cfg(not(windows))]
+fn fixed_drive_roots() -> Vec<PathBuf> {
+    Vec::new()
+}
+
 /// 只接受本地绝对路径：拒绝相对路径、UNC、`\\?\UNC\` 与 `DRIVE_REMOTE` 盘根。
 fn normalize_roots(raw: &[PathBuf], drive_type: impl Fn(&Path) -> Option<u32>) -> Vec<PathBuf> {
     let mut unique: Vec<(PathBuf, String)> = Vec::new();
@@ -386,6 +580,9 @@ fn is_under(child: &str, parent: &str) -> bool {
 }
 
 /// 范围签名：实际存在且被接受的根（排序）+ 深度 + 上限 + 排除项（排序）。
+///
+/// 根集合由 `INDEX_SCOPE` 解析后得到（默认 / 用户目录 / 固定盘 / 自定义），
+/// 因此范围变化自然改变签名 → 缓存未命中并重建。
 fn scope_sig(cfg: &Config) -> u64 {
     let mut buf = Vec::new();
     let mut roots: Vec<String> = cfg
@@ -2563,6 +2760,340 @@ mod tests {
         let mut refresh_only = base.clone();
         refresh_only.refresh_minutes += 10;
         assert_eq!(scope_sig(&refresh_only), sig, "刷新周期不属于范围签名");
+    }
+
+    // ─── 索引范围（2026-12-08，宿主设置页「索引范围」）──────────────
+
+    #[test]
+    fn parse_scope_values() {
+        assert_eq!(parse_scope(None), IndexScope::Legacy, "未下发 = 旧语义");
+        assert_eq!(parse_scope(Some("")), IndexScope::Legacy);
+        assert_eq!(parse_scope(Some("   ")), IndexScope::Legacy);
+        assert_eq!(parse_scope(Some("default")), IndexScope::Default);
+        assert_eq!(parse_scope(Some(" HOME ")), IndexScope::Home);
+        assert_eq!(parse_scope(Some("All_Fixed")), IndexScope::AllFixed);
+        assert_eq!(parse_scope(Some("custom")), IndexScope::Custom);
+        assert_eq!(
+            parse_scope(Some("mft")),
+            IndexScope::Legacy,
+            "未知值回落旧语义"
+        );
+        assert_eq!(
+            parse_scope(Some("legacy")),
+            IndexScope::Legacy,
+            "legacy 不是可下发值"
+        );
+    }
+
+    #[test]
+    fn resolve_scope_default_home_all_fixed_custom_roots() {
+        let tmp = TempDir::new();
+        let home = tmp.mkdir("home");
+        let known = known(&home);
+        for path in [&known.desktop, &known.documents, &known.downloads] {
+            std::fs::create_dir_all(path).expect("创建已知文件夹");
+        }
+        let drive = |_: &Path| None;
+        let defaults = default_roots(&known, &drive);
+
+        // Default / Legacy（无 ROOTS）= 桌面 / 文档 / 下载
+        assert_eq!(
+            resolve_scope_roots_with(IndexScope::Default, None, &home, &known, &[], &drive),
+            defaults
+        );
+        assert_eq!(
+            resolve_scope_roots_with(IndexScope::Legacy, None, &home, &known, &[], &drive),
+            defaults
+        );
+
+        // Home = %USERPROFILE%
+        assert_eq!(
+            resolve_scope_roots_with(IndexScope::Home, None, &home, &known, &[], &drive),
+            vec![home.clone()]
+        );
+        // Home 为空 / 不存在 / 不可读 → 默认三根
+        assert_eq!(
+            resolve_scope_roots_with(IndexScope::Home, None, Path::new(""), &known, &[], &drive),
+            defaults,
+            "USERPROFILE 缺失"
+        );
+        let missing_home = tmp.path().join("missing-home");
+        assert_eq!(
+            resolve_scope_roots_with(IndexScope::Home, None, &missing_home, &known, &[], &drive),
+            defaults,
+            "用户目录不可读"
+        );
+
+        // AllFixed = 注入的固定盘；不可读盘被过滤
+        let extra = tmp.mkdir("fixed-extra");
+        let locked = tmp.path().join("fixed-locked");
+        assert_eq!(
+            resolve_scope_roots_with(
+                IndexScope::AllFixed,
+                None,
+                &home,
+                &known,
+                &[locked.clone(), extra.clone()],
+                &drive
+            ),
+            vec![extra.clone()],
+            "锁盘不拖垮整份索引"
+        );
+        assert_eq!(
+            resolve_scope_roots_with(IndexScope::AllFixed, None, &home, &known, &[locked], &drive),
+            defaults,
+            "无可用固定盘回落默认"
+        );
+
+        // Custom = 注入绝对路径；按 root_key 排序（扫描顺序确定）
+        let a = tmp.mkdir("a-dir");
+        let z = tmp.mkdir("z-dir");
+        let reversed = format!("{};{}", z.display(), a.display());
+        assert_eq!(
+            resolve_scope_roots_with(
+                IndexScope::Custom,
+                Some(&reversed),
+                &home,
+                &known,
+                &[],
+                &drive
+            ),
+            vec![a.clone(), z.clone()],
+            "排序后与输入顺序无关"
+        );
+        // Custom 部分无效 → 只留有效根
+        let mixed = format!("{};{}", tmp.path().join("typo").display(), a.display());
+        assert_eq!(
+            resolve_scope_roots_with(IndexScope::Custom, Some(&mixed), &home, &known, &[], &drive),
+            vec![a.clone()],
+            "不存在路径被忽略"
+        );
+        // Custom 全是文件 / 全无效 / 空 → 默认
+        let file = tmp.touch("plain.txt", b"x");
+        let all_bad = format!("{};{}", tmp.path().join("typo").display(), file.display());
+        assert_eq!(
+            resolve_scope_roots_with(
+                IndexScope::Custom,
+                Some(&all_bad),
+                &home,
+                &known,
+                &[],
+                &drive
+            ),
+            defaults,
+            "全部无效回落默认"
+        );
+        assert_eq!(
+            resolve_scope_roots_with(IndexScope::Custom, Some("  "), &home, &known, &[], &drive),
+            defaults,
+            "空输入回落默认"
+        );
+
+        // Legacy 保持旧行为：不过滤存在性（既有 DDRUN_INDEX_ROOTS 语义）
+        let ghost = tmp.path().join("ghost");
+        assert_eq!(
+            resolve_scope_roots_with(
+                IndexScope::Legacy,
+                Some(&ghost.display().to_string()),
+                &home,
+                &known,
+                &[],
+                &drive
+            ),
+            vec![ghost],
+            "旧路径不做 read_dir 过滤"
+        );
+    }
+
+    #[test]
+    fn config_from_pairs_scope_precedence() {
+        let tmp = TempDir::new();
+        let known = known(tmp.path());
+
+        // DD_EXT_CFG_INDEX_SCOPE 优先于 DDRUN_INDEX_SCOPE
+        let cfg = config_from_pairs(
+            pairs(&[
+                ("DD_EXT_CFG_INDEX_SCOPE", "home"),
+                ("DDRUN_INDEX_SCOPE", "default"),
+            ]),
+            tmp.path(),
+            &known,
+        );
+        assert_eq!(cfg.roots, vec![tmp.path().to_path_buf()]);
+
+        // 只给 DDRUN_INDEX_SCOPE（独立运行 / 手改环境）同样生效
+        let cfg = config_from_pairs(pairs(&[("DDRUN_INDEX_SCOPE", "home")]), tmp.path(), &known);
+        assert_eq!(cfg.roots, vec![tmp.path().to_path_buf()]);
+
+        // 无 scope → Legacy：仍按 DDRUN_INDEX_ROOTS 解析
+        let work = tmp.mkdir("work");
+        let raw: &'static str = Box::leak(work.display().to_string().into_boxed_str());
+        let cfg = config_from_pairs(pairs(&[("DDRUN_INDEX_ROOTS", raw)]), tmp.path(), &known);
+        assert_eq!(cfg.roots, vec![work]);
+    }
+
+    #[test]
+    fn config_from_pairs_custom_scope_uses_custom_roots() {
+        let tmp = TempDir::new();
+        let known = known(tmp.path());
+        let work = tmp.mkdir("work");
+        let other = tmp.mkdir("other");
+        let raw: &'static str = Box::leak(work.display().to_string().into_boxed_str());
+        let ignored: &'static str = Box::leak(other.display().to_string().into_boxed_str());
+
+        let cfg = config_from_pairs(
+            pairs(&[
+                ("DD_EXT_CFG_INDEX_SCOPE", "custom"),
+                ("DD_EXT_CFG_INDEX_ROOTS", raw),
+                ("DDRUN_INDEX_ROOTS", ignored),
+            ]),
+            tmp.path(),
+            &known,
+        );
+        assert_eq!(
+            cfg.roots,
+            vec![work],
+            "custom 优先于 DDRUN_INDEX_ROOTS（不比较 canonicalize）"
+        );
+    }
+
+    #[test]
+    fn config_from_pairs_all_fixed_ignores_custom_roots() {
+        let tmp = TempDir::new();
+        let known = known(tmp.path());
+        let custom = tmp.mkdir("work");
+        let raw: &'static str = Box::leak(custom.display().to_string().into_boxed_str());
+
+        let cfg = config_from_pairs(
+            pairs(&[
+                ("DD_EXT_CFG_INDEX_SCOPE", "all_fixed"),
+                ("DD_EXT_CFG_INDEX_ROOTS", raw),
+            ]),
+            tmp.path(),
+            &known,
+        );
+        assert!(
+            !cfg.roots.contains(&custom),
+            "固定盘档不读 INDEX_ROOTS（无固定盘时回落默认三根）"
+        );
+        assert!(cfg.excludes.iter().any(|e| e == "windows"));
+        assert!(cfg.excludes.iter().any(|e| e == "program files (x86)"));
+    }
+
+    #[test]
+    fn custom_roots_are_deterministic_and_change_signature() {
+        let tmp = TempDir::new();
+        let home = tmp.path();
+        let known = known(home);
+        let drive = |_: &Path| None;
+        let a = tmp.mkdir("alpha");
+        let b = tmp.mkdir("beta");
+
+        let forward = format!("{};{}", a.display(), b.display());
+        let reverse = format!("{};{}", b.display(), a.display());
+        let cfg_forward = Config {
+            roots: resolve_scope_roots_with(
+                IndexScope::Custom,
+                Some(&forward),
+                home,
+                &known,
+                &[],
+                &drive,
+            ),
+            ..base_config(Vec::new())
+        };
+        let cfg_reverse = Config {
+            roots: resolve_scope_roots_with(
+                IndexScope::Custom,
+                Some(&reverse),
+                home,
+                &known,
+                &[],
+                &drive,
+            ),
+            ..base_config(Vec::new())
+        };
+        assert_eq!(cfg_forward.roots, cfg_reverse.roots, "乱序输入归一");
+        assert_eq!(
+            scope_sig(&cfg_forward),
+            scope_sig(&cfg_reverse),
+            "同一根集合签名一致，缓存可复用"
+        );
+
+        // 根集合变化 → 签名变化（缓存不命中并重建）
+        assert_ne!(
+            scope_sig(&base_config(vec![a])),
+            scope_sig(&base_config(vec![b])),
+            "范围变化必须改变签名"
+        );
+    }
+
+    #[test]
+    fn all_fixed_appends_system_excludes() {
+        // 默认排除表 + 5 项系统目录
+        let mut excludes = default_excludes();
+        append_all_fixed_system_excludes(&mut excludes);
+        assert_eq!(excludes.len(), DEFAULT_EXCLUDES.len() + 5);
+        for name in ALL_FIXED_SYSTEM_EXCLUDES {
+            assert!(excludes.contains(&name.to_string()), "缺 {name}");
+        }
+
+        // 幂等：已有同名项不重复
+        let len = excludes.len();
+        append_all_fixed_system_excludes(&mut excludes);
+        assert_eq!(excludes.len(), len);
+
+        // 用户项已满 32 项时系统目录仍追加（最终 37，用户项不被挤出）
+        let mut full: Vec<String> = (0..MAX_EXCLUDE_ITEMS).map(|i| format!("dir{i}")).collect();
+        append_all_fixed_system_excludes(&mut full);
+        assert_eq!(full.len(), MAX_EXCLUDE_ITEMS + 5);
+        assert!(full.iter().any(|e| e == "windows"));
+
+        let home = TempDir::new();
+        let known = known(home.path());
+        // 配置层：AllFixed 追加；`none` 显式关闭不追加；其它档不追加
+        let cfg = config_from_pairs(
+            pairs(&[("DD_EXT_CFG_INDEX_SCOPE", "all_fixed")]),
+            home.path(),
+            &known,
+        );
+        assert!(cfg.excludes.iter().any(|e| e == "windows"));
+
+        let cfg = config_from_pairs(
+            pairs(&[
+                ("DD_EXT_CFG_INDEX_SCOPE", "all_fixed"),
+                ("DD_EXT_CFG_INDEX_EXCLUDE", "none"),
+            ]),
+            home.path(),
+            &known,
+        );
+        assert!(cfg.excludes.is_empty(), "none = 不排除任何目录");
+
+        let cfg = config_from_pairs(
+            pairs(&[("DD_EXT_CFG_INDEX_SCOPE", "custom")]),
+            home.path(),
+            &known,
+        );
+        assert!(
+            !cfg.excludes.iter().any(|e| e == "windows"),
+            "系统目录排除只对 all_fixed 生效"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fixed_drive_roots_smoke() {
+        // 不假设 CI 一定有固定盘：有则必须是 `X:\` 形式，且盘类型确为 DRIVE_FIXED。
+        for root in fixed_drive_roots() {
+            let text = root.to_string_lossy();
+            assert_eq!(text.len(), 3, "盘符根形如 `C:\\`，实际 {text}");
+            assert!(text.ends_with(":\\"));
+            assert_eq!(
+                real_drive_type(&root),
+                Some(DRIVE_FIXED),
+                "只枚举本地固定盘（不含网络盘 / 可移动盘 / 光驱）"
+            );
+        }
     }
 
     #[test]

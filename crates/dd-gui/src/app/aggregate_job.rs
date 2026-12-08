@@ -100,9 +100,12 @@ impl AggregateEvent {
 /// M3 分流（frozen 读桩 / fresh spawn）→ **完成序逐扩展回传** → 收尾。
 ///
 /// `engines_json` = `Settings::search_engines_env()`：spawn `dd-ext-websearch`
-/// 前注入其进程环境（可配置搜索引擎，2026-09-05）；回传的 `exts` 已含注入，
-/// 桩复热/后续 spawn 沿用同一环境。自定义直达命令（N1）自 C2 起由 UI 侧
-/// 在每次列表重建时追加（`rebuild_root_from_arrived`），不再经聚合线程。
+/// 前注入其进程环境（可配置搜索引擎，2026-09-05）。`ext_settings` 同法注入
+/// （`DD_EXT_CFG_*`，含索引范围）。**Meta 是扫描原样**（发送于注入之前），
+/// Full / 复热 `exts` 已含注入；宿主在 `apply_aggregate_meta` /
+/// `apply_aggregate_full` 赋值 `pool.exts` 后补 `inject_filesearch_index_on_pool()`。
+/// 自定义直达命令（N1）自 C2 起由 UI 侧在每次列表重建时追加
+/// （`rebuild_root_from_arrived`），不再经聚合线程。
 pub fn spawn_aggregation(
     tx: mpsc::Sender<AggregateEvent>,
     cache: Option<FrozenCache>,
@@ -229,6 +232,9 @@ impl PaletteApp {
     fn apply_aggregate_meta(&mut self, meta: AggregateMeta) {
         self.pool.arrived.clear(); // 新一轮开始（旧轮结果由 Root 列表持有）
         self.pool.exts = meta.exts;
+        // 2026-12-08：Meta 是扫描原样（注入发生在其后），覆盖池快照后补一次
+        // 索引范围，否则 warm 复热拿不到 DD_EXT_CFG_INDEX_*。
+        self.inject_filesearch_index_on_pool();
         self.pool.trust = meta.trust;
         self.pool.ledger_state = meta.ledger_state;
         self.pool.skipped_manifests = meta.skipped;
@@ -443,6 +449,8 @@ impl PaletteApp {
         self.pool.sources = payload.sources;
         self.pool.processes = payload.processes;
         self.pool.exts = payload.exts;
+        // 2026-12-08：同上——整包覆盖后补注入索引范围（warm 复热口径）。
+        self.inject_filesearch_index_on_pool();
         self.pool.trust = payload.trust;
         self.pool.ledger_state = payload.ledger_state;
         self.pool.skipped_manifests = payload.skipped;
@@ -572,6 +580,61 @@ mod tests {
             .aggregation_completed_at
             .expect("整包聚合完成时应记录完成时刻");
         assert!(completed >= before && completed <= Instant::now());
+    }
+
+    /// 2026-12-08：Meta 是扫描原样（注入发生在其后）——落地 `pool.exts` 后
+    /// 必须补注入索引范围，否则 warm 复热拿不到 `DD_EXT_CFG_INDEX_*`。
+    #[test]
+    fn aggregate_meta_keeps_index_scope_injected() {
+        let mut app = make_app();
+        app.draft.settings.index_scope = crate::settings::IndexScope::Custom;
+        app.draft.settings.index_roots = vec!["C:\\Work".to_string()];
+
+        let mut meta = empty_meta();
+        meta.exts.push(crate::test_support::dying_ext(
+            super::super::FILE_SEARCH_EXT_ID,
+        ));
+        app.apply_aggregate_meta(meta);
+
+        let env = &app.pool.exts[0].manifest.entry.env;
+        assert_eq!(
+            env.get("DD_EXT_CFG_INDEX_SCOPE").map(String::as_str),
+            Some("custom"),
+            "Meta 覆盖后仍带范围"
+        );
+        assert_eq!(
+            env.get("DD_EXT_CFG_INDEX_ROOTS").map(String::as_str),
+            Some("C:\\Work")
+        );
+    }
+
+    /// `inject_filesearch_index_on_pool` 是 Meta / Full / 运行期收口的公共入口：
+    /// 只改池内快照，不碰持久化 `ext_settings`，非 Custom 档 roots 置空。
+    #[test]
+    fn inject_index_scope_updates_pool_snapshot_only() {
+        let mut app = make_app();
+        app.draft.settings.index_scope = crate::settings::IndexScope::Home;
+        app.draft.settings.index_roots = vec!["C:\\Stale".to_string()];
+        app.pool.exts.push(crate::test_support::dying_ext(
+            super::super::FILE_SEARCH_EXT_ID,
+        ));
+
+        app.inject_filesearch_index_on_pool();
+
+        let env = &app.pool.exts[0].manifest.entry.env;
+        assert_eq!(
+            env.get("DD_EXT_CFG_INDEX_SCOPE").map(String::as_str),
+            Some("home")
+        );
+        assert_eq!(
+            env.get("DD_EXT_CFG_INDEX_ROOTS").map(String::as_str),
+            Some(""),
+            "非 Custom 档不得下发旧自定义根"
+        );
+        assert!(
+            app.draft.settings.ext_settings.is_empty(),
+            "池快照注入不写回持久化配置"
+        );
     }
 
     /// C2 验收口径（结构化）：快扩展到达即进列表——聚合未完成（aggregating

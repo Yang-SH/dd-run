@@ -276,6 +276,39 @@ mod tests {
         );
     }
 
+    /// 索引范围（2026-12-08）：`Settings::ext_settings_with_index_scope` 的两个
+    /// 键经既有 `DD_EXT_CFG_` 通道落到文件搜索 sidecar——零新增注入通道、
+    /// 零 `inject_ext_settings` 签名改动。
+    #[test]
+    fn index_scope_keys_inject_as_dd_ext_cfg_env() {
+        assert_eq!(
+            ext_cfg_env_name("INDEX_SCOPE"),
+            Some("DD_EXT_CFG_INDEX_SCOPE".to_string())
+        );
+        assert_eq!(
+            ext_cfg_env_name("INDEX_ROOTS"),
+            Some("DD_EXT_CFG_INDEX_ROOTS".to_string())
+        );
+        let mut exts = vec![loaded_ext("com.ddrun.filesearch", "sidecar")];
+        let settings = crate::settings::Settings {
+            index_scope: crate::settings::IndexScope::Custom,
+            index_roots: vec!["C:\\Work".to_string(), "D:\\Projects".to_string()],
+            ..crate::settings::Settings::default()
+        };
+        inject_ext_settings(&mut exts, &settings.ext_settings_with_index_scope());
+        let env = &exts[0].manifest.entry.env;
+        assert_eq!(
+            env.get("DD_EXT_CFG_INDEX_SCOPE").map(String::as_str),
+            Some("custom"),
+            "范围值落到 sidecar 环境"
+        );
+        assert_eq!(
+            env.get("DD_EXT_CFG_INDEX_ROOTS").map(String::as_str),
+            Some("C:\\Work;D:\\Projects"),
+            "自定义根以 `;` 连接"
+        );
+    }
+
     /// 最小可加载扩展夹具：`path` 携带 `tag` 以区分「用户目录 / sidecar」来源。
     fn loaded_ext(id: &str, tag: &str) -> LoadedExtension {
         use dd_host::manifest::{Entry, Manifest};

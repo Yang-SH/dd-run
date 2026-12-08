@@ -32,6 +32,19 @@ pub(crate) const INLINE_RESULT_LIMIT: usize = 5;
 /// spawn/初始化失败后的静默冷却：避免每次输入都重复尝试拉起 sidecar。
 const INLINE_SPAWN_COOLDOWN: Duration = Duration::from_secs(60);
 
+/// 查询失败（典型是 `get_items` 2s 超时）后的自动重试间隔。
+///
+/// 2026-12-07 真机：Everything 忙时 ext 主循环可能被卡住一次，宿主侧就只剩
+/// 「超时」这一种观感，而旧实现会把同一查询标成已查过、**同串输入不再重发**，
+/// 用户看到的就是「文件结果就这么没了」。故失败先隔一段时间自动补发。
+pub(crate) const INLINE_RETRY_DELAY: Duration = Duration::from_millis(1500);
+
+/// 同一查询最多自动重试次数（超过即留痕并交给用户手动重试）。
+const INLINE_MAX_RETRIES: u8 = 1;
+
+/// 「文件搜索没有响应」占位行 id（`dispatch_invoke` 内部分发 = 立即重试）。
+pub(crate) const INLINE_FAILED_ITEM_ID: &str = "inlinefiles:failed";
+
 /// 「查看更多文件结果」宿主虚拟条目 id（`dispatch_invoke` 内部分发）。
 pub(crate) const INLINE_MORE_ITEM_ID: &str = "inlinefiles:more";
 
@@ -50,6 +63,8 @@ pub(crate) struct InlineFileState {
     pub(crate) due: Option<Instant>,
     /// spawn 失败冷却截止时刻。
     pub(crate) cooldown_until: Option<Instant>,
+    /// 当前查询已自动重试的次数（查询变化 / 重置时清零）。
+    pub(crate) retries: u8,
 }
 
 impl InlineFileState {
@@ -59,6 +74,20 @@ impl InlineFileState {
         self.last_query = None;
         self.applied_query = None;
         self.due = None;
+        self.retries = 0;
+    }
+
+    /// 一次失败之后：还有额度就排定一次自动重试并返回 true；
+    /// 额度用完（或已经重试过）则只记下查询、返回 false，由调用方留痕。
+    pub(crate) fn schedule_retry(&mut self, query: &str) -> bool {
+        self.last_query = Some(query.to_string());
+        self.applied_query = None;
+        if self.retries >= INLINE_MAX_RETRIES {
+            return false;
+        }
+        self.retries += 1;
+        self.due = Some(Instant::now() + INLINE_RETRY_DELAY);
+        true
     }
 
     /// 面板重新显示：清空调度与冷却，保留在途接收端（其代次已失效，仅用于归还客户端）。
@@ -290,8 +319,33 @@ impl PaletteApp {
                 self.pool.inline_files.cooldown_until =
                     Some(Instant::now() + INLINE_SPAWN_COOLDOWN);
             }
-            if self.view.stack.at_root() && self.view.stack.current().list.query().trim() == query {
-                self.pool.inline_files.last_query = Some(query);
+            // 只有「还在这条查询上、面板可见、功能开着、客户端还活着」才值得
+            // 重试或留痕；进程挂了走下面的崩溃/桩路径（连冷却一起接管）。
+            let still_wanted = alive
+                && self.window.visible
+                && self.view.stack.at_root()
+                && !self.view.stack.current().is_settings
+                && self.draft.settings.inline_file_search
+                && self.view.stack.current().list.query().trim() == query;
+            if still_wanted && self.pool.inline_files.schedule_retry(&query) {
+                // 进程还在但这一下没答上来（典型：Everything 忙，IPC 查询卡住）：
+                // 隔一段时间自动补发一次，而不是把同一查询永久标记成「已查过」。
+                log::debug!(
+                    "[dd-gui] 内联文件：{}ms 后自动重试（第 {} 次）",
+                    INLINE_RETRY_DELAY.as_millis(),
+                    self.pool.inline_files.retries
+                );
+                ctx.request_repaint_after(INLINE_RETRY_DELAY);
+            } else {
+                if still_wanted {
+                    // 终态：抑制同查询自动重发（改查询 / 按 Enter 重试才再发），
+                    // 并在结果区留一行可点的提示——静默消失是最糟的反馈。
+                    let item = failed_item(self.view.lang_effective);
+                    self.view.stack.root_mut().list.set_inline_items(vec![item]);
+                } else if self.view.stack.at_root() {
+                    self.pool.inline_files.last_query = Some(query);
+                }
+                ctx.request_repaint();
             }
         }
         if let Some(mut p) = proc {
@@ -365,6 +419,18 @@ impl PaletteApp {
         ctx.request_repaint();
     }
 
+    /// 用户按 Enter 重试（点击/回车 `inlinefiles:failed` 行）：清掉占位行并立即
+    /// 重新武装——等价于「把这条查询当成从没查过」，让下一次 `sync` 直接派发。
+    pub(crate) fn retry_inline_files(&mut self) {
+        self.view.stack.root_mut().list.clear_inline_items();
+        let st = &mut self.pool.inline_files;
+        st.retries = 0;
+        st.last_query = None;
+        st.due = None;
+        st.applied_query = None;
+        st.cooldown_until = None;
+    }
+
     /// 文件搜索源被驱逐/崩溃：清空根页分组并抑制同一查询自动重试。
     pub(crate) fn inline_source_removed(&mut self, ext_id: &str) {
         if ext_id != FILE_SEARCH_EXT_ID {
@@ -431,6 +497,28 @@ pub(crate) fn inline_items_from_result(res: &GetItemsResult, lang: Lang) -> Vec<
         more_commands: Vec::new(),
     });
     out
+}
+
+/// 「文件搜索没有响应」占位行：既留痕（不再静默消失）也是重试按钮
+/// （Enter / 点击 → [`PaletteApp::retry_inline_files`]）。
+pub(crate) fn failed_item(lang: Lang) -> PanelItem {
+    let title = crate::text::t(lang, "inline.search_failed").to_string();
+    let section = crate::text::t(lang, "section.files").to_string();
+    PanelItem {
+        id: INLINE_FAILED_ITEM_ID.to_string(),
+        ext_id: HOST_CUSTOM_EXT_ID.to_string(),
+        pinyin: pinyin_haystack(&title),
+        title,
+        subtitle: crate::text::t(lang, "inline.search_failed_desc").to_string(),
+        section: section.clone(),
+        icon: None,
+        // `hint`：告诉 `ui/row.rs` 这是宿主提示行——右列改显本行副标题（操作提示），
+        // 否则用户只能看到「文件搜索没有响应」而看不到「按 Enter 重试」。
+        tags: vec!["hint".into()],
+        result_category: Some(section),
+        command: dd_protocol::model::CommandRef::Invoke,
+        more_commands: Vec::new(),
+    }
 }
 
 #[cfg(test)]
@@ -543,5 +631,42 @@ mod tests {
         assert!(st.rx.is_some(), "离开根页不得丢弃在途接收端");
         st.reset_for_aggregation();
         assert!(st.rx.is_none(), "聚合重启丢弃旧环境在途请求");
+    }
+
+    /// 超时后同查询只自动补发一次：第一次排定重试，第二次交给留痕。
+    #[test]
+    fn inline_failure_retries_once_then_gives_up() {
+        let mut st = InlineFileState::default();
+        assert_eq!(st.retries, 0);
+        assert!(st.schedule_retry("readme"), "首次失败应排定自动重试");
+        assert_eq!(st.retries, 1);
+        assert_eq!(st.last_query.as_deref(), Some("readme"));
+        assert!(st.due.is_some(), "重试必须有自己的到期时刻，不能立刻重发");
+        assert!(!st.schedule_retry("readme"), "同一查询不重复重试");
+        assert_eq!(st.retries, 1);
+        // 改查询 → 重置 → 新查询重新拥有一次重试额度。
+        st.reset_scheduling();
+        assert_eq!(st.retries, 0);
+        assert!(st.schedule_retry("cargo"));
+        assert_eq!(st.retries, 1);
+    }
+
+    /// 失败占位行：走宿主内部分发（Enter 重试），且不能被当成文件行。
+    #[test]
+    fn failed_item_is_clickable_host_row() {
+        let it = failed_item(Lang::ZhCn);
+        assert_eq!(it.id, INLINE_FAILED_ITEM_ID);
+        assert_eq!(it.ext_id, HOST_CUSTOM_EXT_ID);
+        assert!(!it.title.is_empty());
+        assert!(!it.subtitle.contains('\\'), "提示行副标题不得是路径");
+        assert!(
+            it.tags.iter().any(|t| t == "hint"),
+            "提示行须带 hint 标签（ui/row.rs 据此把副标题放右列）"
+        );
+        assert!(matches!(it.command, CommandRef::Invoke));
+        assert_eq!(it.section, "文件");
+        let en = failed_item(Lang::EnUs);
+        assert_eq!(en.section, "Files");
+        assert_ne!(en.title, it.title);
     }
 }

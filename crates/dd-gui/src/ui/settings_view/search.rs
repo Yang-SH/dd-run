@@ -165,6 +165,152 @@ impl PaletteApp {
         }
     }
 
+    /// 搜索栏：「索引范围」卡（2026-12-08）。三个预设档选择即生效；Custom 只
+    /// 展开编辑器，点「应用」且校验通过才写入设置。
+    ///
+    /// 闭包内只收集 `picked` / `apply_clicked`，`apply_*` 在闭包外用 `ui.ctx()`
+    /// 调用——避免闭包内与 `&mut self` 再借冲突。
+    pub(super) fn draw_index_scope_card(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+        use crate::settings::IndexScope;
+
+        let lang = self.view.lang_effective;
+        let active = self.draft.settings.index_scope;
+        let ui_scope = self.draft.index_scope_ui;
+        let labels: Vec<&str> = IndexScope::ALL
+            .iter()
+            .map(|s| crate::text::t(lang, s.name_key()))
+            .collect();
+        let selected = IndexScope::ALL
+            .iter()
+            .position(|s| *s == ui_scope)
+            .unwrap_or(0);
+
+        // 闭包内要 `&mut draft.index_roots_buf`；文案先取出，避免闭包里再借 &self。
+        let apply_label = self.tr("set.search.index.apply");
+        let roots_hint = self.tr("set.search.index.roots_hint");
+        let roots_note = self.tr("set.search.index.roots_note");
+        let pending_text = self.tr("set.search.index.pending");
+
+        let mut picked: Option<IndexScope> = None;
+        let mut apply_clicked = false;
+
+        draw_settings_card_frame(ui, p, self.window.backdrop_active, |card| {
+            // ── 行 1：标题 / 描述 + 范围下拉 ──
+            card.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                ui.add_space(12.0);
+                let combo_w = 260.0;
+                let left_w = (ui.available_width() - combo_w - 16.0).max(160.0);
+                // 本卡描述比行为卡长（含全盘上限提示），行高留 72 避免英文三行被裁。
+                let row_h = 72.0;
+                ui.allocate_ui(egui::vec2(left_w, row_h), |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_min_height(row_h);
+                        ui.label(
+                            egui::RichText::new(crate::text::t(lang, "set.search.index.name"))
+                                .size(14.0)
+                                .line_height(Some(20.0))
+                                .font(crate::theme::semibold(14.0))
+                                .color(p.text),
+                        );
+                        ui.add_space(2.0);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(crate::text::t(lang, "set.search.index.desc"))
+                                    .size(12.0)
+                                    .line_height(Some(16.0))
+                                    .color(p.text3),
+                            )
+                            .wrap(),
+                        );
+                    });
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().interact_size.y = CONTROL_H;
+                    if let Some(idx) = draw_fluent_dropdown(ui, selected, &labels, combo_w, p, true)
+                    {
+                        picked = IndexScope::ALL.get(idx).copied();
+                    }
+                });
+            });
+
+            // ── 行 2：自定义目录（仅 UI 选中 Custom 时展开）──
+            if ui_scope == IndexScope::Custom {
+                card.add_space(8.0);
+                card.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.add_space(CARD_ICON + 12.0);
+                    let btn_w = fluent_button_width(ui, apply_label, CONTROL_H);
+                    let input_w = (ui.available_width() - btn_w - 8.0).max(160.0);
+                    draw_fluent_textbox(
+                        ui,
+                        input_w,
+                        "dd-index-roots",
+                        &mut self.draft.index_roots_buf,
+                        roots_hint,
+                        p,
+                    );
+                    if fluent_button(ui, apply_label, p) {
+                        apply_clicked = true;
+                    }
+                });
+                if let Some(err) = self.draft.index_roots_err {
+                    card.horizontal(|ui| {
+                        ui.add_space(CARD_ICON + 12.0);
+                        ui.label(
+                            egui::RichText::new(crate::text::t(lang, err.text_key()))
+                                .size(12.0)
+                                .line_height(Some(16.0))
+                                .color(p.danger_text),
+                        );
+                    });
+                } else if active != IndexScope::Custom {
+                    card.horizontal(|ui| {
+                        ui.add_space(CARD_ICON + 12.0);
+                        ui.label(
+                            egui::RichText::new(pending_text)
+                                .size(12.0)
+                                .line_height(Some(16.0))
+                                .color(p.text4),
+                        );
+                    });
+                }
+                card.add_space(4.0);
+                card.horizontal(|ui| {
+                    ui.add_space(CARD_ICON + 12.0);
+                    ui.label(
+                        egui::RichText::new(roots_note)
+                            .size(12.0)
+                            .line_height(Some(16.0))
+                            .color(p.text4),
+                    );
+                });
+            }
+        });
+
+        // 下拉：预设立即生效；Custom 只切 UI 待应用状态。
+        // 同一帧既改下拉又点应用（极少数键盘/鼠标组合），以「应用」为准。
+        if apply_clicked {
+            match crate::settings::parse_index_roots(&self.draft.index_roots_buf) {
+                Ok(roots) => {
+                    self.draft.index_scope_ui = IndexScope::Custom;
+                    self.draft.index_roots_err = None;
+                    self.apply_index_scope(ui.ctx(), IndexScope::Custom, roots);
+                }
+                Err(err) => {
+                    self.draft.index_roots_err = Some(err);
+                }
+            }
+        } else if let Some(scope) = picked {
+            self.draft.index_scope_ui = scope;
+            self.draft.index_roots_err = None;
+            if scope != IndexScope::Custom {
+                self.apply_index_scope(ui.ctx(), scope, Vec::new());
+            }
+        }
+    }
+
     /// N20（2026-11-22）：「搜索历史」卡——记录开关（默认开）+ 清空按钮。
     /// 开关关 = 停止记录 + 清空既有（写设置即生效）；历史本体存独立
     /// history.json（个人态，文件隔离承载 N5 剥离语义——不随导出迁移）。

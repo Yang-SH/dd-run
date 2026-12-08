@@ -152,6 +152,7 @@ pub(crate) fn make_app_with_settings(settings: crate::settings::Settings) -> Pal
         None,
         settings,
         Arc::new(AtomicBool::new(false)),
+        crate::fast_path::FastCtx::new(Arc::new(AtomicBool::new(false))),
     )
 }
 
@@ -169,6 +170,7 @@ pub(crate) fn make_app_with(hotkey_rx: mpsc::Receiver<crate::hotkey::HotkeyEvent
         None,
         crate::settings::Settings::default(),
         Arc::new(AtomicBool::new(false)),
+        crate::fast_path::FastCtx::new(Arc::new(AtomicBool::new(false))),
     )
 }
 

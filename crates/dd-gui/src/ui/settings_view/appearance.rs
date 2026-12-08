@@ -896,7 +896,12 @@ impl PaletteApp {
 /// `ScrollArea` 裁切（真机截图 2026-12-07：背景图卡片的「清除」按钮被切掉）。
 /// `apply_w` / `clear_w` 须传 `fluent_button_width` 的真实盒宽（含 padding
 /// 与 96 最小宽下限），`gap` 为该行的 `item_spacing.x`（输入框左右各一次）。
-pub(super) fn bg_path_row_widths(available: f32, apply_w: f32, clear_w: f32, gap: f32) -> (f32, f32) {
+pub(super) fn bg_path_row_widths(
+    available: f32,
+    apply_w: f32,
+    clear_w: f32,
+    gap: f32,
+) -> (f32, f32) {
     let fixed = apply_w + clear_w + 2.0 * gap;
     let path_w = (available - fixed).max(160.0);
     (path_w, path_w + fixed)
@@ -919,7 +924,10 @@ mod row_width_tests {
     fn bg_path_row_fits_real_settings_column() {
         for available in [438.0_f32, 520.0, 584.0] {
             let (_, row_w) = bg_path_row_widths(available, 96.0, 96.0, 8.0);
-            assert!(row_w <= available + 0.01, "available={available} row_w={row_w}");
+            assert!(
+                row_w <= available + 0.01,
+                "available={available} row_w={row_w}"
+            );
         }
     }
 

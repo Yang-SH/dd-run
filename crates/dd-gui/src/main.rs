@@ -38,6 +38,7 @@ use eframe::egui;
 
 use dd_gui::app::{spawn_aggregation, PaletteApp, APP_H, APP_W, OFFSCREEN_X, OFFSCREEN_Y};
 use dd_gui::crashlog;
+use dd_gui::fast_path::FastCtx;
 use dd_gui::hotkey::HotkeyThread;
 use dd_gui::platform::setup_cjk_fonts;
 use dd_gui::theme;
@@ -129,14 +130,20 @@ fn main() -> eframe::Result {
                 None,
                 theme::Colorization::from_settings(&settings),
             );
-            // 初始隐藏双保险：`with_visible(false)` 之外显式发 `Visible(false)`，
-            // 规避 eframe/egui 0.36 在 Windows 上 `with_visible` 偶发不生效的情况。
-            cc.egui_ctx
-                .send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            // 常驻窗口方案（docs/cloak-launcher-2026-12-07.md §4.3）：不再发
+            // 运行期 `Visible(false)`——窗口自首帧起一直 `WS_VISIBLE`，显隐唯一
+            // 开关是 DWM cloak（首帧 ui 内先 cloak 再一次性 SW_SHOWNOACTIVATE）。
+            // `with_visible(false)` 保留：它只决定「创建时不激活、不抢焦点」。
+            //
+            // P1 快速路径（§4.1 / §6.3）：`FastCtx` 与热键线程、UI 线程共持——
+            // 热键线程读就绪帧/目标尺寸并直接 cloak off，UI 线程只写这些原子量。
+            let panel_open = Arc::new(AtomicBool::new(false));
+            let fast = FastCtx::new(Arc::clone(&panel_open));
             let hotkey = HotkeyThread::spawn(
                 cc.egui_ctx.clone(),
                 settings.hotkey_mods,
                 settings.hotkey_vk,
+                Arc::clone(&fast),
             );
             // 系统托盘（设计稿 10C：常驻图标 + 左键 toggle + 右键原生菜单 +
             // 唯一退出入口；失败线程内降级，不影响面板）。click_flag = Toggle
@@ -147,7 +154,6 @@ fn main() -> eframe::Result {
             // 强制重绘一次——自愈「GL surface 在原生拖拽/缩放模态循环内
             // present 失败遗留的空白表面」（循环内无输入事件时 egui 不会自行
             // 重绘，空白会一直停留）。隐藏期间（panel_open=false）零唤醒。
-            let panel_open = Arc::new(AtomicBool::new(false));
             {
                 let ctx = cc.egui_ctx.clone();
                 let open = Arc::clone(&panel_open);
@@ -168,7 +174,9 @@ fn main() -> eframe::Result {
             // 扩展环境（DD_WEBSEARCH_ENGINES），面板「网络搜索」按配置渲染。
             let engines_env = settings.search_engines_env();
             let disabled = settings.disabled_extensions.clone();
-            let ext_settings = settings.ext_settings.clone();
+            // 2026-12-08 索引范围：冷启动也走覆盖副本，否则 sidecar 读不到
+            // DD_EXT_CFG_INDEX_SCOPE，范围设置要等首次重聚合才生效。
+            let ext_settings = settings.ext_settings_with_index_scope();
             let (agg_tx, agg_rx) = mpsc::channel();
             spawn_aggregation(
                 agg_tx,
@@ -187,6 +195,7 @@ fn main() -> eframe::Result {
                 cache,
                 settings,
                 panel_open,
+                fast,
             );
             // §5.1：装载使用频次（usage.json → pool.usage → Root 排序快照）。
             // 保持 PaletteApp::new 纯注入（8 参数不变），文件系统副作用在此显式装配。
@@ -202,6 +211,11 @@ fn main() -> eframe::Result {
             // §5.2：启动时检查更新（settings.check_updates，默认关；结果落地为
             // toast——面板隐藏期间暂存，下次唤起可见）。
             app.maybe_autostart_update_check();
+            // 常驻窗口方案（§4.3 缺口 A2）：现有代码没有任何启动期 hide()，
+            // 不补这一步「就绪帧」恒为空、首次唤起永远走 fallback，且启动窗口
+            // 尺寸是 viewport 默认值。在聚合已 kicked off 之后按记忆/基准尺寸
+            // 预约一帧就绪帧（窗口仍在屏幕外）。
+            app.prime_ready_frame(&cc.egui_ctx);
             Ok(Box::new(app))
         }),
     )

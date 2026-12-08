@@ -66,6 +66,7 @@
 - API：`SetProcessWorkingSetSizeEx(GetCurrentProcess(), usize::MAX, usize::MAX, 0)`（等价旧 API `SetProcessWorkingSetSize(-1,-1)` 的 EmptyWorkingSet 语义；见 `crates/dd-gui/src/platform.rs` 约 :16-21；windows-sys 补 `Win32_System_Memory` feature；非 Windows 空实现）。
 - 语义（诚实记档）：OS 常规提示——页移出工作集、按需软故障回（µs 级），**私有提交不变**；收益是后台物理内存占用与 Task Manager 数字的真实下降。
 - 与既有机制无冲突：挂在隐藏期既有 tick 内，不新增唤醒源；唤醒首帧软故障不可感。
+- **2026-12-07 常驻窗口（cloak）适配**：窗口不再 `ShowWindow(SW_HIDE)`，显隐唯一开关是 `DWMWA_CLOAK`；`hide()` 会**预约就绪帧绘制**，`trim_working_set()` 只在这次「隐藏收尾帧」执行（`app/mod.rs` 隐藏分支）。**P1 快速路径（同日）后**：隐藏期每个被唤醒的帧都会重画就绪帧（不能早返回，否则 eframe 的空 present 会换掉 DWM 里的就绪帧），因此 `icon_cache.clear()` 改为**每张隐藏帧画完立即执行**（下一帧从落盘 PNG 惰性重解码），工作集修剪仍只做一次。隐藏稳态 = 15s 一次 warm tick + 偶尔聚合帧，内存口径不变。
 
 ### 4.3 M2 — 字体栈 mmap 化（唯一动私有提交的措施）
 
@@ -75,7 +76,7 @@
 
 ### 4.4 M3 — 图标纹理缓存 hide 清空
 
-- `hide()` 中 `icon_cache.clear()`（`app/mod.rs` 约 :619；全部 TextureHandle drop → egui 释放纹理）；`icon_failed` 负缓存保留（防失败重试刷屏的原语义不变）。
+- 落点：隐藏期每张被唤醒的帧（2026-12-07 P1 起为 `app/mod.rs` 隐藏分支，`draw_panel` + `mark_ready_frame` 之后立即执行；`trim_working_set()` 仍只在 `hide()` 收尾帧）。全部纹理 drop → egui 释放纹理。
 - 重现代价：下次唤起仅对可见行（≤13 个）读盘 PNG + 解码 + 上传，合计 <10ms 且惰性；apps 图标抽取落盘缓存原样复用，不重新抽取。
 
 ### 4.5 M4 — nucleo Matcher 复用（测量驱动，已判定不做）

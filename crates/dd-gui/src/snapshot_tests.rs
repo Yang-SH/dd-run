@@ -121,6 +121,7 @@ fn snapshot_app_with(
         None,
         settings,
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        crate::fast_path::FastCtx::new(Arc::new(std::sync::atomic::AtomicBool::new(false))),
     );
     // 构造点 visible = false（等热键唤起）——快照要画首屏，显式置真。
     // 直构不触 main.rs 的窗口显现链路（Show 队列等），仅应用态布尔。
@@ -158,6 +159,7 @@ fn snapshot_app_loading(theme: ThemePref) -> crate::app::PaletteApp {
         None,
         settings,
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        crate::fast_path::FastCtx::new(Arc::new(std::sync::atomic::AtomicBool::new(false))),
     );
     app.window.visible = true;
     app.pool.aggregating = true;

@@ -1,0 +1,3 @@
+time,fast_path_hit,fast_us_median,fast_us_all,paint_ms_median,paint_ms_all,blank_frames,cpu_seconds,cpu_delta,ws_mb,priv_mb
+2026-12-07 16:58:19,5/5,2395,5293;1897;2395;1799;2606,40,46;40;38;32;40,1,60,0.109,104,99
+2026-12-07 17:02:02,5/5,1923,1923;2085;1841;1865;2189,43,51;65;38;43;36,0,60,0.141,18,106

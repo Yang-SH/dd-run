@@ -575,11 +575,22 @@ impl PaletteApp {
         }
 
         // 按 section 分组（借用形式：section 借自项的 String，项借用 items）
+        //
+        // 例外——有查询时**不分组**（2026-12-07）：内联文件行与命令行同榜排序，
+        // 按 section 收拢会把同 section 的行重新聚到一起，混排随即失效；而「文件
+        // 行没到时有标题、到了标题又消失」也会让列表跳一下。故非空查询一律扁平
+        // 渲染：一份按相关性排好的结果，行右侧类别徽标（应用/命令/网页/文件…）
+        // 承担来源标识；分组标题只留给空查询的首屏启动器。
+        let flat = !query_empty;
         let mut groups: Vec<(&str, Vec<(usize, &PanelItem)>)> = Vec::new();
-        for (idx, item) in &items {
-            match groups.iter_mut().find(|(s, _)| *s == item.section.as_str()) {
-                Some((_, list)) => list.push((*idx, *item)),
-                None => groups.push((item.section.as_str(), vec![(*idx, *item)])),
+        if flat {
+            groups.push(("", items.clone()));
+        } else {
+            for (idx, item) in &items {
+                match groups.iter_mut().find(|(s, _)| *s == item.section.as_str()) {
+                    Some((_, list)) => list.push((*idx, *item)),
+                    None => groups.push((item.section.as_str(), vec![(*idx, *item)])),
+                }
             }
         }
 

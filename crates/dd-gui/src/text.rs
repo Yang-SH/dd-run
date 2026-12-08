@@ -735,6 +735,81 @@ const I18N: &[(&str, &str, &str)] = &[
         "在文件搜索页查看完整结果（Ctrl+F）",
         "Open the file search page for all results (Ctrl+F)",
     ),
+    (
+        "inline.search_failed",
+        "文件搜索没有响应",
+        "File search didn't respond",
+    ),
+    (
+        "inline.search_failed_desc",
+        "按 Enter 重试，或按 Ctrl+F 打开文件搜索页",
+        "Press Enter to retry, or Ctrl+F for the file search page",
+    ),
+    ("section.files", "文件", "Files"),
+    // ── 设置页 · 索引范围（2026-12-08）──
+    // 四档 = 内置索引扫哪里；Everything 可用时范围不影响结果（只在回落时生效）。
+    ("set.search.index.name", "索引范围", "Index scope"),
+    (
+        "set.search.index.desc",
+        "内置索引在 Everything 不可用时使用；全盘档跳过系统目录，受 3 万条全局上限，可能只覆盖部分目录。",
+        "Used when Everything is unavailable; the all-drives option skips system folders and shares a 30,000-entry global cap, so coverage may be partial.",
+    ),
+    (
+        "set.search.index.scope.default",
+        "默认（桌面 / 文档 / 下载）",
+        "Default (Desktop / Documents / Downloads)",
+    ),
+    (
+        "set.search.index.scope.home",
+        "用户目录",
+        "User profile",
+    ),
+    (
+        "set.search.index.scope.all_fixed",
+        "所有本地固定盘",
+        "All local fixed drives",
+    ),
+    (
+        "set.search.index.scope.custom",
+        "自定义目录",
+        "Custom folders",
+    ),
+    (
+        "set.search.index.roots_hint",
+        "例如 C:\\Work; D:\\Projects",
+        "e.g. C:\\Work; D:\\Projects",
+    ),
+    (
+        "set.search.index.roots_note",
+        "不存在 / 非目录 / 不可读的目录会被忽略；全部无效时回落默认。",
+        "Missing, non-folder or unreadable folders are ignored; if none are usable, the default scope is used.",
+    ),
+    ("set.search.index.apply", "应用", "Apply"),
+    (
+        "set.search.index.pending",
+        "点击应用后生效",
+        "Apply to take effect",
+    ),
+    (
+        "set.search.index.roots_err.empty",
+        "请输入至少一个目录",
+        "Enter at least one folder",
+    ),
+    (
+        "set.search.index.roots_err.not_absolute",
+        "仅支持绝对路径，例如 C:\\Work",
+        "Use absolute paths, e.g. C:\\Work",
+    ),
+    (
+        "set.search.index.roots_err.unc",
+        "不支持网络路径",
+        "Network paths are not supported",
+    ),
+    (
+        "set.search.index.roots_err.too_many",
+        "最多 16 个目录",
+        "Up to 16 folders",
+    ),
     // ── 设置页 · 扩展管理 ──
     ("set.ext.name", "扩展管理", "Extensions"),
     (

@@ -1480,3 +1480,269 @@ fn n18_snippets_parse_clamp_and_export_roundtrip() {
         "随导出迁移"
     );
 }
+
+// ── 索引范围（2026-12-08，search settings v1.4）────────────────────────────
+//
+// 本组只覆盖宿主侧纯逻辑（枚举 / 自定义根校验）；`Settings` 字段与
+// `ext_settings_with_index_scope` 的用例随持久化步骤补入。
+
+#[test]
+fn index_scope_parse_and_default() {
+    assert_eq!(IndexScope::default(), IndexScope::Default, "默认档");
+    assert_eq!(IndexScope::ALL.len(), 4, "四档");
+    assert_eq!(
+        IndexScope::ALL.map(IndexScope::as_str),
+        ["default", "home", "all_fixed", "custom"],
+        "持久化值稳定（sidecar 按此解析）"
+    );
+    for scope in IndexScope::ALL {
+        assert_eq!(
+            IndexScope::parse(scope.as_str()),
+            Some(scope),
+            "{} 往返",
+            scope.as_str()
+        );
+        assert!(
+            scope.name_key().starts_with("set.search.index.scope."),
+            "{} 文案键前缀",
+            scope.as_str()
+        );
+    }
+    // 大小写 / 首尾空白等价（手改 config.json 容错）
+    assert_eq!(IndexScope::parse(" HOME "), Some(IndexScope::Home));
+    assert_eq!(IndexScope::parse(" All_Fixed "), Some(IndexScope::AllFixed));
+    // 未知值 / 空串 → None（调用方回落 Default）
+    assert_eq!(IndexScope::parse("drives"), None);
+    assert_eq!(IndexScope::parse(""), None);
+
+    // Settings 层：缺字段 / 类型损坏 / 未知值 → 默认档（旧配置零迁移）
+    assert_eq!(Settings::default().index_scope, IndexScope::Default);
+    let empty = Settings::parse_json("{}");
+    assert_eq!(empty.index_scope, IndexScope::Default);
+    assert!(empty.index_roots.is_empty());
+    assert_eq!(
+        Settings::parse_json(r#"{"index_scope": 42}"#).index_scope,
+        IndexScope::Default,
+        "类型损坏回落默认"
+    );
+    assert_eq!(
+        Settings::parse_json(r#"{"index_scope": "drives"}"#).index_scope,
+        IndexScope::Default,
+        "未知值回落默认"
+    );
+    // 四档往返（含大小写变体）
+    for raw in ["home", "HOME", " All_Fixed ", "custom"] {
+        let json = format!(r#"{{"index_scope": "{raw}"}}"#);
+        let parsed = Settings::parse_json(&json);
+        assert_eq!(
+            Settings::parse_json(&parsed.to_json_string()).index_scope,
+            parsed.index_scope,
+            "{raw} 写盘后往返一致"
+        );
+    }
+}
+
+#[test]
+fn index_roots_roundtrip_and_compat() {
+    // 数组往返（顺序保持：设置页回显按首次出现顺序）
+    let s = Settings {
+        index_scope: IndexScope::Custom,
+        index_roots: vec!["C:\\Work".to_string(), "D:\\Projects".to_string()],
+        ..Settings::default()
+    };
+    let parsed = Settings::parse_json(&s.to_json_string());
+    assert_eq!(parsed.index_scope, IndexScope::Custom);
+    assert_eq!(parsed.index_roots, s.index_roots);
+    // 导入导出迁移（N5 备份 = to_json_string 减去机器态）
+    let imported =
+        Settings::import_backup(&s.export_backup(), &Settings::default()).expect("合法备份");
+    assert_eq!(imported.index_scope, IndexScope::Custom, "备份保留范围");
+    assert_eq!(imported.index_roots, s.index_roots, "备份保留自定义根");
+    // trim / 去空串 / 非字符串项跳过
+    let parsed = Settings::parse_json(
+        r#"{"index_roots": ["  C:\\Work  ", "", "   ", 42, null, "D:\\Projects"]}"#,
+    );
+    assert_eq!(
+        parsed.index_roots,
+        vec!["C:\\Work".to_string(), "D:\\Projects".to_string()]
+    );
+    // 导入膨胀 clamp 到 16（只截断，不校验绝对路径——校验在 UI / sidecar）
+    let many: Vec<String> = (0..40).map(|i| format!("\"C:\\\\Root{i}\"")).collect();
+    let json = format!(r#"{{"index_roots": [{}]}}"#, many.join(","));
+    let parsed = Settings::parse_json(&json);
+    assert_eq!(parsed.index_roots.len(), MAX_INDEX_ROOTS, "上限 16");
+    assert_eq!(parsed.index_roots[0], "C:\\Root0", "保留前 16 项");
+    // 类型损坏 → 空数组（不阻断启动）
+    assert!(Settings::parse_json(r#"{"index_roots": "C:\\Work"}"#)
+        .index_roots
+        .is_empty());
+}
+
+#[test]
+fn ext_settings_with_index_scope_overrides() {
+    // 默认档：仍显式下发 scope，roots 置空（避免旧自定义根残留）
+    let s = Settings::default();
+    let cfg = s.ext_settings_with_index_scope();
+    let entry = cfg
+        .get("com.ddrun.filesearch")
+        .expect("始终下发文件搜索配置");
+    assert_eq!(
+        entry.get("INDEX_SCOPE").map(String::as_str),
+        Some("default")
+    );
+    assert_eq!(entry.get("INDEX_ROOTS").map(String::as_str), Some(""));
+    assert!(s.ext_settings.is_empty(), "不写回持久化 ext_settings");
+
+    // Custom：roots 以 `;` 连接
+    let s = Settings {
+        index_scope: IndexScope::Custom,
+        index_roots: vec!["C:\\Work".to_string(), "D:\\Projects".to_string()],
+        ..Settings::default()
+    };
+    let cfg = s.ext_settings_with_index_scope();
+    assert_eq!(
+        cfg["com.ddrun.filesearch"]["INDEX_ROOTS"].as_str(),
+        "C:\\Work;D:\\Projects"
+    );
+
+    // 非 Custom 档同样发空 roots（切档后旧自定义根不得生效）
+    for scope in [IndexScope::Home, IndexScope::AllFixed] {
+        let s = Settings {
+            index_scope: scope,
+            index_roots: vec!["C:\\Stale".to_string()],
+            ..Settings::default()
+        };
+        let cfg = s.ext_settings_with_index_scope();
+        let entry = &cfg["com.ddrun.filesearch"];
+        assert_eq!(entry["INDEX_SCOPE"].as_str(), scope.as_str());
+        assert_eq!(
+            entry["INDEX_ROOTS"].as_str(),
+            "",
+            "{} 档 roots 为空",
+            scope.as_str()
+        );
+        assert_eq!(
+            s.index_roots,
+            vec!["C:\\Stale".to_string()],
+            "持久化根不清空，便于切回 Custom"
+        );
+    }
+
+    // 用户手改 ext_settings 的大小写变体被清除，只留 canonical 两键
+    let mut ext_settings = BTreeMap::new();
+    let mut user_entry = BTreeMap::new();
+    user_entry.insert("index_scope".to_string(), "home".to_string());
+    user_entry.insert("Index_Roots".to_string(), "Z:\\Hijack".to_string());
+    user_entry.insert("OTHER_KEY".to_string(), "keep".to_string());
+    ext_settings.insert("com.ddrun.filesearch".to_string(), user_entry);
+    let s = Settings {
+        ext_settings,
+        ..Settings::default()
+    };
+    let cfg = s.ext_settings_with_index_scope();
+    let entry = &cfg["com.ddrun.filesearch"];
+    assert_eq!(entry.get("index_scope"), None, "小写变体被清除");
+    assert_eq!(entry.get("Index_Roots"), None, "混合大小写变体被清除");
+    assert_eq!(entry["INDEX_SCOPE"].as_str(), "default");
+    assert_eq!(entry["INDEX_ROOTS"].as_str(), "");
+    assert_eq!(entry["OTHER_KEY"].as_str(), "keep", "其它用户配置原样保留");
+    // 原 ext_settings 不被就地修改
+    assert_eq!(
+        s.ext_settings["com.ddrun.filesearch"]["index_scope"],
+        "home"
+    );
+}
+
+#[test]
+fn index_roots_error_keys_are_stable() {
+    // 文案键随卡片一起被 `text::t` 消费；改键名会让设置页出现裸键。
+    for (err, key) in [
+        (IndexRootsError::Empty, "set.search.index.roots_err.empty"),
+        (
+            IndexRootsError::NotAbsolute,
+            "set.search.index.roots_err.not_absolute",
+        ),
+        (IndexRootsError::Unc, "set.search.index.roots_err.unc"),
+        (
+            IndexRootsError::TooMany,
+            "set.search.index.roots_err.too_many",
+        ),
+    ] {
+        assert_eq!(err.text_key(), key);
+    }
+}
+
+#[test]
+fn parse_index_roots_rejects_empty_relative_and_unc() {
+    assert_eq!(parse_index_roots(""), Err(IndexRootsError::Empty));
+    assert_eq!(
+        parse_index_roots("  ;  ; "),
+        Err(IndexRootsError::Empty),
+        "全空项"
+    );
+    assert_eq!(
+        parse_index_roots("Work; D:\\Projects"),
+        Err(IndexRootsError::NotAbsolute),
+        "相对路径（裸目录名）"
+    );
+    assert_eq!(
+        parse_index_roots("C:\\Work; Projects"),
+        Err(IndexRootsError::NotAbsolute),
+        "混入相对路径即整体拒绝"
+    );
+    assert_eq!(
+        parse_index_roots("\\\\server\\share"),
+        Err(IndexRootsError::Unc),
+        "UNC"
+    );
+    assert_eq!(
+        parse_index_roots("C:\\Work; //server/share"),
+        Err(IndexRootsError::Unc),
+        "正斜杠 UNC"
+    );
+    assert_eq!(
+        parse_index_roots("%USERPROFILE%\\Work"),
+        Err(IndexRootsError::NotAbsolute),
+        "不做环境变量展开"
+    );
+}
+
+#[test]
+fn parse_index_roots_caps_at_limit() {
+    // 只构造「相对路径」之外的数量错误不可能（相对路径先报 NotAbsolute），
+    // 因此在 Windows 上用 17 个盘符式绝对路径验证上限。
+    #[cfg(windows)]
+    {
+        let raw: Vec<String> = (0..=MAX_INDEX_ROOTS)
+            .map(|i| format!("C:\\Root{i}"))
+            .collect();
+        assert_eq!(
+            parse_index_roots(&raw.join(";")),
+            Err(IndexRootsError::TooMany),
+            "上限 {MAX_INDEX_ROOTS}"
+        );
+        let ok: Vec<String> = (0..MAX_INDEX_ROOTS)
+            .map(|i| format!("C:\\Root{i}"))
+            .collect();
+        assert_eq!(
+            parse_index_roots(&ok.join(";")).map(|v| v.len()),
+            Ok(MAX_INDEX_ROOTS),
+            "正好 {MAX_INDEX_ROOTS} 项可用"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn parse_index_roots_trims_dedupes_and_keeps_order() {
+    let raw = "  C:\\Work ; C:/Work ; c:\\work\\ ;D:\\Projects; D:\\Projects  ";
+    let roots = parse_index_roots(raw).expect("合法输入");
+    assert_eq!(
+        roots,
+        vec!["C:\\Work".to_string(), "D:\\Projects".to_string()],
+        "trim + 大小写/斜杠/尾分隔符归一后去重，保留首次出现顺序（供回显）"
+    );
+    // 纯根（盘符根）去尾分隔符后仍是独立项，不与同盘子目录混淆
+    let roots = parse_index_roots("C:\\; C:\\Work").expect("合法输入");
+    assert_eq!(roots, vec!["C:\\".to_string(), "C:\\Work".to_string()]);
+}

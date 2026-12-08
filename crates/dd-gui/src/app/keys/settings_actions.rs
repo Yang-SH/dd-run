@@ -205,6 +205,11 @@ impl PaletteApp {
             self.apply_lang(imported.lang);
         }
         self.draft.settings = imported;
+        // 2026-12-08 索引范围：整体赋值后同步下拉待应用值与输入缓冲
+        // （范围/根属自增字段，随赋值生效；UI 状态不会自动跟随）。
+        self.draft.index_scope_ui = self.draft.settings.index_scope;
+        self.draft.index_roots_buf = self.draft.settings.index_roots.join("; ");
+        self.draft.index_roots_err = None;
         // warm 容量：走 apply_warm_capacity 的驱逐口径（缩容立即回落 stub）。
         for victim in self
             .pool
@@ -789,6 +794,58 @@ impl PaletteApp {
         ctx.request_repaint();
     }
 
+    /// 设置页改「索引范围」（2026-12-08）：落盘 + 池快照注入 + 驱逐 sidecar +
+    /// 脏标记。预设档传 `Vec::new()`；Custom 传已校验的绝对路径。
+    ///
+    /// 变化经 `scope_sig` 使缓存未命中，新 sidecar 首次查询即重建索引；
+    /// 离开设置页的既有 `engines_dirty` 收口负责真正重聚合。
+    pub(crate) fn apply_index_scope(
+        &mut self,
+        ctx: &egui::Context,
+        scope: crate::settings::IndexScope,
+        roots: Vec<String>,
+    ) {
+        let root_count = roots.len();
+        let roots_changed = scope == crate::settings::IndexScope::Custom
+            && self.draft.settings.index_roots != roots;
+        if self.draft.settings.index_scope == scope && !roots_changed {
+            self.draft.index_scope_ui = scope;
+            return;
+        }
+        self.draft.settings.index_scope = scope;
+        if scope == crate::settings::IndexScope::Custom {
+            self.draft.settings.index_roots = roots;
+            self.draft.index_roots_buf = self.draft.settings.index_roots.join("; ");
+        }
+        self.draft.index_scope_ui = scope;
+        self.draft.index_roots_err = None;
+        self.mark_filesearch_runtime_changed(ctx);
+        log::debug!(
+            "[dd-gui] 索引范围变更：scope={} roots={}（离开设置页后重建）",
+            scope.as_str(),
+            root_count
+        );
+    }
+
+    /// 文件搜索运行期配置变更的公共尾部：池快照注入 → 驱逐 warm → 清内联 →
+    /// 落盘 → 置脏。Everything 开关方案实施时同样复用本函数。
+    fn mark_filesearch_runtime_changed(&mut self, ctx: &egui::Context) {
+        self.inject_filesearch_index_on_pool();
+        self.evict_warm(crate::app::FILE_SEARCH_EXT_ID);
+        self.pool.inline_files.reset_for_aggregation();
+        self.view.stack.root_mut().list.clear_inline_items();
+        self.save_settings_with_feedback();
+        self.draft.engines_dirty = true;
+        ctx.request_repaint();
+    }
+
+    /// 把当前索引范围写进池内清单快照；Meta / Full 覆盖 `pool.exts` 后都要补
+    /// 一次，否则 warm 复热会回到扫描时的旧范围。
+    pub(crate) fn inject_filesearch_index_on_pool(&mut self) {
+        let cfg = self.draft.settings.ext_settings_with_index_scope();
+        crate::aggregator::inject_ext_settings(&mut self.pool.exts, &cfg);
+    }
+
     /// 设置页搜索引擎变更（勾选预设/添加/删除自定义，2026-09-05）：
     /// 立即持久化 + 置脏标记；**离开设置页时**由 `ui()` 的 size-diff 收口点
     /// 消费并全量重聚合（websearch 进程须以新环境变量重启才能生效）。
@@ -823,7 +880,9 @@ impl PaletteApp {
             self.draft.settings.search_engines_env(),
             self.draft.settings.disabled_extensions.clone(),
             self.view.lang_effective,
-            self.draft.settings.ext_settings.clone(),
+            // 2026-12-08 索引范围：重聚合同样下发覆盖副本（含 INDEX_SCOPE /
+            // INDEX_ROOTS），否则新 sidecar 会回到旧范围。
+            self.draft.settings.ext_settings_with_index_scope(),
         );
         self.pool.aggregate_rx = Some(rx);
         self.pool.aggregating = true;
