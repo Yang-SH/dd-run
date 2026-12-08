@@ -1,6 +1,6 @@
 # 搜索设置「索引范围」实施方案
 
-> **状态**：已实施（§8 第 1–6 步完成；真机扫描四档已用 sidecar 实测并修掉一个 `all_fixed` 枚举缺陷，见 §11.7；金图待 CI 重生成、应用内点选走查未做）｜ **版本**：v1.6 ｜ **最后更新**：2026-12-08
+> **状态**：已实施并验证（§8 第 1–6 步完成；真机扫描 + 应用内 UI 四档走查均通过，§9 十项中九项已勾，仅金图待 CI 正典重生成）｜ **版本**：v1.7 ｜ **最后更新**：2026-12-08
 > **关联**：[search-file.md](./search-file.md) · [search.md](./search.md) · [file-search-everything-switch-plan-2026-12-07.md](./file-search-everything-switch-plan-2026-12-07.md) · [file-search-local-index-plan-2026-12-03.md](./file-search-local-index-plan-2026-12-03.md)
 
 **结论**：在搜索设置中新增「索引范围」卡，提供 **默认（桌面 / 文档 / 下载）/ 用户目录 / 所有本地固定盘 / 自定义目录** 四档；自定义目录用分号分隔的绝对路径文本框录入。设置持久化到 `Settings`，经**既有 `ext_settings` 通道**注入 `DD_EXT_CFG_INDEX_SCOPE` / `DD_EXT_CFG_INDEX_ROOTS`，sidecar 在 `search_index::config_from_pairs_impl` 中解析；范围变化经既有 `scope_sig` 使缓存未命中并重建，**零新增宿主注入环境变量通道、零协议 / 清单 / 依赖改动、配置 schema 不升级**。
@@ -1189,16 +1189,16 @@ $env:UPDATE_SNAPSHOTS=1; cargo test -p dd-gui --lib snapshot_settings_search -- 
 
 ## 9. 完成判定
 
-- [ ] 设置页出现「索引范围」卡，四档可选；中英文案完整。
-- [ ] 默认档与旧版行为逐位一致（未显式设置 `DDRUN_INDEX_ROOTS` 时）；旧 `config.json` 缺字段零迁移。
-- [ ] 用户目录 / 所有固定盘 / 自定义均能生效；自定义格式校验、存在性过滤、全部无效回落默认均符合 §3.4.1。
-- [ ] `AllFixed` 固定盘按盘符升序；系统目录被跳过；全局 3 万条下的「可能只覆盖部分盘」有可见文案，不承诺每盘完整。
-- [ ] 范围变化后缓存不命中并重建；不返回旧范围结果。
-- [ ] Meta/Full 后池快照仍是新范围；复热不回旧范围。
-- [ ] Everything 开关与索引范围互不覆盖；两种组合行为符合 §3.7。
-- [ ] 导入/恢复/重启保持范围与自定义路径。
-- [ ] `cargo fmt` / `clippy -D warnings` / 全量测试 / 金图通过。
-- [ ] 文档与 INDEX 回写完成，`docscan` 无新增失效链接与行数漂移。
+- [x] 设置页出现「索引范围」卡，四档可选；中英文案完整。（UIA 树实测：卡内标题/说明/下拉/四选项俱全；文案键各有中英两份）
+- [x] 默认档与旧版行为逐位一致（未显式设置 `DDRUN_INDEX_ROOTS` 时）；旧 `config.json` 缺字段零迁移。（第 3 轮默认档 469 / 95，与修复前基线一致；缺字段由 `index_scope_parse_and_default` 覆盖）
+- [x] 用户目录 / 所有固定盘 / 自定义均能生效；自定义格式校验、存在性过滤、全部无效回落默认均符合 §3.4.1。（三档 entries 各异且签名互不相同；校验 / 过滤 / 回落由 `parse_index_roots`、`retain_readable_roots`、`config_from_pairs_*` 单测覆盖；UI 报错行只验了文案键，未目视）
+- [x] `AllFixed` 固定盘按盘符升序；系统目录被跳过；全局 3 万条下的「可能只覆盖部分盘」有可见文案，不承诺每盘完整。（`mask=0x54 命中=3`；排 `none` 对照 30 000 截断 vs 带排除 29 022 未截断，证明跳过生效；文案在卡描述内）
+- [x] 范围变化后缓存不命中并重建；不返回旧范围结果。（四档实测各得独立 `scope_sig`；日志 `索引范围变更：scope=…（离开设置页后重建）`）
+- [x] Meta/Full 后池快照仍是新范围；复热不回旧范围。（`apply_aggregate_meta` / `apply_aggregate_full` 赋值后补 `inject_filesearch_index_on_pool`，单测覆盖；走查期间多次重聚合未回旧范围）
+- [x] Everything 开关与索引范围互不覆盖；两种组合行为符合 §3.7。（Everything 运行态下 `all_fixed` 仍 29 022，两侧环境变量各走各的前缀）
+- [x] 导入/恢复/重启保持范围与自定义路径。（`index_scope_roundtrip_custom` / 备份保留用例；宿主重启后下拉仍显示 `所有本地固定盘`、`config.json` 保留）
+- [ ] `cargo fmt` / `clippy -D warnings` / 全量测试 / 金图通过。——前三项绿（`dd-ext` 155 / `dd-gui` 509 / clippy 零告警 / fmt 干净），**金图仍待 CI 正典重生成**
+- [x] 文档与 INDEX 回写完成，`docscan` 无新增失效链接与行数漂移。（`links OK / counts OK / paths OK / anchors OK`）
 
 ---
 
@@ -1355,7 +1355,7 @@ $env:UPDATE_SNAPSHOTS=1; cargo test -p dd-gui --lib snapshot_settings_search -- 
 1. **金图 `settings_search.png` 未回写**：`snapshot_settings.rs` 模块文档明写「现行金图 = CI runner 重生成正典，本地 opt-in 比对自此失配」；实测未改动的 `settings_general` 本地对比也失配 27,092 px（`settings_search` 95,801 px），证实是环境漂移。**不得本地 `UPDATE_SNAPSHOTS=1`**（会把正典换成非正典渲染），必须由 CI 正典流程重生成。本地渲染 `.new.png` 已人工核对布局（下拉与标题基线对齐、三行中文说明未裁切），产物已删。
 2. **应用内四档走查**（§6.3 / §9）：**已按真实 UI 点击完成**（2026-12-08，见 §11.7 第 3 轮表；自定义档的输入框一步改用等价配置注入）。
 
-3. **§9 完成判定**未全勾：除上述两项外其余条目已在门禁或冒烟中覆盖。
+3. **§9 完成判定**：十项中九项已勾（依据逐条附在各条后），唯一未勾是「金图通过」，即第 1 条。
 
 #### 本轮文档回写
 
