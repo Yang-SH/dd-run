@@ -1197,7 +1197,7 @@ $env:UPDATE_SNAPSHOTS=1; cargo test -p dd-gui --lib snapshot_settings_search -- 
 - [x] Meta/Full 后池快照仍是新范围；复热不回旧范围。（`apply_aggregate_meta` / `apply_aggregate_full` 赋值后补 `inject_filesearch_index_on_pool`，单测覆盖；走查期间多次重聚合未回旧范围）
 - [x] Everything 开关与索引范围互不覆盖；两种组合行为符合 §3.7。（Everything 运行态下 `all_fixed` 仍 29 022，两侧环境变量各走各的前缀）
 - [x] 导入/恢复/重启保持范围与自定义路径。（`index_scope_roundtrip_custom` / 备份保留用例；宿主重启后下拉仍显示 `所有本地固定盘`、`config.json` 保留）
-- [ ] `cargo fmt` / `clippy -D warnings` / 全量测试 / 金图通过。——前三项绿（`dd-ext` 155 / `dd-gui` 509 / clippy 零告警 / fmt 干净），**金图仍待 CI 正典重生成**
+- [ ] `cargo fmt` / `clippy -D warnings` / 全量测试 / 金图通过。——前三项绿（`dd-ext` 155 / `dd-gui` **513**（2026-12-08 两笔修复 + 复核补丁后计数；原 509）/ clippy 零告警 / fmt 干净），**金图仍待 CI 正典重生成**
 - [x] 文档与 INDEX 回写完成，`docscan` 无新增失效链接与行数漂移。（`links OK / counts OK / paths OK / anchors OK`）
 
 ---
