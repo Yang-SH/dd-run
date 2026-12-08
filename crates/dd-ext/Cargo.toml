@@ -53,6 +53,10 @@ windows-sys = { version = "0.61", features = [
     # N16：OpenProcess / QueryFullProcessImageNameW（窗口进程名提取，windows.rs）
     "Win32_System_Threading",
     "Win32_System_LibraryLoader",
+    # CI 诊断（临时）：SetUnhandledExceptionFilter 定位 0xc0000005 的出错模块
+    "Win32_System_Diagnostics_Debug",
+    # EXCEPTION_POINTERS 等类型在 windows-sys 里被 Win32_System_Kernel 二次门控
+    "Win32_System_Kernel",
     # N16：DwmGetWindowAttribute / DWMWA_CLOAKED（UWP 幽灵窗口过滤，windows.rs）
     "Win32_Graphics_Dwm",
 ] }

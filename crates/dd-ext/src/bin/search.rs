@@ -1929,6 +1929,86 @@ mod tests {
     use super::*;
     use dd_protocol::model::Sender;
 
+    /// CI 诊断（临时）：挂 `AddVectoredExceptionHandler`（**首轮**向量化异常处理），
+    /// 把致命异常（`0xc0000005` AV / 栈溢出 / 堆损坏 / 快速失败）的**模块 + 地址**
+    /// 追加进 `%TEMP%\ddrun-av-probe.txt` 并打到 stderr。
+    ///
+    /// 背景：windows-gnu job 的 core 步里本二进制稳定 `0xc0000005` 退出（整仓跑必现、
+    /// 单跑本二进制不现），但 WER LocalDumps 不产出 `.dmp`、Application 日志也无 1000/1001。
+    ///
+    /// **为什么不用 `SetUnhandledExceptionFilter`**：本机实测该 filter 在 Rust 进程里
+    /// 根本不触发（本地最小复现：`RaiseException(0xc0000005)` 与自定义码都直接退出，
+    /// 回调零调用）——Rust std 初始化时 `SetErrorMode(SEM_NOGPFAULTERRORBOX)`，按
+    /// Win32 文档这会让末级 filter 与 WER 一并跳过；VEH 是首轮、必然被调用，故改用它。
+    /// 定案后应删除本诊断（不留常驻测试）。
+    #[cfg(windows)]
+    #[test]
+    fn aaa_av_probe_installs_vectored_handler() {
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            AddVectoredExceptionHandler, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
+        };
+        use windows_sys::Win32::System::LibraryLoader::{
+            GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+            GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        };
+
+        // 只记「进程必死」的码：AV / 栈溢出 / 堆损坏 / fail-fast。其余（C++ 异常
+        // 0xe06d7363、调试断点等）是正常控制流，记了只会刷屏。
+        // `ExceptionCode` 在 windows-sys 里是 `i32`，故按有符号存常量。
+        const FATAL: [i32; 4] = [
+            0xc000_0005u32 as i32,
+            0xc000_00fdu32 as i32,
+            0xc000_0374u32 as i32,
+            0xc000_0409u32 as i32,
+        ];
+
+        unsafe extern "system" fn veh(info: *mut EXCEPTION_POINTERS) -> i32 {
+            if info.is_null() {
+                return EXCEPTION_CONTINUE_SEARCH;
+            }
+            let rec = (*info).ExceptionRecord;
+            if rec.is_null() {
+                return EXCEPTION_CONTINUE_SEARCH;
+            }
+            let code = (*rec).ExceptionCode;
+            if !FATAL.contains(&code) {
+                return EXCEPTION_CONTINUE_SEARCH;
+            }
+            let addr = (*rec).ExceptionAddress;
+            let mut text = format!("[av-probe] code=0x{code:08x} address={addr:p}\n");
+            let mut hmod = std::ptr::null_mut();
+            let ok = GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                    | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                addr as *const u16,
+                &mut hmod,
+            );
+            if ok != 0 {
+                let mut buf = [0u16; 1024];
+                let n = GetModuleFileNameW(hmod, buf.as_mut_ptr(), buf.len() as u32) as usize;
+                text.push_str(&format!(
+                    "module={}\n",
+                    String::from_utf16_lossy(&buf[..n.min(buf.len())])
+                ));
+            }
+            for (idx, arg) in (*rec).ExceptionInformation.iter().enumerate() {
+                if *arg != 0 {
+                    text.push_str(&format!("info[{idx}]=0x{arg:x}\n"));
+                }
+            }
+            let path = std::env::temp_dir().join("ddrun-av-probe.txt");
+            let mut all = std::fs::read_to_string(&path).unwrap_or_default();
+            all.push_str(&text);
+            let _ = std::fs::write(&path, all.as_bytes());
+            eprint!("{text}");
+            EXCEPTION_CONTINUE_SEARCH
+        }
+
+        // `1` = 首轮（先于调试器/SEH 搜索之外的其它 VEH）；返回非空表示挂上。
+        let handle = unsafe { AddVectoredExceptionHandler(1, Some(veh)) };
+        assert!(!handle.is_null(), "VEH 注册失败");
+    }
+
     /// 共享 [`PATH_INDEX`] 的用例串行锁（2026-09-19 修）。
     ///
     /// `path_index_evicts_beyond_capacity` 会注册 `PATH_INDEX_CAP + 20` 条路径，而
