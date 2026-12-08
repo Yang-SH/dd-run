@@ -14,6 +14,15 @@
    # 或等价的 cargo +stable-x86_64-pc-windows-gnu build
    ```
 
+4. **要跑真机 / 手动走查**时用 `cargo dev`（`cargo +stable-x86_64-pc-windows-gnu dev`），它构建 `dd-run` + `dd-ext-search` 之后把 sidecar 与清单同步进 `target/<profile>/extensions.d/`：
+
+   ```bash
+   cargo dev              # 构建 + 同步（默认动作）
+   cargo dev --no-build   # 只同步，不构建
+   ```
+
+   Cargo 没有构建后钩子，`build.rs` 只能看见上一轮产物，所以「构建完自动拷贝」被收进这个入口；纯 `cargo build` 不会动 `extensions.d`。sidecar 字节一变，信任台账里钉的哈希就失配，宿主首次拉起会判「待批准」——设置页「扩展」点一次允许即可（重新进入该栏会自动刷新判定）。
+
 
 ## 测试入口（与 CI 同一注册表）
 

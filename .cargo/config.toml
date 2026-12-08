@@ -26,3 +26,10 @@
 #    否则下载会经海外代理出口而极慢/卡死。
 #
 # 如需交叉编译产物 .exe（Linux/macOS 产出），改用 cargo-xwin（§8.3 备选路径）。
+
+[alias]
+# `cargo dev` = 构建宿主 + 文件搜索 sidecar，并把 sidecar 同步进
+# `target/<profile>/extensions.d/`（2026-12-08：`extensions.d` 副本此前不随
+# `cargo build` 更新，真机走查因此量到过修复前的二进制）。Cargo 无构建后钩子，
+# 故收进单一入口；纯 `cargo build` 仍是快速迭代路径（不碰 extensions.d）。
+dev = "run -q -p dd-dev --"

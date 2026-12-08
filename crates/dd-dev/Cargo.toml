@@ -1,0 +1,12 @@
+[package]
+name = "dd-dev"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "开发辅助 CLI（`cargo dev`）：构建宿主与文件搜索 sidecar，并把 sidecar 同步进 dev 的 extensions.d"
+publish = false
+
+[[bin]]
+name = "dd-dev"
+path = "src/main.rs"
