@@ -1,6 +1,6 @@
 # 搜索设置「索引范围」实施方案
 
-> **状态**：已实施并验证（§8 第 1–6 步完成；真机扫描 + 应用内 UI 四档走查均通过，§9 十项中九项已勾，仅金图待 CI 正典重生成）｜ **版本**：v1.7 ｜ **最后更新**：2026-12-08
+> **状态**：已实施并验证（§8 第 1–6 步完成；真机扫描 + 应用内 UI 四档走查均通过，§9 十项中九项已勾，仅金图待 CI 正典重生成）｜ **版本**：v1.8 ｜ **最后更新**：2026-12-08
 > **关联**：[search-file.md](./search-file.md) · [search.md](./search.md) · [file-search-everything-switch-plan-2026-12-07.md](./file-search-everything-switch-plan-2026-12-07.md) · [file-search-local-index-plan-2026-12-03.md](./file-search-local-index-plan-2026-12-03.md)
 
 **结论**：在搜索设置中新增「索引范围」卡，提供 **默认（桌面 / 文档 / 下载）/ 用户目录 / 所有本地固定盘 / 自定义目录** 四档；自定义目录用分号分隔的绝对路径文本框录入。设置持久化到 `Settings`，经**既有 `ext_settings` 通道**注入 `DD_EXT_CFG_INDEX_SCOPE` / `DD_EXT_CFG_INDEX_ROOTS`，sidecar 在 `search_index::config_from_pairs_impl` 中解析；范围变化经既有 `scope_sig` 使缓存未命中并重建，**零新增宿主注入环境变量通道、零协议 / 清单 / 依赖改动、配置 schema 不升级**。
@@ -1347,7 +1347,7 @@ $env:UPDATE_SNAPSHOTS=1; cargo test -p dd-gui --lib snapshot_settings_search -- 
 另两条本轮才暴露的事实：
 
 1. **`extensions.d` 里的 sidecar 副本不会随 `cargo build` 自动更新**。第一次应用内走查拿到 `469 / sig=0x1241511272c62cc1`，正是修复前二进制的产物；`target\debug\dd-ext-search.exe`（`B39CF6…`）与 `extensions.d\dd-ext-search.exe`（`306B5D…`）哈希不同，前者才是修复后的。**重建后必须手工覆盖副本**，否则真机数字会骗人。
-2. **设置页「扩展」的信任状态是进入页面时的快照**：替换 sidecar 后日志已报 `trust=Pending`、面板也已挂告警，但页面仍显示「随包 / 已批准」，不出现「允许 / 阻止」，只有重启宿主才刷新。属于 UI 刷新缺陷（不影响安全判定，判定本身每次拉起都重算），建议后续单独修。
+2. **设置页「扩展」的信任状态曾是进入页面时的快照**（**已修，2026-12-08**）：替换 sidecar 后日志已报 `trust=Pending`、面板也已挂告警，但页面仍显示「随包 / 已批准」，不出现「允许 / 阻止」，只有重启宿主才刷新。现改为切换栏目时调 `set_settings_category()` → `aggregator::reassess_trust()` 就地重算判定表（不重扫目录、不重聚合），真机不重启即出现「待批准 / 允许 / 阻止」。判定口径本身未变，故不影响本方案的走查数据。
 3. 自定义档的**文本框吃不到合成键盘输入**：`ValuePattern.SetValue` 是只读、`WM_CHAR` 投递无效、真实鼠标点击 + `cu.type` 也落不进去（宿主窗口抢不到前台）。该档因此用等价路径验证：按设置页会写的格式写 `config.json`（`index_scope:"custom"` + `index_roots:["G:\AI\dd-run\docs"]`）后重启宿主，验的是同一段注入与重建逻辑，仅缺「文本框 → 应用」这一步人工输入。走查结束后 `config.json` 已还原为 `default` / 空根。
 
 #### 仍未完成（本方案不收口项）

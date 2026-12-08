@@ -339,6 +339,42 @@ impl PaletteApp {
         self.draft.exts_dirty = true;
     }
 
+    /// 刷新设置页「扩展」栏的信任判定（2026-12-08 真机走查缺陷）。
+    ///
+    /// `pool.trust` 是**聚合期快照**：sidecar 在池外被替换后，spawn 侧按实时
+    /// 双哈希判 `Pending` 并挂告警，但设置页仍显示旧判定、不出现「允许 /
+    /// 阻止」，用户只能重启宿主才能批准。进入「扩展」栏时重判一次即可。
+    ///
+    /// 只重算判定表：不重扫扩展目录、不重聚合、不动命令列表。
+    pub(crate) fn refresh_extension_trust(&mut self) {
+        if self.pool.exts.is_empty() {
+            return;
+        }
+        let (trust, ledger_state) =
+            crate::aggregator::reassess_trust(&self.pool.exts, &self.pool.trust);
+        if trust == self.pool.trust && ledger_state == self.pool.ledger_state {
+            return;
+        }
+        let pending = crate::aggregator::pending_count(&trust);
+        log::debug!(
+            "[dd-gui] 扩展信任判定已刷新：{} 项（待批准 {pending}）",
+            trust.len()
+        );
+        self.pool.trust = trust;
+        self.pool.ledger_state = ledger_state;
+    }
+
+    /// 设置页切换栏目：切入「扩展」栏时刷新信任判定，其余栏目零副作用。
+    pub(crate) fn set_settings_category(&mut self, cat: SettingsCategory) {
+        if self.draft.settings_category == cat {
+            return;
+        }
+        self.draft.settings_category = cat;
+        if cat == SettingsCategory::Extensions {
+            self.refresh_extension_trust();
+        }
+    }
+
     /// 打开设置页（批次 4.0）：推入页面栈（复用嵌套页语义，Esc 返回）。
     /// 已在设置页时幂等（不重复推栈）。每次进入重置左栏栏目到首栏「外观」
     /// （§08 v4.6 B5：栏目为纯视图状态，与 go_home 复位语义一致）。

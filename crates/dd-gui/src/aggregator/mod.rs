@@ -49,8 +49,8 @@ pub use model::{
     HOST_CUSTOM_EXT_ID, HOST_VERSION, PROTOCOL_VERSION,
 };
 pub use scan::{
-    is_trusted, load_extension_sources, origin_of, pending_count, sidecar_extensions_dir,
-    ExtensionSources,
+    is_trusted, load_extension_sources, origin_of, pending_count, reassess_trust,
+    sidecar_extensions_dir, ExtensionSources,
 };
 pub use spawn::{
     collect_top_level, collect_top_level_streaming, spawn_and_initialize,

@@ -353,13 +353,13 @@ impl PaletteApp {
                 }
             }
             if resp.clicked() || crate::ui::focus::keyboard_activated(&mut nav_ui, &resp) {
-                self.draft.settings_category = cat;
+                self.set_settings_category(cat);
             }
         }
         // A-5/A-02：统一应用键盘导航——切页 + 焦点跟随（同一帧请求，下一帧
         // 呈现），保持「选中」与「焦点」同步移动。
         if let Some(cat) = nav_focus_request {
-            self.draft.settings_category = cat;
+            self.set_settings_category(cat);
             nav_ui.ctx().memory_mut(|m| m.request_focus(nav_id(cat)));
             nav_ui.ctx().request_repaint();
         }

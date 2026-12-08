@@ -344,7 +344,7 @@ impl PaletteApp {
         // 公布给热键线程（D3 第一条）：就绪帧存在 且有绘制 tick 才允许快速揭示。
         self.window
             .fast
-            .publish_ready(size, crate::fast_path::ready_epoch());
+            .publish_ready(size, crate::fast_path::ready_epoch(), ppp);
         log::debug!("[dd-gui] 就绪帧登记：{}×{}（物理像素）", size.0, size.1);
     }
 

@@ -45,6 +45,38 @@ pub fn pending_count(trust: &HashMap<String, Assessment>) -> usize {
     trust.values().filter(|a| a.is_pending()).count()
 }
 
+/// 重新计算信任判定表（不改目录、不重聚合）。
+///
+/// `ExtensionSources::trust` 是**聚合期快照**：sidecar 在池外被替换后，
+/// spawn 侧按实时校验把扩展判为 `Pending` 并挂告警，但设置页仍显示旧判定
+/// （没有「允许 / 阻止」），用户只能重启宿主才能批准——2026-12-08 真机走查
+/// 撞到的就是这一条。进入设置页「扩展」栏时调用本函数重判一次即可。
+///
+/// 判定口径与 [`load_extension_sources`] 完全一致：随包首方 id 走
+/// [`trust::assess_sidecar`]（R-12 三态），其余走 [`trust::assess`]。
+/// `origin` 取自上轮判定（`prev`），缺失时按目录关系现算——避免为内置扩展
+/// 重扫目录，也避免把用户目录里的同名扩展误判成随包。
+pub fn reassess_trust(
+    exts: &[LoadedExtension],
+    prev: &HashMap<String, Assessment>,
+) -> (HashMap<String, Assessment>, LedgerState) {
+    let (ledger, ledger_state) = trust::TrustLedger::load_with_state();
+    let mut map = HashMap::with_capacity(exts.len());
+    for ext in exts {
+        let origin = prev
+            .get(&ext.manifest.id)
+            .map(|a| a.origin)
+            .unwrap_or_else(|| origin_of(ext));
+        let a = if origin == ExtOrigin::Sidecar && trust::is_first_party_id(&ext.manifest.id) {
+            trust::assess_sidecar(ext, HOST_VERSION)
+        } else {
+            trust::assess(ext, origin, &ledger)
+        };
+        map.insert(a.id.clone(), a);
+    }
+    (map, ledger_state)
+}
+
 /// 从清单目录推断扩展来源（S-05）。
 ///
 /// **内置不走此函数**：其 `command` 是名义路径（`dd-ext-*.exe`）、从不 spawn，

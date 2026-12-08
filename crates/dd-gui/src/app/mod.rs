@@ -1530,7 +1530,9 @@ mod appearance_epoch_tests {
         app.window.visible = false;
         app.sync_appearance_epoch(&ctx); // 首帧登记基线
         let base = crate::fast_path::ready_epoch();
-        app.window.fast.publish_ready((650, 532), base);
+        app.window
+            .fast
+            .publish_ready((650, 532), base, ctx.pixels_per_point());
         app.window.ready_frame = Some((650, 532));
         // 未变化：不推进、不作废
         app.sync_appearance_epoch(&ctx);
@@ -2163,5 +2165,29 @@ mod file_search_id_tests {
             FILE_SEARCH_PAGE_ID, "files.results",
             "页 id 与 search.rs 对齐"
         );
+    }
+
+    /// 2026-12-08 走查缺陷：`pool.trust` 是聚合期快照，sidecar 在池外被替换后
+    /// 页面仍显示旧判定。切进「扩展」栏必须重算判定表（不重聚合）。
+    #[test]
+    fn entering_extensions_refreshes_stale_trust_map() {
+        let mut app = crate::test_support::make_app();
+        app.pool.exts = vec![crate::test_support::dying_ext("com.example.stale")];
+        app.pool.trust.clear();
+        app.set_settings_category(SettingsCategory::Extensions);
+        assert!(
+            app.pool.trust.contains_key("com.example.stale"),
+            "进入扩展栏必须重算信任表，否则用户看不到「允许」"
+        );
+    }
+
+    /// 切到别的栏目不得顺手重算（避免每帧 / 每次切页做哈希）。
+    #[test]
+    fn other_categories_leave_trust_map_alone() {
+        let mut app = crate::test_support::make_app();
+        app.pool.exts = vec![crate::test_support::dying_ext("com.example.stale")];
+        app.pool.trust.clear();
+        app.set_settings_category(SettingsCategory::General);
+        assert!(app.pool.trust.is_empty(), "非扩展栏目不应触发重判");
     }
 }

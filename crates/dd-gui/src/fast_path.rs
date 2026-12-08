@@ -16,7 +16,7 @@
 //! 读写的原子量全部是「UI 线程写、热键线程读」的单向流；`prev_foreground`
 //! 反过来（热键线程写、UI 线程读），用于 `hide()` 归还前台。
 
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// 就绪帧外观代号（D6）。仓库没有现成的主题版本号，这里造一个专用计数器：
@@ -68,6 +68,12 @@ pub struct FastCtx {
     pub ready_tick: AtomicU64,
     /// 就绪帧**物理**尺寸（`pack_size`；UI 线程写）。
     pub ready_size: AtomicU64,
+    /// 就绪帧绘制时的 `pixels_per_point`（f32 bits；UI 线程写，0 = 未登记）。
+    ///
+    /// 定位的 DPI 由光标所在屏决定；只有「取不到屏 DPI」时才回落到这里。
+    /// 历史实现在该回落位写死 `1.0`，会把 150% / 200% 屏上的面板按 100%
+    /// 布局放（框偏小、位置偏），与 UI 线程 `ctx.pixels_per_point()` 口径不一致。
+    pub ready_ppp: AtomicU32,
     /// 就绪帧绘制时的外观代号（UI 线程写）。
     pub ready_epoch: AtomicU64,
     /// DWM cloak 是否可用（首帧探测；false 时快速路径整体禁用 → 旧 Visible 路径）。
@@ -88,6 +94,7 @@ impl FastCtx {
             size_snapshot: AtomicU64::new(0),
             ready_tick: AtomicU64::new(0),
             ready_size: AtomicU64::new(0),
+            ready_ppp: AtomicU32::new(0),
             ready_epoch: AtomicU64::new(0),
             cloak_ok: AtomicBool::new(false),
             prev_foreground: AtomicIsize::new(0),
@@ -110,13 +117,17 @@ impl FastCtx {
         self.size_snapshot.store(pack_size(w, h), Ordering::Release);
     }
 
-    /// 登记就绪帧（隐藏期每次绘制后调用）：先写尺寸/代号，最后才抬 tick——
+    /// 登记就绪帧（隐藏期每次绘制后调用）：先写尺寸/像素比/代号，最后才抬 tick——
     /// 热键线程以 tick 为闸门，读到非 0 时尺寸/代号必然已就绪（Release/Acquire）。
-    pub fn publish_ready(&self, size_px: (u32, u32), epoch: u64) {
+    pub fn publish_ready(&self, size_px: (u32, u32), epoch: u64, ppp: f32) {
         self.ready_size.store(
             pack_size(size_px.0.max(1), size_px.1.max(1)),
             Ordering::Release,
         );
+        // 非有限 / 非正值不登记（留给读取侧按物理/逻辑尺寸比推导）。
+        if ppp.is_finite() && ppp > 0.0 {
+            self.ready_ppp.store(ppp.to_bits(), Ordering::Release);
+        }
         self.ready_epoch.store(epoch, Ordering::Release);
         let tick = self.ready_tick.fetch_add(1, Ordering::AcqRel) + 1;
         if tick == 0 {
@@ -131,6 +142,16 @@ impl FastCtx {
 
     pub fn has_ready(&self) -> bool {
         self.ready_tick.load(Ordering::Acquire) != 0
+    }
+
+    /// 就绪帧登记时的 `pixels_per_point`（未登记 / 非法值 → `None`）。
+    pub fn ready_ppp(&self) -> Option<f32> {
+        let bits = self.ready_ppp.load(Ordering::Acquire);
+        if bits == 0 {
+            return None;
+        }
+        let ppp = f32::from_bits(bits);
+        (ppp.is_finite() && ppp > 0.0).then_some(ppp)
     }
 
     /// 取走「揭示前的前台窗口」（`hide()` 归还焦点用）。
@@ -195,13 +216,26 @@ impl FastCtx {
         let Some(ready) = unpack_size(self.ready_size.load(Ordering::Acquire)) else {
             return false;
         };
-        // 定位：以热键到达时的光标屏为准（与 UI 线程同一纯函数，D5）
+        // 定位：以热键到达时的光标屏为准（与 UI 线程同一纯函数，D5）。
         let Some(cursor) = crate::platform::cursor_point() else {
             return false;
         };
-        let Some(rect) =
-            crate::platform::target_rect(cursor, (logical.0 as f32, logical.1 as f32), 1.0)
-        else {
+        // 回落 DPI 用就绪帧登记时公布的 `pixels_per_point`：取不到屏 DPI 时
+        // 也能按真实缩放折算，不再写死 1.0（否则 150% 屏上面板会按 100% 布局）。
+        let fallback_ppp = self.ready_ppp().unwrap_or_else(|| {
+            // 未公布时按「物理就绪尺寸 / 逻辑目标尺寸」推导；两者都有效才有意义。
+            let derived = ready.0 as f32 / logical.0 as f32;
+            if derived.is_finite() && derived > 0.0 {
+                derived.clamp(0.5, 4.0)
+            } else {
+                1.0
+            }
+        });
+        let Some(rect) = crate::platform::target_rect(
+            cursor,
+            (logical.0 as f32, logical.1 as f32),
+            fallback_ppp,
+        ) else {
             return false;
         };
         let target_px = ((rect.2 - rect.0) as u32, (rect.3 - rect.1) as u32);
@@ -300,7 +334,7 @@ mod tests {
         let (fast, open) = ctx();
         fast.publish_window(1, true);
         fast.publish_size_snapshot((650.0, 532.0));
-        fast.publish_ready((650, 532), ready_epoch());
+        fast.publish_ready((650, 532), ready_epoch(), 1.0);
         bump_ready_epoch(); // 主题/密度变了
         assert!(!fast.try_reveal());
         assert!(!open.load(Ordering::Relaxed));
@@ -321,7 +355,7 @@ mod tests {
     fn publish_and_invalidate_ready_tick() {
         let (fast, _open) = ctx();
         assert!(!fast.has_ready());
-        fast.publish_ready((650, 532), ready_epoch());
+        fast.publish_ready((650, 532), ready_epoch(), 1.0);
         assert!(fast.has_ready());
         assert_eq!(
             unpack_size(fast.ready_size.load(Ordering::Relaxed)),
@@ -329,6 +363,20 @@ mod tests {
         );
         fast.invalidate_ready();
         assert!(!fast.has_ready());
+    }
+
+    /// 像素比随就绪帧公布：定位的回落 DPI 不再是写死的 1.0。
+    #[test]
+    fn ready_ppp_is_published_with_ready_frame() {
+        let (fast, _open) = ctx();
+        assert_eq!(fast.ready_ppp(), None, "未登记时就绪帧像素比未知");
+        fast.publish_ready((1300, 1064), ready_epoch(), 2.0);
+        assert_eq!(fast.ready_ppp(), Some(2.0));
+        // 非法值不覆盖已登记值（读取侧继续用上一次的有效值）。
+        fast.publish_ready((1300, 1064), ready_epoch(), 0.0);
+        assert_eq!(fast.ready_ppp(), Some(2.0));
+        fast.publish_ready((1300, 1064), ready_epoch(), f32::NAN);
+        assert_eq!(fast.ready_ppp(), Some(2.0));
     }
 
     #[test]
