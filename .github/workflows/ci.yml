@@ -118,25 +118,62 @@ jobs:
       - name: CLI integration (unified runner)
         run: node tools/test-suite.mjs run cli-integration --platform windows
 
-      # 诊断（2026-12-08，bd796eb / d413243 连续两轮）：`dd-ext --bin dd-ext-search`
-      # 的测试进程在 `cargo test --workspace --no-fail-fast` 里收到
-      # STATUS_ACCESS_VIOLATION（0xc0000005），158 条只跑完 95 条，runner 侧
-      # 无法从 JUnit 看出哪条崩。本步只在失败时串行重跑该二进制：串行输出下
-      # 最后一条「... ok」之后的那条即崩溃用例（并行时只能得到「在飞行中」的
-      # 集合）。continue-on-error：诊断步不得改变门禁结论。
-      - name: Diagnose dd-ext-search AV (serial rerun, diagnostic)
+      # 诊断（2026-12-08，bd796eb / d413243 / 1cceea0 连续三轮）：`dd-ext --bin
+      # dd-ext-search` 的测试进程在 `cargo test --workspace --no-fail-fast` 里收到
+      # STATUS_ACCESS_VIOLATION（0xc0000005），158 条只跑完 95 条；同一二进制
+      # 同一 runner 上**串行重跑 155/155 全绿**（run 1cceea0 诊断步实证）→
+      # 是并发路径下的真缺陷，不是坏构建。本步先串行复核，再对「并行必崩」
+      # 做自动二分：整集跑 → 崩则折半、只追崩的那一半，跑到单个用例为止。
+      # continue-on-error：诊断步不得改变门禁结论。
+      - name: Diagnose dd-ext-search AV (serial + bisect, diagnostic)
         if: failure()
         continue-on-error: true
         shell: pwsh
         run: |
           $env:RUST_BACKTRACE = '1'
-          $log = "$env:RUNNER_TEMP\dd-ext-search-serial.log"
-          cargo test -p dd-ext --bin dd-ext-search -- --test-threads=1 2>&1 |
-            Tee-Object -FilePath $log
-          $code = $LASTEXITCODE
-          Write-Host "==== serial rerun exit = $code"
-          Write-Host "==== last 25 lines of $log"
-          Get-Content $log -Tail 25
+          $exe = Get-ChildItem "target\debug\deps\dd_ext_search-*.exe" |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+          Write-Host "exe = $exe"
+          $names = @(& $exe --list | Where-Object { $_ -match ': test$' } | ForEach-Object { $_ -replace ': test$','' })
+          Write-Host "total tests = $($names.Count)"
+
+          $serial = "$env:RUNNER_TEMP\dd-ext-search-serial.log"
+          & $exe --test-threads=1 -q *> $serial
+          $serialRc = $LASTEXITCODE
+          Write-Host "==== serial rerun exit = $serialRc"
+          Get-Content $serial -Tail 6
+
+          function Test-Set([string[]]$set, [int]$threads) {
+            $argv = @($set) + @("--test-threads=$threads", '-q')
+            & $exe @argv *> "$env:RUNNER_TEMP\bisect-run.log"
+            return $LASTEXITCODE
+          }
+
+          $rc = 1
+          for ($try = 1; $try -le 3; $try++) {
+            $rc = Test-Set $names 4
+            Write-Host "==== full set (4 threads) try $try exit = $rc"
+            if ($rc -eq 0) { Start-Sleep -Milliseconds 200 } else { break }
+          }
+          if ($rc -eq 0) { Write-Host "==== AV not reproduced in 3 tries; stopping"; exit 0 }
+
+          $cur = $names
+          for ($depth = 0; $depth -lt 7 -and $cur.Count -gt 1; $depth++) {
+            $half = [int][math]::Floor($cur.Count / 2)
+            $a = @($cur[0..($half - 1)])
+            $b = @($cur[$half..($cur.Count - 1)])
+            $ra = Test-Set $a 4
+            Write-Host "depth $depth A n=$($a.Count) exit=$ra  [$($a[0]) .. $($a[-1])]"
+            if ($ra -ne 0) { $cur = $a; continue }
+            $rb = Test-Set $b 4
+            Write-Host "depth $depth B n=$($b.Count) exit=$rb  [$($b[0]) .. $($b[-1])]"
+            if ($rb -ne 0) { $cur = $b; continue }
+            Write-Host "==== neither half reproduces: race needs the larger set, stopping"
+            break
+          }
+          Write-Host "==== suspect set ($($cur.Count) tests):"
+          $cur | ForEach-Object { Write-Host $_ }
+          Get-Content "$env:RUNNER_TEMP\bisect-run.log" -Tail 20
           exit 0
 
       - name: Upload runner artifacts
