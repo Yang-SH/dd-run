@@ -25,6 +25,10 @@ static READY_EPOCH: AtomicU64 = AtomicU64::new(1);
 
 /// 跨线程定位的确认预算（毫秒）：`SetWindowPos(SWP_ASYNCWINDOWPOS)` 只是排队，
 /// 必须确认落地后再 cloak off（否则面板会在旧位置闪一下）。
+///
+/// 只有 Windows 的 `reveal_now` 用得到；非 Windows 侧快速路径整体短路，
+/// 常量随之无人引用（`clippy -D warnings` 会当 `dead_code` 报错）。
+#[cfg_attr(not(windows), allow(dead_code))]
 const PLACE_BUDGET_MS: u32 = 3;
 
 /// 当前外观代号。

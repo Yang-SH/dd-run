@@ -40,7 +40,12 @@ fn viewport_position(physical: (f32, f32), window_ppp: f32) -> (f32, f32) {
 }
 
 /// 工作区 + 逻辑尺寸 → 物理窗口矩形（纯函数，热键线程与 UI 线程同一口径）。
+///
+/// 调用点只有 Windows 的 `target_rect` / `center_on_cursor`；非 Windows 下
+/// 本文件按 `cfg(any(windows, test))` 只在测试里编译出来，故这里压掉 `dead_code`
+/// （不给整段加 `cfg(windows)`：单测要跨平台覆盖这段纯几何）。
 #[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
 fn rect_at_area(area: TargetWorkArea, logical: (f32, f32)) -> (i32, i32, i32, i32) {
     let (w_px, h_px) = physical_window_size(logical, area.ppp);
     let (x, y) = centered_position(area.work, w_px, h_px);

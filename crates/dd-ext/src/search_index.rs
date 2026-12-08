@@ -691,6 +691,11 @@ fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
 /// 只接受「单个 ASCII 字母 + `:`」开头；其余一律 `None`（UNC、相对路径、畸形串）。
 /// 注意返回的是 `X:\`，不是 `X::\`——历史实现在这里重复拼过一次冒号，导致
 /// `GetDriveTypeW` 恒返回 `DRIVE_NO_ROOT_DIR`（1），`AllFixed` 因此永远枚举为空。
+///
+/// 非 Windows 侧 [`real_drive_type`] 是恒 `None` 的桩，本函数随之没有调用点；
+/// 但它是纯字符串逻辑、单测跨平台跑，故只压掉 `dead_code` 而不是整段 `cfg` 掉
+/// （整段 cfg 会让 Linux/macOS 的 clippy `-D warnings` 与单测都失去这段覆盖）。
+#[cfg_attr(not(windows), allow(dead_code))]
 fn drive_root_arg(path: &Path) -> Option<String> {
     let raw = path.to_string_lossy();
     let text = strip_nt_prefix(&raw);
