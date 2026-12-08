@@ -2011,6 +2011,16 @@ mod tests {
             all.push_str(&text);
             let _ = std::fs::write(&ci, all.as_bytes());
             eprint!("{text}");
+            // 关键取证：VEH 跑在**出错线程**上，`force_capture` 拿到的就是崩溃调用栈
+            // （std 自带符号化，会打印 `dd_ext_search::…` 这类函数名）。
+            // 先把原始码/地址落盘（上一段），符号化万一自身出问题也不至于全丢。
+            let bt = std::backtrace::Backtrace::force_capture();
+            let bt_text = format!("backtrace:\n{bt}\n");
+            for path in [&path, &ci] {
+                let mut all = std::fs::read_to_string(path).unwrap_or_default();
+                all.push_str(&bt_text);
+                let _ = std::fs::write(path, all.as_bytes());
+            }
             EXCEPTION_CONTINUE_SEARCH
         }
 
