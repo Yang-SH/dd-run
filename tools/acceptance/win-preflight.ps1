@@ -223,6 +223,20 @@ $realAppData = $env:APPDATA
 $realLocalAppData = $env:LOCALAPPDATA
 
 if ($Start) {
+    # 隔离实例沿用真实 config.json：热键、面板尺寸、开关与日常一致。默认热键 Alt+Space
+    # 常与输入法/办公套件撞号，不复制会让真人按惯用热键唤不出面板（本机热键已被改为
+    # Ctrl+Space）。真实文件只读——只复制，不改、不删；teardown 会重哈希复核未变。
+    $realConfig = Join-Path $realAppData 'dd-run\config.json'
+    $mirrorData = Join-Path $session.isolated_appdata 'dd-run'
+    $mirroredConfig = $false
+    if (Test-Path -LiteralPath $realConfig) {
+        New-Item -ItemType Directory -Path $mirrorData -Force | Out-Null
+        Copy-Item -LiteralPath $realConfig -Destination (Join-Path $mirrorData 'config.json') -Force
+        $mirroredConfig = $true
+        $session.mirrored_config = $true
+        $session | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $sessionPath -Encoding utf8
+        Write-Step '已镜像真实 config.json 到隔离目录（热键/面板设置与日常一致）'
+    }
     # 子进程环境覆盖：只给 APPDATA / LOCALAPPDATA，其余继承（PATH 等照常）。
     # 不用 USERPROFILE 覆盖——文件搜索的默认三根靠 SHGetKnownFolderPath 解析，
     # 覆盖 APPDATA 已足够把用户数据隔离开。
@@ -239,7 +253,14 @@ if ($Start) {
     $session | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $sessionPath -Encoding utf8
     $isolatedData = Join-Path $session.isolated_appdata 'dd-run'
     $isolatedConfig = Join-Path $isolatedData 'config.json'
-    if (Test-Path -LiteralPath $isolatedConfig) {
+    if ($mirroredConfig) {
+        # 镜像过 config.json 时它不再能当自证：改看宿主写的 usage.json（用一次面板后出现）。
+        if (Test-Path -LiteralPath (Join-Path $isolatedData 'usage.json')) {
+            Write-Step "隔离已自证：$isolatedData\usage.json 由隔离实例写出（真实 %APPDATA%\dd-run 未动）"
+        } else {
+            Write-Warning "已镜像 config.json，但 $isolatedData 还没有 usage.json——唤出面板用一次再跑 win-probe.ps1 复核"
+        }
+    } elseif (Test-Path -LiteralPath $isolatedConfig) {
         Write-Step "隔离已自证：配置写在 $isolatedData\config.json（真实 %APPDATA%\dd-run 未动）"
     } elseif (Test-Path -LiteralPath $isolatedData) {
         # 只建了 logs 说明进程刚起步（或互斥体被别处占住时也会这样），不算自证。

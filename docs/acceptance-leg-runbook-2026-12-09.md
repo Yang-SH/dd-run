@@ -1,6 +1,6 @@
 # 机器腿验收剧本：P1-7/P1-14、P1-11、P1-12/P1-17
 
-- 状态：**脚本已自检通过（2026-12-09，本机）；三条腿的真机结论仍待跑**
+- 状态：**脚本已自检通过（2026-12-09，本机两轮）；三条腿的真机结论仍待跑**——Leg C 只差「真人按一次热键」这一步，混合 DPI / 副屏 / RDP 必须换机器
 - 日期：2026-12-09
 - 适用：`docs/未完善事项清单-2026-10-25.md` §1.1 的 P1-7 / P1-11 / P1-12 / P1-14 / P1-17
 - 脚本：`tools/acceptance/win-preflight.ps1`、`win-probe.ps1`、`win-teardown.ps1`
@@ -24,6 +24,14 @@ DPI。CI 与无头会话里这些量不存在（Session 0 连 Explorer 都没有
 3. PowerShell 7（脚本用 `Set-StrictMode -Version Latest`，5.1 未验证）。
 4. 三条腿跑的是同一份副本：`session.json` 记录了 `app\*.exe` 的 SHA256，结论可以
    钉到确切二进制。
+5. **隔离实例沿用真实 `config.json`**（`-Start` 会复制到 `appdata\dd-run\config.json`）：
+   否则隔离实例走默认热键 `Alt+Space`，本机该组合已被别的程序注册（实测
+   `RegisterHotKey(MOD_ALT, VK_SPACE)` 返回 `1409` 已被注册），真人按惯用热键唤不出面板。
+   镜像后热键/面板设置与日常一致（本机 `Ctrl+Space`），`session.json` 记 `mirrored_config=true`；
+   因为配置是预先放进去的，隔离自证改看宿主写的 `usage.json`。
+6. **热键这一步必须真人按**：合成输入不可用——按正确 40 字节 `INPUT` 布局调 `SendInput`
+   注入 `Ctrl+Space` 返回 4、`err=0`，面板仍在隐藏位 `-20000,-20000`；布局写错时返回 0、
+   `err=87`。脚本不尝试注入，也不该把「注入失败」当成产品缺陷。
 
 ## 3. 三步流程与产物
 
@@ -95,7 +103,10 @@ DPI。CI 与无头会话里这些量不存在（Session 0 连 Explorer 都没有
 确定降级、拓扑与 DPI 测后恢复。
 
 **本机现状**：单屏 `\\.\DISPLAY1` 1920×1080 @ 96 DPI。所以本机能验的只有「默认居中
-基线不回归」，混合 DPI / 负坐标 / 热拔必须去多屏机或 RDP。
+基线不回归」，混合 DPI / 负坐标 / 热拔必须去多屏机或 RDP。2026-12-09 二次真跑：隔离实例
+（release 重建产物）起来了、面板尺寸 650×532 正确，但停在隐藏位 `-20000,-20000`——唤出
+要靠真人按热键（见 §2 第 6 条）。**注意**：面板藏在 `-20000,-20000` 是「未唤出」，不是
+「出屏失败」；判失败前先确认 `panel.rect` 不是隐藏位。
 
 1. 基线：`win-preflight.ps1 -Leg p1-12-p1-17 -Start`，再 `win-probe.ps1 -Label 01-baseline`：
    `panel.rect` 应居中且完全落在 `session.json` 的 `monitors[0].rect` 内。
@@ -140,7 +151,10 @@ DPI。CI 与无头会话里这些量不存在（Session 0 连 Explorer 都没有
 | `QueryFullProcessImageNameW` 「找不到入口点」 | 该导出在 `kernel32`，`psapi` 上取不到 | 改 `DllImport("kernel32.dll", ...)` |
 | `-Start` 起了实例却拍到 489×195 的「已在运行」弹窗 | 单实例互斥体按会话生效，隔离 `APPDATA` 挡不住 | preflight 先查外来实例并报错退出；probe 记 `class`/`panel_is_dialog` 防误读；teardown 只杀本次 pid |
 | 单屏机器 `显示器 6 块`，`monitors` 也不是数组 | `@($rows)` 把单个有序字典的 6 个键当元素展开 | 改显式 `List[object]` + `return ,$arr` |
+| 隔离实例起了、`probe` 也拍到了 650×532 的窗口，但它在 `-20000,-20000` | 面板未唤起：隔离实例走默认 `Alt+Space`，本机该组合已被别的程序占用（`1409`）；改用 `SendInput` 注入惯用热键也不生效（返回 4、`err=0`，1.6 s 内位置不变） | `-Start` 镜像真实 `config.json`（热键与日常一致）；剧本明确「热键唤出是真人步骤」，脚本不做注入 |
 
 自检产物：`target/acceptance/p1-11-20261209-140902/`（preflight→probe→teardown 全链，
 `verdict=unchanged`）、`target/acceptance/p1-12-p1-17-20261209-141035/`（隔离启动 + 面板
-截图 + `cleanup.json`）。
+截图 + `cleanup.json`）、`target/acceptance/p1-12-p1-17-20261209-175351/`（2026-12-09 二次真跑：
+release 重建后 preflight 起了实例、probe 拍到面板隐藏位、teardown `verdict=unchanged`；
+差「真人按一次热键」才能取到 Leg C 基线）。
