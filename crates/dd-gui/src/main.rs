@@ -835,11 +835,31 @@ mod tests {
         dir.join("dd-run.sock")
     }
 
+    /// P1-15 里会 bind / 关闭 socket 的用例共用的一把锁。
+    ///
+    /// **起因（2026-12-09 CI 假失败）**：`p1_15_stale_socket_is_reclaimed` 关掉
+    /// listener 后断言路径已是「死 socket」，但同一进程里并发的跨进程用例正在
+    /// `Command::spawn`——`fork` 到 `exec` 之间子进程继承父进程的全部 fd
+    /// （`SOCK_CLOEXEC` 只在 `exec` 时才生效），刚关闭的 listener 会被「借住」
+    /// 几十微秒，此时 `connect` 成功 → 分类成 `Active` → 返回
+    /// `AlreadyRunning` → 用例假失败。
+    ///
+    /// **实测（2026-12-09，Linux 6.6 / 2 核）**：并发 spawn 压力下
+    /// 「bind → close → connect」445,805 次里有 8,429 次（1.89%）connect 仍然
+    /// 成功；同样的 spawn 压力但让二者互斥后，23,144 次里 0 次。与生产无关
+    /// （`enforce_single_instance` 在任何 spawn 之前执行），纯测试时序问题。
+    #[cfg(all(test, unix))]
+    fn socket_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     #[cfg(all(test, unix))]
     #[test]
     fn p1_15_live_socket_is_not_removed() {
         use std::os::unix::net::{UnixListener, UnixStream};
 
+        let _serial = socket_test_lock();
         let path = temp_socket_path("live");
         let listener = UnixListener::bind(&path).expect("绑定活 socket");
         assert!(matches!(
@@ -856,6 +876,9 @@ mod tests {
     fn p1_15_stale_socket_is_reclaimed() {
         use std::os::unix::net::{UnixListener, UnixStream};
 
+        // 必须持锁：并发 spawn 会让刚关闭的 listener 在 fork→exec 窗口里
+        // 短暂仍可连接，本用例的「死 socket」前提会被打破（见 socket_test_lock）。
+        let _serial = socket_test_lock();
         let path = temp_socket_path("stale");
         let listener = UnixListener::bind(&path).expect("绑定 socket");
         drop(listener);
@@ -880,6 +903,7 @@ mod tests {
     fn p1_15_socket_path_symlink_is_not_followed_or_removed() {
         use std::os::unix::fs::symlink;
 
+        let _serial = socket_test_lock();
         let path = temp_socket_path("socket-symlink");
         let target = path.parent().unwrap().join("keep.txt");
         std::fs::write(&target, b"keep me").expect("写普通文件");
@@ -919,6 +943,7 @@ mod tests {
     fn p1_15_symlink_lock_file_is_rejected() {
         use std::os::unix::fs::symlink;
 
+        let _serial = socket_test_lock();
         let path = temp_socket_path("lock-symlink");
         let target = path.parent().unwrap().join("keep.txt");
         std::fs::write(&target, b"keep me").expect("写锁目标");
@@ -939,6 +964,7 @@ mod tests {
     #[cfg(all(test, unix))]
     #[test]
     fn p1_15_regular_file_is_never_deleted() {
+        let _serial = socket_test_lock();
         let path = temp_socket_path("regular");
         std::fs::write(&path, b"keep me").expect("写普通文件");
         assert!(matches!(
@@ -953,6 +979,9 @@ mod tests {
     #[test]
     fn p1_15_cross_process_acquirers_allow_exactly_one() {
         const N: usize = 4;
+        // 本用例是「借住」干扰源：spawn 的子进程会短暂继承父进程的 socket fd。
+        // 持锁保证没有别的用例正处在 bind → close → connect 的判定窗口里。
+        let _serial = socket_test_lock();
         let path = temp_socket_path("cross-process");
         let mut children = Vec::new();
         for _ in 0..N {
@@ -998,6 +1027,7 @@ mod tests {
     #[test]
     fn p1_15_concurrent_acquirers_allow_exactly_one() {
         const N: usize = 8;
+        let _serial = socket_test_lock();
         let path = Arc::new(temp_socket_path("concurrent"));
         let barrier = Arc::new(Barrier::new(N));
         let (tx, rx) = mpsc::channel();
