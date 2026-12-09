@@ -2028,6 +2028,57 @@ mod tests {
                     CloseHandle(snap);
                 }
             }
+            // RIP / 栈 / 归属区域：全部走 `VirtualQuery`（只读内存描述符，不碰 loader lock；
+            // 上一轮 `GetModuleHandleExW` 与 ToolHelp 都回空，怀疑崩溃时 loader lock 被持有）。
+            // `ExceptionAddress` 是**出错指令地址**；DEP（`info[0]=8`）时它等于 `info[1]`。
+            {
+                use windows_sys::Win32::System::Memory::{
+                    VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_IMAGE, MEM_MAPPED, MEM_PRIVATE,
+                };
+                let fault = (*rec).ExceptionInformation[1];
+                let ctx = (*info).ContextRecord;
+                let (rip, rsp) = if ctx.is_null() {
+                    (addr as usize, 0usize)
+                } else {
+                    ((*ctx).Rip as usize, (*ctx).Rsp as usize)
+                };
+                text.push_str(&format!(
+                    "rip={rip:#x} fault={fault:#x} tid={}\n",
+                    windows_sys::Win32::System::Threading::GetCurrentThreadId()
+                ));
+                let mut mbi: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+                let q = VirtualQuery(
+                    rip as *const core::ffi::c_void,
+                    &mut mbi,
+                    std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+                );
+                if q != 0 {
+                    let base = mbi.AllocationBase as usize;
+                    let kind = match mbi.Type {
+                        MEM_IMAGE => "image",
+                        MEM_MAPPED => "mapped",
+                        MEM_PRIVATE => "private",
+                        _ => "other",
+                    };
+                    text.push_str(&format!(
+                        "rip_region alloc={base:#x} off={:#x} type={kind} state={:#x} protect={:#x}\n",
+                        rip.wrapping_sub(base),
+                        mbi.State,
+                        mbi.Protect
+                    ));
+                    if rsp != 0 {
+                        // 栈上的返回地址链：离线用 addr2line 对同一 exe 符号化
+                        let mut words = String::from("stack:");
+                        for i in 0..24usize {
+                            let p = (rsp + i * 8) as *const usize;
+                            let v = unsafe { core::ptr::read_unaligned(p) };
+                            words.push_str(&format!(" {v:#x}"));
+                        }
+                        text.push_str(&words);
+                        text.push('\n');
+                    }
+                }
+            }
             for (idx, arg) in (*rec).ExceptionInformation.iter().enumerate() {
                 if *arg != 0 {
                     text.push_str(&format!("info[{idx}]=0x{arg:x}\n"));
@@ -2043,6 +2094,13 @@ mod tests {
                 .join("../../target/test-results/_av-probe.txt");
             if let Some(dir) = ci.parent() {
                 let _ = std::fs::create_dir_all(dir);
+                // 带上崩溃的那份 exe（含 DWARF），离线用 addr2line 把 rip/栈地址符号化。
+                if let Ok(exe) = std::env::current_exe() {
+                    let dst = dir.join("_crashed_exe.exe");
+                    if !dst.exists() {
+                        let _ = std::fs::copy(exe, dst);
+                    }
+                }
             }
             let mut all = std::fs::read_to_string(&ci).unwrap_or_default();
             all.push_str(&text);

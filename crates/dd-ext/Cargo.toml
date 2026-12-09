@@ -59,6 +59,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Kernel",
     # CI 诊断（临时）：ToolHelp 模块快照按地址命中模块名
     "Win32_System_Diagnostics_ToolHelp",
+    # CI 诊断（临时）：VirtualQuery 按 AllocationBase 反推 rip 归属与偏移
+    "Win32_System_Memory",
     # N16：DwmGetWindowAttribute / DWMWA_CLOAKED（UWP 幽灵窗口过滤，windows.rs）
     "Win32_Graphics_Dwm",
 ] }
