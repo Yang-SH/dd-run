@@ -644,25 +644,31 @@ fn resolve_known_folders(home: &Path) -> KnownFolders {
     }
 }
 
-/// `SHGetKnownFolderPath` 的 COM 前置：`CoInitializeEx` → 读取 → `CoTaskMemFree`。
-/// `RPC_E_CHANGED_MODE` 视为线程已初始化。
+/// `SHGetKnownFolderPath` 的 COM 前置：`CoInitializeEx` → 读取 → `CoTaskMemFree` → `CoUninitialize`。
+/// `RPC_E_CHANGED_MODE` 视为线程已初始化（不重复 `CoUninitialize`）。
 ///
-/// 2026-12-09：**不再调用 `CoUninitialize`**。它与并发的 `SHGetFileInfoW`（图标
-/// worker）会互相拆台——`CoUninitialize` 触发 in-proc COM 服务模块的卸载，另一线程
-/// 可能正好在该模块里执行，结果是跳进已释放页面（`state=MEM_FREE` 的 0xc0000005，
-/// CI 上稳定复现）。侧车进程短命，线程退出时运行时自会清理套间，泄漏可忽略。
-/// 同时与图标管线共用 `shell_icon` 的 Shell 串行锁：两个 Shell 入口不交叉。
+/// 2026-12-09：整个 CP 放进 `shell_icon` 的进程级串行锁。`CoUninitialize`（以及线程
+/// 退出时运行时对套间的隐式清理）会释放 in-proc COM 服务模块、触发 `FreeLibrary`；
+/// 若此时另一个线程正在 shell32 里跑 `SHGetFileInfoW`，就会跳进已解映射的页面
+/// （CI 上稳定复现的 `state=MEM_FREE` 0xc0000005）。
+/// 显式 `CoUninitialize` **在锁内**做完，线程退出时就没有待清理的套间，
+/// 也就不会在锁外再来一次卸载。
 #[cfg(windows)]
 fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
+    use windows_sys::Win32::Foundation::RPC_E_CHANGED_MODE;
     use windows_sys::Win32::System::Com::{
-        CoInitializeEx, CoTaskMemFree, COINIT_APARTMENTTHREADED,
+        CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED,
     };
     use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
 
     // SAFETY: 所有指针由本函数拥有；`p` 仅在 API 成功后非空，并在返回前成对释放。
     unsafe {
         let _shell = crate::shell_icon::shell_icon_guard();
-        CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        let hr = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        if hr < 0 && hr != RPC_E_CHANGED_MODE {
+            return None;
+        }
+        let initialized = hr >= 0;
 
         let mut p: windows_sys::core::PWSTR = std::ptr::null_mut();
         let hr = SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut p);
@@ -680,6 +686,9 @@ fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
 
         if !p.is_null() {
             CoTaskMemFree(p as *const core::ffi::c_void);
+        }
+        if initialized {
+            CoUninitialize();
         }
         out
     }
