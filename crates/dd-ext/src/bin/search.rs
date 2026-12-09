@@ -2033,7 +2033,8 @@ mod tests {
             // `ExceptionAddress` 是**出错指令地址**；DEP（`info[0]=8`）时它等于 `info[1]`。
             {
                 use windows_sys::Win32::System::Memory::{
-                    VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_IMAGE, MEM_MAPPED, MEM_PRIVATE,
+                    VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_IMAGE, MEM_MAPPED,
+                    MEM_PRIVATE,
                 };
                 let fault = (*rec).ExceptionInformation[1];
                 let ctx = (*info).ContextRecord;
@@ -2076,6 +2077,42 @@ mod tests {
                         }
                         text.push_str(&words);
                         text.push('\n');
+                        // 主模块基址取自 PEB.ImageBaseAddress（只读内存，不碰 loader lock），
+                        // 再在当前栈区间内扫出落在 exe 映像里的返回地址 → 直接给 exe 内偏移，
+                        // 用随产物带走的 _crashed_exe.exe 可离线 addr2line。
+                        #[cfg(target_arch = "x86_64")]
+                        {
+                            let peb: *const u8;
+                            unsafe {
+                                core::arch::asm!("mov {}, gs:[0x60]", out(reg) peb, options(nostack, readonly));
+                            }
+                            let exe_base = unsafe { *(peb.add(0x10) as *const usize) };
+                            text.push_str(&format!("exe_base={exe_base:#x}\n"));
+                            // 只在 rsp 所在的可读区域内扫，避免把探针自己再掀翻
+                            let mut smbi: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+                            if VirtualQuery(
+                                rsp as *const core::ffi::c_void,
+                                &mut smbi,
+                                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+                            ) != 0
+                                && smbi.State == MEM_COMMIT
+                            {
+                                let low = rsp;
+                                let high = (smbi.BaseAddress as usize + smbi.RegionSize)
+                                    .min(rsp + 64 * 1024);
+                                let mut hits = String::new();
+                                let mut off = low;
+                                while off + 8 <= high {
+                                    let v =
+                                        unsafe { core::ptr::read_unaligned(off as *const usize) };
+                                    if v >= exe_base && v < exe_base + 0x0800_0000 {
+                                        hits.push_str(&format!(" +0x{:x}", v - exe_base));
+                                    }
+                                    off += 8;
+                                }
+                                text.push_str(&format!("exe_frames:{hits}\n"));
+                            }
+                        }
                     }
                 }
             }
