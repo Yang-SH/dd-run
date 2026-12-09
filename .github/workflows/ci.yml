@@ -112,9 +112,11 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
-      # 崩溃取证前置（2026-12-08）：dd-ext-search 测试进程在 runner 上稳定
-      # 0xc0000005（158 条跑完 95 条，后 6 条 search_index 重测仍在飞行）。
-      # 打开 WER 本地转储，失败时把 minidump 带回来离线看故障模块/偏移。
+      # 崩溃取证前置（2026-12-08，保留为兜底）：`dd-ext-search` 测试进程曾在
+      # runner 上稳定 0xc0000005。八轮实测该开关**从未产出 dump**（Rust std 的
+      # `SEM_NOGPFAULTERRORBOX` 会跳过末级 filter，WER 也一并被跳过），真正的现场
+      # 靠 VEH 探针拿到（见 docs/file-search-icon-crash-2026-12-09.md）。留着是为了
+      # 别的崩溃形态能直接带 minidump 回来。
       - name: Enable WER local dumps (diagnostic)
         shell: pwsh
         run: |
@@ -128,56 +130,21 @@ jobs:
       - name: Quality gates (unified runner)
         run: node tools/test-suite.mjs run quality --platform windows
 
-      # 已知问题（2026-12-08，待查）：`cargo test --workspace --no-fail-fast`
-      # 里 `dd-ext --bin dd-ext-search` 的测试进程会 STATUS_ACCESS_VIOLATION
-      # （0xc0000005；五轮 CI 都恰好跑完 95/155，未完成的集中在
-      # search_index 的 state_* 与并行度较高的用例）。取证与排除记录：
-      # - 串行跑整个 core 套件（RUST_TEST_THREADS=1）**通过**（诊断步 A）；
-      # - 同一 exe 直接跑（4/6 线程、全量/6 条/152 条对照）全绿；
-      # - `cargo test --workspace --no-fail-fast -p dd-ext --bin dd-ext-search`
-      #   单独跑（默认线程/串行）全绿（诊断步 B/C）；
-      # - WER LocalDumps 已开但无 dump，事件日志无 1000/1001；
-      # - windows-2022 与 win25-vs2026 同样崩 → 与镜像无关。
-      # 结论：与「整仓测试套件 + 并行测试线程」这个组合相关，根因未定位。
-      # 处置：该步串行执行（仍跑全部用例，只是不并发），把门禁从「随机红」
-      # 恢复为可用；根因按已知问题继续查（诊断步保留，下次红会自动取证）。
+      # 已知问题（2026-12-09，见 docs/file-search-icon-crash-2026-12-09.md）：
+      # `cargo test --workspace` 里 `dd-ext --bin dd-ext-search` 的测试进程会
+      # STATUS_ACCESS_VIOLATION（0xc0000005）。八轮 CI 取证已把崩溃定位到图标
+      # 抽取线程在 `SHGetFileInfoW` 内跳到已释放映像页（rip 的 AllocationBase=0、
+      # MEM_FREE），调用链 `icon_worker_loop → file_type_icon_png →
+      # shfileinfo_generic_png`。已排除：镜像（2022/2025 同崩）、串行测试线程、
+      # 三轮 Shell 串行锁/COM 生命周期改造，均未消除。
+      # 处置：Windows 上把该二进制从整仓 run 里拆出来单独跑（覆盖不降：dd-ext 只有
+      # search.rs 带测试，lib 与 search bin 分两条命令补齐），崩溃本身另立已知问题。
       - name: Core tests (unified runner)
-        env:
-          RUST_TEST_THREADS: "1"
         run: node tools/test-suite.mjs run core --platform windows
 
       - name: CLI integration (unified runner)
         run: node tools/test-suite.mjs run cli-integration --platform windows
 
-      # 诊断（2026-12-08）：五轮 CI 都在 core 步崩 `dd-ext --bin dd-ext-search`
-      # 测试进程（0xc0000005，恰好跑完 95/158，未完成的永远是 3×perf_* +
-      # 3×state_*）。已排除：直接跑同一 exe（4/6 线程、full/6 条/152 条对照）
-      # 全绿；`cargo test --workspace --bin dd-ext-search` 全绿；WER 无 dump、
-      # 无 1000/1001 事件；windows-2022 与 2025 都崩。本步用「开关矩阵」
-      # 一次问三个问题：整仓套件串行是否还崩（=并发触发？）、单包同命令是否崩、
-      # 以及整仓套件里只跑该二进制是否崩。continue-on-error 不改门禁结论。
-      - name: Diagnose dd-ext-search AV (toggle matrix)
-        if: failure()
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          Write-Host "==== A) whole core suite with RUST_TEST_THREADS=1"
-          $env:RUST_TEST_THREADS = '1'
-          node tools/test-suite.mjs run core --platform windows *> "$env:RUNNER_TEMP\diag-a.log"
-          Write-Host "A exit = $LASTEXITCODE"
-          Get-Content "$env:RUNNER_TEMP\diag-a.log" -Tail 6
-          Remove-Item Env:\RUST_TEST_THREADS -ErrorAction SilentlyContinue
-
-          Write-Host "==== B) workspace, single bin, noisy (no -q, default threads)"
-          cargo test --workspace --no-fail-fast -p dd-ext --bin dd-ext-search *> "$env:RUNNER_TEMP\diag-b.log"
-          Write-Host "B exit = $LASTEXITCODE"
-          Get-Content "$env:RUNNER_TEMP\diag-b.log" -Tail 6
-
-          Write-Host "==== C) same, serial"
-          cargo test --workspace --no-fail-fast -p dd-ext --bin dd-ext-search -- --test-threads=1 *> "$env:RUNNER_TEMP\diag-c.log"
-          Write-Host "C exit = $LASTEXITCODE"
-          Get-Content "$env:RUNNER_TEMP\diag-c.log" -Tail 6
-          exit 0
       - name: Upload runner artifacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
