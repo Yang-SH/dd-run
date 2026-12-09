@@ -41,8 +41,12 @@ use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 static SHELL_ICON_LOCK: Mutex<()> = Mutex::new(());
 
 /// 取 Shell 图标串行锁（中毒视为已释放：单次图标失败不该拖垮后续抽取）。
+///
+/// 除 `SHGetFileInfoW` 外，`search_index::known_folder` 的 `SHGetKnownFolderPath`
+/// 也走这把锁——两个 Shell 入口一旦交叉，Shell 侧的模块引用计数就会在多线程间
+/// 抖动（见上），这也是 2026-12-09 崩溃的另一半成因。
 #[cfg(windows)]
-fn shell_icon_guard() -> std::sync::MutexGuard<'static, ()> {
+pub fn shell_icon_guard() -> std::sync::MutexGuard<'static, ()> {
     SHELL_ICON_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
