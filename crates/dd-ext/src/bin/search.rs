@@ -2143,6 +2143,18 @@ mod tests {
             all.push_str(&text);
             let _ = std::fs::write(&ci, all.as_bytes());
             eprint!("{text}");
+            // 已释放映像的归属：直接走 PEB 的 Ldr 模块链表（纯内存读），把每个模块的
+            // [base, base+size) 与名字都记下来——rip 若落在某个模块的地址区间内但页面
+            // 已是 MEM_FREE，就说明该模块正在被卸载（分节逐段解映射）。
+            // 先落盘再走链表：链表万一被写坏，也只会丢这一段。
+            {
+                let mods = unsafe { module_map_text(addr as usize) };
+                for path in [&path, &ci] {
+                    let mut all = std::fs::read_to_string(path).unwrap_or_default();
+                    all.push_str(&mods);
+                    let _ = std::fs::write(path, all.as_bytes());
+                }
+            }
             // 关键取证：VEH 跑在**出错线程**上，`force_capture` 拿到的就是崩溃调用栈
             // （std 自带符号化，会打印 `dd_ext_search::…` 这类函数名）。
             // 先把原始码/地址落盘（上一段），符号化万一自身出问题也不至于全丢。
@@ -2159,6 +2171,58 @@ mod tests {
         // `1` = 首轮（先于调试器/SEH 搜索之外的其它 VEH）；返回非空表示挂上。
         let handle = unsafe { AddVectoredExceptionHandler(1, Some(veh)) };
         assert!(!handle.is_null(), "VEH 注册失败");
+    }
+
+    /// 走 PEB 的 Ldr 链表，输出命中/最接近 `target` 的模块（崩溃诊断专用）。
+    ///
+    /// 只读内存：用于判断某个地址是否落在「已开始解映射、但仍在模块链表里」的区间
+    /// —— 即 DLL 正在被别的线程卸载。
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    unsafe fn module_map_text(target: usize) -> String {
+        let peb: *const u8;
+        core::arch::asm!("mov {}, gs:[0x60]", out(reg) peb, options(nostack, readonly));
+        if peb.is_null() {
+            return String::from("modules: <no peb>\n");
+        }
+        let ldr = *peb.add(0x18).cast::<*const u8>();
+        if ldr.is_null() {
+            return String::from("modules: <no ldr>\n");
+        }
+        let head = ldr.add(0x10);
+        let mut cur = *head.cast::<*const u8>();
+        let mut out = String::new();
+        let mut total = 0usize;
+        let mut best: Option<(usize, usize, String)> = None;
+        while !cur.is_null() && cur != head && total < 512 {
+            total += 1;
+            let e = cur;
+            let base = *e.add(0x30).cast::<usize>();
+            let size = *e.add(0x40).cast::<u32>() as usize;
+            let us = e.add(0x58);
+            let len = *us.cast::<u16>() as usize;
+            let buf = *us.add(0x8).cast::<*const u16>();
+            let name = if !buf.is_null() && len > 0 && len < 260 {
+                String::from_utf16_lossy(std::slice::from_raw_parts(buf, len / 2))
+            } else {
+                String::from("?")
+            };
+            let end = base + size.max(1);
+            if target >= base && target < end {
+                out.push_str(&format!("containing: {base:#x}+{size:#x} {name}\n"));
+            }
+            if end <= target && best.as_ref().is_none_or(|(b, _, _)| base > *b) {
+                best = Some((base, end, name));
+            }
+            cur = *e.cast::<*const u8>();
+        }
+        out.push_str(&format!("modules_total={total}\n"));
+        if let Some((base, end, name)) = best {
+            out.push_str(&format!(
+                "below: {base:#x}-{end:#x} {name} gap={:#x}\n",
+                target.saturating_sub(end)
+            ));
+        }
+        out
     }
 
     /// 共享 [`PATH_INDEX`] 的用例串行锁（2026-09-19 修）。
