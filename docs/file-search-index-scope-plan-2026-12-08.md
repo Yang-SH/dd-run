@@ -1,6 +1,6 @@
 # 搜索设置「索引范围」实施方案
 
-> **状态**：已实施并验证（§8 第 1–6 步完成；真机扫描 + 应用内 UI 四档走查均通过，§9 十项中九项已勾，仅金图待 CI 正典重生成）｜ **版本**：v1.9 ｜ **最后更新**：2026-12-08
+> **状态**：已实施并验证（§8 第 1–6 步完成；真机扫描 + 应用内 UI 四档走查均通过；§9 十项全部勾选——金图 `settings_search.png` 已由 CI 正典重生成回写，2026-12-09 CI run `48218627408` 的 snapshot job 绿）｜ **版本**：v1.10 ｜ **最后更新**：2026-12-09
 > **关联**：[search-file.md](./search-file.md) · [search.md](./search.md) · [file-search-everything-switch-plan-2026-12-07.md](./file-search-everything-switch-plan-2026-12-07.md) · [file-search-local-index-plan-2026-12-03.md](./file-search-local-index-plan-2026-12-03.md)
 
 **结论**：在搜索设置中新增「索引范围」卡，提供 **默认（桌面 / 文档 / 下载）/ 用户目录 / 所有本地固定盘 / 自定义目录** 四档；自定义目录用分号分隔的绝对路径文本框录入。设置持久化到 `Settings`，经**既有 `ext_settings` 通道**注入 `DD_EXT_CFG_INDEX_SCOPE` / `DD_EXT_CFG_INDEX_ROOTS`，sidecar 在 `search_index::config_from_pairs_impl` 中解析；范围变化经既有 `scope_sig` 使缓存未命中并重建，**零新增宿主注入环境变量通道、零协议 / 清单 / 依赖改动、配置 schema 不升级**。
@@ -1197,7 +1197,7 @@ $env:UPDATE_SNAPSHOTS=1; cargo test -p dd-gui --lib snapshot_settings_search -- 
 - [x] Meta/Full 后池快照仍是新范围；复热不回旧范围。（`apply_aggregate_meta` / `apply_aggregate_full` 赋值后补 `inject_filesearch_index_on_pool`，单测覆盖；走查期间多次重聚合未回旧范围）
 - [x] Everything 开关与索引范围互不覆盖；两种组合行为符合 §3.7。（Everything 运行态下 `all_fixed` 仍 29 022，两侧环境变量各走各的前缀）
 - [x] 导入/恢复/重启保持范围与自定义路径。（`index_scope_roundtrip_custom` / 备份保留用例；宿主重启后下拉仍显示 `所有本地固定盘`、`config.json` 保留）
-- [ ] `cargo fmt` / `clippy -D warnings` / 全量测试 / 金图通过。——前三项绿（`dd-ext` 155 / `dd-gui` **513**（2026-12-08 两笔修复 + 复核补丁后计数；原 509）/ clippy 零告警 / fmt 干净），**金图仍待 CI 正典重生成**
+- [x] `cargo fmt` / `clippy -D warnings` / 全量测试 / 金图通过。（前三项绿：`dd-ext` 155 / `dd-gui` **513**（2026-12-08 两笔修复 + 复核补丁后计数；原 509）/ clippy 零告警 / fmt 干净；**金图已回写**——`settings_search.png` 由 `1cceea0` 的 CI 正典重生成（R10，99,347 → 117,391 B，同批另有 general / appearance / extensions / high_contrast 四张光栅漂移图），2026-12-09 CI run `48218627408` 的 `UI snapshots (windows, WARP)` 绿）
 - [x] 文档与 INDEX 回写完成，`docscan` 无新增失效链接与行数漂移。（`links OK / counts OK / paths OK / anchors OK`）
 
 ---
@@ -1350,12 +1350,12 @@ $env:UPDATE_SNAPSHOTS=1; cargo test -p dd-gui --lib snapshot_settings_search -- 
 2. **设置页「扩展」的信任状态曾是进入页面时的快照**（**已修，2026-12-08**）：替换 sidecar 后日志已报 `trust=Pending`、面板也已挂告警，但页面仍显示「随包 / 已批准」，不出现「允许 / 阻止」，只有重启宿主才刷新。现改为切换栏目时调 `set_settings_category()` → `aggregator::reassess_trust()` 就地重算判定表（不重扫目录、不重聚合），真机不重启即出现「待批准 / 允许 / 阻止」。判定口径本身未变，故不影响本方案的走查数据。
 3. 自定义档的**文本框吃不到合成键盘输入**：`ValuePattern.SetValue` 是只读、`WM_CHAR` 投递无效、真实鼠标点击 + `cu.type` 也落不进去（宿主窗口抢不到前台）。该档因此用等价路径验证：按设置页会写的格式写 `config.json`（`index_scope:"custom"` + `index_roots:["G:\AI\dd-run\docs"]`）后重启宿主，验的是同一段注入与重建逻辑，仅缺「文本框 → 应用」这一步人工输入。走查结束后 `config.json` 已还原为 `default` / 空根。
 
-#### 仍未完成（本方案不收口项）
+#### 原遗留项（均已收口）
 
-1. **金图 `settings_search.png` 未回写**：`snapshot_settings.rs` 模块文档明写「现行金图 = CI runner 重生成正典，本地 opt-in 比对自此失配」；实测未改动的 `settings_general` 本地对比也失配 27,092 px（`settings_search` 95,801 px），证实是环境漂移。**不得本地 `UPDATE_SNAPSHOTS=1`**（会把正典换成非正典渲染），必须由 CI 正典流程重生成。本地渲染 `.new.png` 已人工核对布局（下拉与标题基线对齐、三行中文说明未裁切），产物已删。
+1. ~~**金图 `settings_search.png` 未回写**~~（**已收口，2026-12-09**）：`1cceea0` 的 CI 正典重生成（R10，`update_snapshots=true`，run `48062274658`）已回写 5 张有差异的正典（`settings_search` 99,347 → 117,391 B，另有 general / appearance / extensions / high_contrast 的纯光栅漂移）；2026-12-09 CI run `48218627408` 的 `UI snapshots (windows, WARP)` 绿，比对通过。历史取证：`snapshot_settings.rs` 模块文档明写「现行金图 = CI runner 重生成正典，本地 opt-in 比对自此失配」；实测未改动的 `settings_general` 本地对比也失配 27,092 px（`settings_search` 95,801 px），证实是环境漂移。**不得本地 `UPDATE_SNAPSHOTS=1`**（会把正典换成非正典渲染），必须由 CI 正典流程重生成。本地渲染 `.new.png` 已人工核对布局（下拉与标题基线对齐、三行中文说明未裁切），产物已删。
 2. **应用内四档走查**（§6.3 / §9）：**已按真实 UI 点击完成**（2026-12-08，见 §11.7 第 3 轮表；自定义档的输入框一步改用等价配置注入）。
 
-3. **§9 完成判定**：十项中九项已勾（依据逐条附在各条后），唯一未勾是「金图通过」，即第 1 条。
+3. **§9 完成判定**：十项**全部已勾**（依据逐条附在各条后；第十项「金图通过」由 2026-12-09 的 CI 结果补齐）。
 
 #### 本轮文档回写
 
