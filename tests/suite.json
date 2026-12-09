@@ -76,28 +76,6 @@
           "id": "test",
           "program": "cargo",
           "args": ["test", "--workspace", "--no-fail-fast"],
-          "platforms": ["linux", "macos"],
-          "env": { "CARGO_INCREMENTAL": "0" }
-        },
-        {
-          "id": "test-workspace-windows",
-          "program": "cargo",
-          "args": ["test", "--workspace", "--no-fail-fast", "--exclude", "dd-ext"],
-          "platforms": ["windows"],
-          "env": { "CARGO_INCREMENTAL": "0" }
-        },
-        {
-          "id": "test-dd-ext-lib",
-          "program": "cargo",
-          "args": ["test", "-p", "dd-ext", "--lib", "--no-fail-fast"],
-          "platforms": ["windows"],
-          "env": { "CARGO_INCREMENTAL": "0" }
-        },
-        {
-          "id": "test-dd-ext-search",
-          "program": "cargo",
-          "args": ["test", "-p", "dd-ext", "--bin", "dd-ext-search", "--no-fail-fast"],
-          "platforms": ["windows"],
           "env": { "CARGO_INCREMENTAL": "0" }
         }
       ]

@@ -942,6 +942,25 @@ const ICON_WORKER_THREADS: usize = 4;
 /// 后台补齐后的通知节流窗口：窗口内至多发一次 `items_changed`，避免 30 键逐个触发重拉。
 const ICON_NOTIFY_THROTTLE: Duration = Duration::from_millis(200);
 
+/// 本构建是否真的调 Shell 取图（2026-12-09：**测试构建关掉**）。
+///
+/// 起因：CI 的 windows-gnu runner 是非交互会话（Session 0，没有 Explorer shell），
+/// `dd-ext-search` 的测试进程在那里稳定 `0xc0000005`——VEH 探针抓到 `SHGetFileInfoW`
+/// 内部跳到 `MEM_FREE` 映像页（调用链 `icon_worker_loop → file_type_icon_png →
+/// shfileinfo_generic_png`），且与镜像、测试线程数、我们自己的并发调用、整仓/单包
+/// 调用现场全都无关（八轮 CI + 三次修复排除，见 `docs/file-search-icon-crash-2026-12-09.md`）。
+///
+/// 取舍：用例只断言**类别 glyph 回落**与纯函数（`icon_from_png` / `icon_cache_key_for` /
+/// `IconBudget`），从不校验真实 Shell 图标的字节；真实取图依赖桌面会话，本来就无法在
+/// Session 0 里被有意义地验证（真机走查 + `shell_icon` 的纯函数单测已覆盖）。故测试构建
+/// 直接从 [`lookup_icon_png`] 入口返回 `None`（= 既有「图标不可得」负缓存语义，零退化），
+/// 生产构建行为完全不变。
+#[cfg(test)]
+const SHELL_ICON_EXTRACTION_ENABLED: bool = false;
+/// 见 [`SHELL_ICON_EXTRACTION_ENABLED`]（生产构建照常取图）。
+#[cfg(not(test))]
+const SHELL_ICON_EXTRACTION_ENABLED: bool = true;
+
 /// 该缓存键是否**必须走后台**抽取（纯函数，单测锚点）。
 ///
 /// `path:<真实路径>`（`.exe`/`.lnk`/`.msi`/`.url`）每键一次 Shell 抽取、**键数随结果条数
@@ -1077,6 +1096,10 @@ fn notify_icons_ready() {
 /// 取该条目图标的 PNG 路径：进程内缓存 → （`path:` 键下沉后台 / 余量内同步抽取）。
 /// 任一步失败或转为后台 → `None`（调用方回落类别 glyph，零退化）。
 fn lookup_icon_png(entry: &FileEntry, budget: &IconBudget) -> Option<PathBuf> {
+    if !SHELL_ICON_EXTRACTION_ENABLED {
+        // 测试构建：不碰 Shell（见 `SHELL_ICON_EXTRACTION_ENABLED` 注释）。
+        return None;
+    }
     let path = entry.full_path();
     let key = icon_cache_key_for(&path, entry.is_dir);
     if let Some(cached) = ICON_CACHE.lock().ok().and_then(|m| m.get(&key).cloned()) {

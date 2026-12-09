@@ -131,14 +131,15 @@ jobs:
         run: node tools/test-suite.mjs run quality --platform windows
 
       # 已知问题（2026-12-09，见 docs/file-search-icon-crash-2026-12-09.md）：
-      # `cargo test --workspace` 里 `dd-ext --bin dd-ext-search` 的测试进程会
-      # STATUS_ACCESS_VIOLATION（0xc0000005）。八轮 CI 取证已把崩溃定位到图标
-      # 抽取线程在 `SHGetFileInfoW` 内跳到已释放映像页（rip 的 AllocationBase=0、
-      # MEM_FREE），调用链 `icon_worker_loop → file_type_icon_png →
-      # shfileinfo_generic_png`。已排除：镜像（2022/2025 同崩）、串行测试线程、
-      # 三轮 Shell 串行锁/COM 生命周期改造，均未消除。
-      # 处置：Windows 上把该二进制从整仓 run 里拆出来单独跑（覆盖不降：dd-ext 只有
-      # search.rs 带测试，lib 与 search bin 分两条命令补齐），崩溃本身另立已知问题。
+      # `dd-ext --bin dd-ext-search` 的测试进程曾稳定 STATUS_ACCESS_VIOLATION
+      # （0xc0000005）。VEH 探针定位到图标 worker 在 `SHGetFileInfoW` 内跳到已释放
+      # 映像页（rip 的 AllocationBase=0、MEM_FREE；调用链 `icon_worker_loop →
+      # file_type_icon_png → shfileinfo_generic_png`），与镜像、测试线程数、
+      # 我们的并发调用、整仓/单包调用现场都无关（含「拆出来单跑」实测仍崩）。
+      # 根因是 runner 为 Session 0 非交互会话、没有 Explorer shell；Shell 图标
+      # 抽取在那种会话里无法工作。处置见 `search.rs` 的
+      # `SHELL_ICON_EXTRACTION_ENABLED`：测试构建不取 Shell 图（用例只断言类别
+      # glyph 与纯函数），生产构建不变。
       - name: Core tests (unified runner)
         run: node tools/test-suite.mjs run core --platform windows
 

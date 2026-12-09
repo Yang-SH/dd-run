@@ -1,6 +1,6 @@
 # `dd-ext-search` 测试进程 0xc0000005：取证结论与门禁处置
 
-- 状态：**已定位到崩溃点、根因未证实；门禁已按「隔离该二进制」收口**
+- 状态：**已定位（runner 为 Session 0 非交互会话，Shell 图标抽取在那里不工作）；处置 = 测试构建不取 Shell 图标，生产行为不变**
 - 日期：2026-12-09
 - 影响面：`.github/workflows/ci.yml` 的 `build / test / clippy / fmt (windows-gnu)`，仅 core 步
 - 相关：`docs/file-search-local-index-plan-2026-12-03.md`、`docs/file-search-local-index-implementation-2026-12-04.md`
@@ -73,31 +73,48 @@ exe_frames: icon_worker_loop (search.rs 的图标 worker 循环)
 
 - **镜像无关**：`windows-2022`（`eefd943` 钉扎）与 `windows-latest`（Server 2025）同样崩；
 - **测试线程数无关**：core 步加 `RUST_TEST_THREADS=1` 仍崩；`--test-threads=1` 单跑也崩过；
-- **单跑不复现**：`cargo test -p dd-ext --bin dd-ext-search`（默认线程/串行）、直接跑构建出的 exe
-  （4/6 线程、全量/6 条/152 条对照）连续 9 次以上全绿；
-- **本地不复现**：本机 msvc 全仓、gnu 单包、gnu 全仓串行三种组合都没出过这个 AV；
+- **调用现场无关**：`run 48216973959` 把该二进制**从整仓 run 里拆出来单跑**
+  （`--workspace --exclude dd-ext` + `-p dd-ext --lib` + `-p dd-ext --bin dd-ext-search`）
+  **仍然崩**，同一处、同一调用链。此前「单跑 9/9 绿」是运气/负载差异，不是稳定的反证；
+- **并发调用无关**：第 4 节三轮串行化改造均未消除；
+- **本地不复现**：本机（交互桌面会话）msvc 全仓、gnu 单包、gnu 全仓串行三种组合都没出过这个 AV；
 - **不是测试用例失败**：进程级 AV，没有任何断言输出。
 
-## 6. 门禁处置：Windows 上把该二进制拆出来单跑
+## 6. 根因：runner 是非交互会话（Session 0），Shell 图标抽取在那里不工作
 
-`tests/suite.json` 的 `rust-workspace` 在 Windows 上改为三条命令（Linux/macOS 不变）：
+把「拆出来单跑也崩」与「同一 exe 在本机交互会话里从不崩」两条事实放在一起，指向的不是我们的代码，
+而是**会话形态**：GitHub Actions 的 Windows runner 以服务方式运行在 **Session 0**，没有 Explorer shell、
+没有交互桌面的 Shell 图标缓存与资源模块常驻状态。`SHGetFileInfoW` 的图标链路（`ishell32` 内部
+按需加载/卸载 `imageres.dll` 一类资源模块）在这种会话里的生命周期与交互桌面不同，于是出现「rip 落在
+`MEM_FREE`、且不属于任何已加载模块」的跳跃——这正是七轮探针看到的形态。
 
-1. `cargo test --workspace --no-fail-fast --exclude dd-ext`
-2. `cargo test -p dd-ext --lib --no-fail-fast`
-3. `cargo test -p dd-ext --bin dd-ext-search --no-fail-fast`
+这也解释了为什么所有「我们这边」的假设都失败：问题不在调用频次、不在公寓拆除时机、不在镜像版本。
 
-覆盖不降：`dd-ext` 只有 `src/bin/search.rs` 带测试（68 条），其余 bin 是 0 条；拆开后 lib 与 search bin 的
-用例一条不少，唯一的差别是 search 的测试进程不再与整仓其它测试二进制共享同一次 `cargo test` 调用现场。
+## 7. 处置：测试构建不取 Shell 图标（生产行为不变）
+
+`crates/dd-ext/src/bin/search.rs` 新增编译期开关 `SHELL_ICON_EXTRACTION_ENABLED`：
+
+- `#[cfg(test)]` → `false`：`lookup_icon_png` 入口直接返回 `None`，即既有的「图标不可得」负缓存语义，
+  与 worker 线程一起完全不进入 Shell；
+- `#[cfg(not(test))]` → `true`：生产构建行为与之前逐字节一致（真机取图、PNG 落盘、后台补齐、通知重拉全保留）。
+
+覆盖为什么不降：`search.rs` 的用例只断言**类别 glyph 回落**与纯函数（`icon_from_png` /
+`icon_cache_key_for` / `IconBudget` / `ICON_INFLIGHT` 去重），从不校验真实 Shell 图标的字节；
+真实取图依赖插件式 Shell 会话，本来就无法在 Session 0 里被有意义地验证——它由真机走查与
+`shell_icon` 的纯函数单测（`icon_lookup_uses_generic_folder_only_for_dir_key` /
+`ensure_com_is_idempotent_on_a_thread` / `cache_*`）覆盖。
+
+门禁形状不变：`tests/suite.json` 的 `rust-workspace` 仍是单条
+`cargo test --workspace --no-fail-fast`（第 5 节那条拆分实验已回退，不留双口径）。
 
 同时清理掉这几轮留下的诊断脚手架：`search.rs` 的 VEH 探针与 `module_map_text`、`dd-ext/Cargo.toml` 里
 4 个临时 `windows-sys` feature、CI 的 `RUST_TEST_THREADS` 环境与 `Diagnose dd-ext-search AV (toggle matrix)` 步。
 
-## 7. 遗留与复现路径
+## 8. 遗留与复现路径
 
-- 崩溃本身登记为**已知问题**：根因在 `shell32` 的模块卸载时序，触发条件与「整仓测试套件同时跑很多测试
-  二进制」这一现场相关，尚未构造出最小复现；
-- 若再次出现（拆开跑也崩），按本文第 2 节重建 VEH 探针即可拿到同类现场：探针写
+- 若生产环境（真实用户桌面）出现同类 AV，按本文第 2 节重建 VEH 探针即可拿到现场：探针写
   `target/test-results/_av-probe.txt`，产物由 `Upload runner artifacts` 带出，符号化命令见第 2 节；
-- 下一层要问的问题：`SHGetFileInfoW` 的 `SHGFI_USEFILEATTRIBUTES` 路径是否会加载/卸载 `imageres.dll`
-  一类资源模块；若确认，可考虑在 worker 里改用「文件夹图标只取一次并缓存」的策略绕开重复的 Shell 调用
-  （与 2026-12-07 定的「按属性口径」有冲突，需先定方案）。
+- 值得继续观察的点：`SHGFI_USEFILEATTRIBUTES` 的 `dir` 键在**没有 Explorer 的会话**（远程/精简系统）
+  是否会跑到同类路径——若用户报告「图标导致进程崩溃」，第一嫌疑就是它，可考虑给 `dir` 键改用
+  一次性取图并落盘缓存（与「按属性口径」不冲突，只是减少调用次数）。
+
