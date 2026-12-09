@@ -118,13 +118,14 @@ test("P2-2 documentation records interrupted history and persistent restart", ()
     checklist.indexOf("### 1.2 安全执行约束"),
   );
   assert.match(currentTasks, /PID `15932`/);
-  assert.match(currentTasks, /dd-run-P2-2-frecency-20261130/);
-  assert.match(currentTasks, /21:26 复核进程仍为 `running`/);
-  assert.match(currentTasks, /需继续积累连续 7 个自然日样本/);
-  assert.match(implementation, /\| P2-2 frecency 一周观测 \| 🟨 观测中（持久会话已重启） \|/);
+  assert.match(checklist, /dd-run-P2-2-frecency-20261130/);
+  assert.match(currentTasks, /无法采样|采样已中断|七天窗口未积累/);
+  assert.match(currentTasks, /observation-summary-20261209\.json/);
+  assert.match(implementation, /\| P2-2 frecency 一周观测 \| 🟨 采样中断待重启 \|/);
   assert.match(implementation, /PID `15932`/);
   assert.match(implementation, /process-check-20261130-2126\.json/);
   assert.match(implementation, /observation-summary-20261130\.json/);
+  assert.match(implementation, /observation-summary-20261209\.json/);
   assert.match(implementation, /PID `8176` 已被 `WorkBuddy\.exe` 复用/);
   assert.match(implementation, /连续七日时钟中断/);
 });
@@ -251,8 +252,8 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   assert.match(implementationPlan, /当前未闭环口径以清单 v1\.74 §1\.1 为准/);
   assert.match(implementationPlan, /14 条执行任务登记（P0 0 \/ P1 9 \/ P2 5）/);
   assert.doesNotMatch(implementationPlan, /P2-8 源码完成/);
-  assert.match(roadmap, /P2-2 已通过持久会话重启并继续积累连续 7 个自然日样本/);
-  assert.doesNotMatch(roadmap, /观测进程已退出、连续七日时钟中断，待重启后/);
+  assert.match(roadmap, /2026-12-09 复核实际只覆盖 11-30 \/ 12-01 两天/);
+  assert.doesNotMatch(roadmap, /已通过持久会话重启并继续积累连续 7 个自然日样本/);
 });
 
 test("closed P1-8 and P2-6 are not retained as current debt", () => {

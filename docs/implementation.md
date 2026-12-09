@@ -47,7 +47,7 @@
 | P1-8/A20 片段导入往返 | ✅ 已闭环 | 2026-11-27（Computer Use + 隔离 APPDATA） | `59c5b83` 候选包导出→清空→两步导入→面板命中→Enter；剪贴板 28 个 Unicode 码位一致，8 项机器态保留；原文本与原实例恢复（Chromium 自定义剪贴板格式未序列化） | §2 / §7 |
 | P2-7 速查页键表补齐 | ✅ 已闭环 | 2026-11-26 `5db0492` / run `45738965580` | `Ctrl+Backspace` / `Right` 中英双语行、一致性回归与 CI 正典 `?` 页金图完成；金图 22,584 B，SHA256 `C82A14F4…5ED3` | §2 / §3.1 |
 | P2-11 frecency 观测埋点 | ✅ 已落地 | 2026-11-27（工作副本） | 默认关闭的本地 JSONL 记录 Root 空查询 Top5、实际命中项与样本量；核对修复纯空白查询、测试隔离与分派后写入，Rust 799/0/8；P2-2 七日观测已启动 | §2 / §3.1 |
-| P2-2 frecency 一周观测 | 🟨 观测中（持久会话已重启） | 2026-11-30 | 2026-11-29 原观测进程退出导致连续七日时钟中断；2026-11-30 已用当前 main `161dc0f` release 候选、隔离 APPDATA 与任务计划程序持久会话重启，PID `15932`，首日 1 条真实样本落盘（Top5 命中，排名 1/7）。21:26 复核进程仍为 `running`，汇总 1 个观测日、最长连续 1 天、命中率 100%，结论 `pending`；需继续积累连续 7 个自然日样本 | §2 / §3.1 |
+| P2-2 frecency 一周观测 | 🟨 采样中断待重启 | 2026-11-30（复检 2026-12-09） | 2026-11-29 原观测进程退出导致连续七日时钟中断；2026-11-30 已用当前 main `161dc0f` release 候选、隔离 APPDATA 与任务计划程序持久会话重启，PID `15932`，首日 1 条真实样本落盘（Top5 命中，排名 1/7）。**2026-12-09 复核**：JSONL 仅 2 条样本（11-30 / 12-01）、`longest_consecutive_days=2`、`hit_rate=1.0`、`min_days_complete=false`、`conclusion=pending`，产物 `observation-summary-20261209.json`；观测实例已退出、计划任务已不存在，自 12-01 08:12 起无新增，七天窗口未积累，需重启采样并从 0 起连续采满 7 个自然日 | §2 / §3.1 |
 | P2-1 bench 趋势复评 | 🟨 继续观察 | 2026-11-30 | 7 个 PR / 35 组中位数绝对偏差 p50 0.7%、p90 3.3%、p95 5.2%、最大 6.6%，最大正向退化 +5.2%；最新 run `46366280026` perf job success。当前 token `admin: true`，但 main 分支保护 API 仍为 404，转阻塞前置未满足 | §2 / §3.1 |
 | P2-5 ALTRun N11/N18 主链 | ✅ 已闭环 | 2026-11-27（P1-2 候选 + 隔离 APPDATA） | Recent Enter 打开 canary；片段写入后剪贴板序列号变化，记事本 Ctrl+V 往返 28 个 Unicode 码位一致，原剪贴板文本恢复 | §2 |
 | P2-6 search 特殊失败分支 | ✅ 已闭环 | 2026-11-27（隔离 PATH 失败桩） | 三次 `ipc->es` 非空 error 后释放 client；下一次查询恢复 `channel=ipc` 并返回 30 条真实结果 | §2 / search 验收报告 |
@@ -964,6 +964,7 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 - **中断证据与后续**：`observation-summary-20261129.json` 仍只有首日 1 条有效样本；`process-check-20261129.json` 记录原观测进程已退出且 PID `8176` 已被 `WorkBuddy.exe` 复用。连续七日时钟中断，需在持久会话重启同代候选并重新积累 7 个自然日样本；任务未销项。
 - **2026-11-30 持久会话重启**：构建当前 main `161dc0f` release 工作区，复制宿主与 search sidecar 到新证据目录；任务 `dd-run-P2-2-frecency-20261130` 以隐藏、不限运行时长、登录时触发的当前用户任务启动隔离候选。目标 PID `15932` 的白名单环境由 psutil 从进程读取，确认 `APPDATA` 指向隔离目录且 `DDRUN_FRECENCY_OBSERVE=1`。真实 Root 空查询激活 Calculator 后写入首日 1 条样本（Top5 命中、排名 1/7）；真实用户数据哈希不变。证据 `target/acceptance/p2-2-frecency-20261130/`。
 - **2026-11-30 21:26 复核**：PID `15932` 仍为 `running`，进程环境仍指向隔离 APPDATA 且 `DDRUN_FRECENCY_OBSERVE=1`；计划任务为登录触发、`ExecutionTimeLimit=PT0S`。`observation-summary-20261130.json` 重算为有效样本 1、坏行 0、观测日 1、最长连续 1 天、Top5 命中 1/1、命中率 100%，`min_days_complete=false`、结论 `pending`。当前证据 `process-check-20261130-2126.json` 与 `observation-summary-20261130.json` 均落盘；任务未销项。
+- **2026-12-09 复核（采样已中断，七天窗口未积累）**：重跑 `node tools/frecency-observation.mjs --json --min-days 7 --threshold 0.8` 重算现有 JSONL：`valid_samples=2`、`observed_days=2`（11-30 / 12-01）、`longest_consecutive_days=2`、`hit_rate=1.0`、`min_days_complete=false`、`conclusion=pending`，产物 `observation-summary-20261209.json`。`frecency-observations.jsonl` 最后写入 12-01 08:12；`config.json`/`history.json` 最后改动 12-03；观测实例已不在进程表（现存 `dd-run-0.4.0` 是安装版日常实例，非隔离 APPDATA），计划任务 `dd-run-P2-2-frecency-20261130` 已查不到。结论：**采样自 12-01 起无新增，需重启观测实例并从 0 起连续采满 7 个自然日**；未擅自重启（常驻后台进程 + 7 天真实使用属清单 §1.2 需批准的副作用）。
 
 ### 系统/书签停用与当前工作副本基线（2026-11-29）
 
