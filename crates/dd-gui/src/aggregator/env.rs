@@ -21,6 +21,34 @@ pub fn inject_websearch_env(exts: &mut [LoadedExtension], engines_json: &str) {
     }
 }
 
+/// 文件搜索 sidecar 的扩展 id（与 `crate::app::FILE_SEARCH_EXT_ID` 同值；
+/// 聚合层不反向依赖 app，故此处独立定义，drift 由单测锚定）。
+pub const FILESEARCH_EXT_ID: &str = "com.ddrun.filesearch";
+
+/// 文件搜索后端开关：`1` = 禁用 Everything（只用内置索引），`0` = 启用。
+///
+/// 与 `DDRUN_DISABLE_LOCAL_INDEX` 同一命名口径；sidecar 启动时只读一次。
+pub const ENV_DISABLE_EVERYTHING: &str = "DDRUN_DISABLE_EVERYTHING";
+
+/// 文件搜索的运行期环境注入：语言 + Everything 开关（2026-12-07）。
+///
+/// 只触碰 filesearch，其余扩展零改动。冷启动聚合与池内清单快照（复热）
+/// 共用本函数，保证 sidecar 无论冷启还是复热都拿到同一份运行期配置。
+pub fn inject_filesearch_env(ext: &mut LoadedExtension, lang: &str, use_everything: bool) {
+    if ext.manifest.id != FILESEARCH_EXT_ID {
+        return;
+    }
+    ext.manifest
+        .entry
+        .env
+        .insert("DDRUN_LANG".to_string(), lang.to_string());
+    let disable = if use_everything { "0" } else { "1" };
+    ext.manifest
+        .entry
+        .env
+        .insert(ENV_DISABLE_EVERYTHING.to_string(), disable.to_string());
+}
+
 /// N2（2026-10-04）：扩展用户可调配置的环境变量名前缀——`DD_EXT_CFG_<KEY>`。
 /// 前缀约定使结果名**结构性避开** S-10 保护名单（`PATH` 等宿主关键变量）。
 pub const EXT_CFG_ENV_PREFIX: &str = "DD_EXT_CFG_";

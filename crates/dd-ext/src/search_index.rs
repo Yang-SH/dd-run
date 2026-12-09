@@ -1,7 +1,8 @@
 //! 文件搜索本地索引回落（sidecar 私有模块）。
 //!
-//! **定位**：仅在 Everything 的 IPC 与 `es.exe` 都不可用时接管文件搜索；
-//! Everything 可用时不读索引、不扫描、不改变现有排序（方案 v0.4 §1.1）。
+//! **定位**：Everything 被用户关闭（`DDRUN_DISABLE_EVERYTHING=1`），或其 IPC 与
+//! `es.exe` 都不可用时接管文件搜索；Everything 可用时不读索引、不扫描、不改变
+//! 现有排序（方案 v0.4 §1.1）。
 //!
 //! **落点**：本文件位于 `crates/dd-ext/src/search_index.rs`，由 `src/bin/search.rs`
 //! 以 `#[path = "../search_index.rs"] mod search_index;` 纳入 `dd-ext-search` bin，

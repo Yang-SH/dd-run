@@ -722,8 +722,19 @@ const I18N: &[(&str, &str, &str)] = &[
     ),
     (
         "set.search.inline_files.desc",
-        "输入查询时在命令结果之后显示本地文件（需要 Everything，最多 5 条）",
-        "Show local files after command results while typing (requires Everything, up to 5)",
+        "输入查询时在命令结果之后显示本地文件（最多 5 条）",
+        "Show local files after command results while typing (up to 5)",
+    ),
+    // ── 设置页 · 文件搜索后端（2026-12-07）──
+    (
+        "set.search.everything.name",
+        "Everything 搜索",
+        "Everything search",
+    ),
+    (
+        "set.search.everything.desc",
+        "开启后优先使用 Everything，关闭后使用内置索引",
+        "Prefer Everything when on; use the built-in index when off",
     ),
     (
         "inline.more_files",

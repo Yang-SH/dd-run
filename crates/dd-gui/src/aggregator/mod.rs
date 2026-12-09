@@ -39,7 +39,7 @@ mod spawn;
 // 批次 B（refactor-structure-2026-10-21.md §4.2）目录化桥接：公开项经
 // `pub use` 再导出，调用方的既有路径（含 benches/hot_paths.rs 的 bench 引用）
 // 保持不变。
-pub use env::{inject_ext_settings, inject_websearch_env};
+pub use env::{inject_ext_settings, inject_filesearch_env, inject_websearch_env};
 pub use items::{
     custom_command_items, enumerate_recent, extract_pinned, flatten, pin_key_for, recent_file_item,
     snippet_items, to_panel_item, url_path_direct_item, RecentEntry,
@@ -306,6 +306,51 @@ mod tests {
             env.get("DD_EXT_CFG_INDEX_ROOTS").map(String::as_str),
             Some("C:\\Work;D:\\Projects"),
             "自定义根以 `;` 连接"
+        );
+    }
+
+    /// 2026-12-07：文件搜索运行期环境注入——只碰 filesearch；语言与后端开关
+    /// 同注入；关闭 Everything = `1`、开启 = `0`；id 常量与 app 侧一致。
+    #[test]
+    fn filesearch_env_carries_language_and_backend_switch() {
+        use super::env::{ENV_DISABLE_EVERYTHING, FILESEARCH_EXT_ID};
+        assert_eq!(
+            FILESEARCH_EXT_ID,
+            crate::app::FILE_SEARCH_EXT_ID,
+            "id 常量须与 app 侧一致"
+        );
+
+        let mut files = loaded_ext(FILESEARCH_EXT_ID, "f");
+        inject_filesearch_env(&mut files, "en_us", false);
+        let env = &files.manifest.entry.env;
+        assert_eq!(env.get("DDRUN_LANG").map(String::as_str), Some("en_us"));
+        assert_eq!(
+            env.get(ENV_DISABLE_EVERYTHING).map(String::as_str),
+            Some("1"),
+            "关闭 Everything → 1"
+        );
+
+        inject_filesearch_env(&mut files, "zh_cn", true);
+        assert_eq!(
+            files
+                .manifest
+                .entry
+                .env
+                .get(ENV_DISABLE_EVERYTHING)
+                .map(String::as_str),
+            Some("0"),
+            "开启 Everything → 0"
+        );
+
+        let mut other = loaded_ext("com.ddrun.apps", "a");
+        inject_filesearch_env(&mut other, "zh_cn", false);
+        assert!(
+            !other
+                .manifest
+                .entry
+                .env
+                .contains_key(ENV_DISABLE_EVERYTHING),
+            "不得误伤其他扩展"
         );
     }
 

@@ -830,6 +830,21 @@ impl PaletteApp {
         ctx.request_repaint();
     }
 
+    /// 设置页改「Everything 搜索」（2026-12-07）：文件搜索后端切换。
+    ///
+    /// 关闭 = 跳过 Everything、直接使用内置索引。sidecar 只在进程启动时读
+    /// 环境，故：① 立即改写池内清单副本并驱逐旧进程，避免重聚合完成前的
+    /// 复热仍用旧后端；② 置 `engines_dirty`，离开设置页由既有 size-diff
+    /// 收口点重聚合，新进程带 `DDRUN_DISABLE_EVERYTHING` 重启。
+    pub(crate) fn apply_file_search_use_everything(&mut self, ctx: &egui::Context, on: bool) {
+        if self.draft.settings.file_search_use_everything == on {
+            return;
+        }
+        log::debug!("[dd-gui] 文件搜索后端：Everything={on}");
+        self.draft.settings.file_search_use_everything = on;
+        self.mark_filesearch_runtime_changed(ctx);
+    }
+
     /// 设置页改「索引范围」（2026-12-08）：落盘 + 池快照注入 + 驱逐 sidecar +
     /// 脏标记。预设档传 `Vec::new()`；Custom 传已校验的绝对路径。
     ///
@@ -875,11 +890,18 @@ impl PaletteApp {
         ctx.request_repaint();
     }
 
-    /// 把当前索引范围写进池内清单快照；Meta / Full 覆盖 `pool.exts` 后都要补
-    /// 一次，否则 warm 复热会回到扫描时的旧范围。
+    /// 把文件搜索的运行期配置写进池内清单快照：索引范围（`DD_EXT_CFG_*`）+
+    /// 语言 + Everything 开关（`DDRUN_DISABLE_EVERYTHING`）。Meta / Full 覆盖
+    /// `pool.exts` 后都要补一次，否则 warm 复热会回到扫描时的旧配置。
+    /// （方法名沿用「index」的历史来源：初版只注入索引范围。）
     pub(crate) fn inject_filesearch_index_on_pool(&mut self) {
         let cfg = self.draft.settings.ext_settings_with_index_scope();
         crate::aggregator::inject_ext_settings(&mut self.pool.exts, &cfg);
+        let lang = self.view.lang_effective.as_str().to_string();
+        let use_everything = self.draft.settings.file_search_use_everything;
+        for ext in &mut self.pool.exts {
+            crate::aggregator::inject_filesearch_env(ext, &lang, use_everything);
+        }
     }
 
     /// 设置页搜索引擎变更（勾选预设/添加/删除自定义，2026-09-05）：
@@ -916,6 +938,8 @@ impl PaletteApp {
             self.draft.settings.search_engines_env(),
             self.draft.settings.disabled_extensions.clone(),
             self.view.lang_effective,
+            // 2026-12-07 文件搜索后端：新进程须带正确的 DDRUN_DISABLE_EVERYTHING。
+            self.draft.settings.file_search_use_everything,
             // 2026-12-08 索引范围：重聚合同样下发覆盖副本（含 INDEX_SCOPE /
             // INDEX_ROOTS），否则新 sidecar 会回到旧范围。
             self.draft.settings.ext_settings_with_index_scope(),

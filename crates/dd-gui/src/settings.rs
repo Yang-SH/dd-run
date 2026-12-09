@@ -115,8 +115,15 @@ pub struct Settings {
     pub search_steam_games: bool,
     /// 启动面板内联搜索文件（2026-12-03 新增）：根页输入非空查询时，停止输入
     /// 约 250ms 后在命令结果之后追加「文件」分组（最多 5 条 + 查看更多）。
-    /// 默认开；Everything 不可用 / 扩展禁用或未信任时静默省略。
+    /// 默认开；扩展禁用或未信任时静默省略（Everything 不可用但内置索引可用时
+    /// 仍显示，首次建索引期见 `docs/search-file.md` §1）。
     pub inline_file_search: bool,
+    /// 文件搜索后端（2026-12-07 新增）：`true` = 优先使用 Everything（未安装 /
+    /// 未运行 / IPC 不可用时回落内置索引，保持既有行为）；`false` = 跳过
+    /// Everything 探测，直接使用内置索引（桌面 / 文档 / 下载）。默认 `true`
+    /// （旧配置缺字段 = 既有行为）。经 `DDRUN_DISABLE_EVERYTHING` 传给
+    /// dd-ext-filesearch；改动在离开设置页（重聚合）后生效。
+    pub file_search_use_everything: bool,
     /// 本地索引扫描范围（2026-12-08，搜索设置 v1.4）：默认桌面 / 文档 / 下载。
     /// 经 `ext_settings_with_index_scope` 注入 sidecar 的
     /// `DD_EXT_CFG_INDEX_SCOPE`；与 Everything 开关正交（开关只决定走不走
@@ -314,6 +321,7 @@ impl Default for Settings {
             search_apps: true,
             search_steam_games: false,
             inline_file_search: true,
+            file_search_use_everything: true,
             index_scope: IndexScope::Default,
             index_roots: Vec::new(),
             warm_capacity: WARM_CAPACITY_DEFAULT,
@@ -416,6 +424,7 @@ impl Settings {
             "search_apps",
             "search_steam_games",
             "inline_file_search",
+            "file_search_use_everything",
             "index_scope",
             "index_roots",
             "warm_capacity",
@@ -642,6 +651,14 @@ impl Settings {
         if let Some(b) = v.get("inline_file_search").and_then(|b| b.as_bool()) {
             s.inline_file_search = b;
         }
+        // 文件搜索后端（2026-12-07）：字段缺失（旧版本配置）/ 类型损坏 →
+        // 默认 true（保持既有「Everything 优先」行为）。
+        if let Some(b) = v
+            .get("file_search_use_everything")
+            .and_then(|b| b.as_bool())
+        {
+            s.file_search_use_everything = b;
+        }
         // 索引范围（2026-12-08）：字段缺失（旧版本配置）/ 类型损坏 / 未知值 →
         // 默认三根（行为与旧版逐位一致）；自定义根缺失 → 空，去空串后 clamp 16。
         if let Some(scope) = v.get("index_scope").and_then(|x| x.as_str()) {
@@ -809,6 +826,7 @@ impl Settings {
             "search_apps": self.search_apps,
             "search_steam_games": self.search_steam_games,
             "inline_file_search": self.inline_file_search,
+            "file_search_use_everything": self.file_search_use_everything,
             "index_scope": self.index_scope.as_str(),
             "index_roots": self.index_roots,
             "warm_capacity": self.warm_capacity,

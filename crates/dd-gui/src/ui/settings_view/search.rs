@@ -11,11 +11,13 @@ fn history_toggle_state(was_enabled: bool, enabled: &mut bool) -> bool {
 }
 
 impl PaletteApp {
-    /// 搜索栏：「搜索行为」卡（原「搜索应用」卡，2026-09-12）——两行同卡：
+    /// 搜索栏：「搜索行为」卡（原「搜索应用」卡，2026-09-12）——四行同卡：
     /// ① 搜索应用（名称 + 描述 + 贴右功能态开关，排版同「窗口材质」卡的
-    /// 开关行）；② Steam 游戏（2026-10-07，排版同上）。关闭后对应类别的项
-    /// 不进首屏与搜索结果。变更经 apply_search_apps / apply_search_steam_games
-    /// 即时生效 + 落盘。
+    /// 开关行）；② Steam 游戏（2026-10-07，排版同上）；③ 根页内联文件搜索
+    /// （2026-12-03）；④ 文件搜索后端 Everything / 内置索引（2026-12-07）。
+    /// 关闭后对应类别的项不进首屏与搜索结果；④ 关闭后文件搜索直接走内置索引。
+    /// 变更经 apply_search_apps / apply_search_steam_games /
+    /// apply_inline_file_search / apply_file_search_use_everything 即时生效 + 落盘。
     /// （「优先搜索文件」开关同日加入、同日撤销：自动进页劫持常规搜索，
     /// 用户反馈后移除——当时保留 `f ` 前缀直达；该前缀亦已于 2026-09-19 移除，现由 `Ctrl+F` 一键直达承担。）
     pub(super) fn draw_search_behavior_card(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
@@ -23,10 +25,12 @@ impl PaletteApp {
         let apps_on = self.draft.settings.search_apps;
         let steam_on = self.draft.settings.search_steam_games;
         let inline_on = self.draft.settings.inline_file_search;
+        let everything_on = self.draft.settings.file_search_use_everything;
         let lang = self.view.lang_effective;
         let mut apps_toggled = false;
         let mut steam_toggled = false;
         let mut inline_toggled = false;
+        let mut everything_toggled = false;
         draw_settings_card_frame(ui, p, self.window.backdrop_active, |card| {
             card.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -153,6 +157,47 @@ impl PaletteApp {
                     );
                 });
             });
+            // ── 行 4：文件搜索后端（Everything / 内置索引，2026-12-07）──
+            card.add_space(12.0);
+            card.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                ui.add_space(12.0);
+                let left_w = (ui.available_width() - 40.0 - 16.0).max(160.0);
+                ui.allocate_ui(egui::vec2(left_w, 40.0), |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_min_height(40.0);
+                        ui.label(
+                            egui::RichText::new(crate::text::t(lang, "set.search.everything.name"))
+                                .size(14.0)
+                                .line_height(Some(20.0))
+                                .font(crate::theme::semibold(14.0))
+                                .color(p.text),
+                        );
+                        ui.add_space(2.0);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(crate::text::t(
+                                    lang,
+                                    "set.search.everything.desc",
+                                ))
+                                .size(12.0)
+                                .line_height(Some(16.0))
+                                .color(p.text3),
+                            )
+                            .wrap(),
+                        );
+                    });
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    everything_toggled = draw_switch_fn(
+                        ui,
+                        everything_on,
+                        crate::text::t(lang, "set.search.everything.name"),
+                        p,
+                    );
+                });
+            });
         });
         if apps_toggled {
             self.apply_search_apps(ui.ctx(), !apps_on);
@@ -162,6 +207,9 @@ impl PaletteApp {
         }
         if inline_toggled {
             self.apply_inline_file_search(ui.ctx(), !inline_on);
+        }
+        if everything_toggled {
+            self.apply_file_search_use_everything(ui.ctx(), !everything_on);
         }
     }
 

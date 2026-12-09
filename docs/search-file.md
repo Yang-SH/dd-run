@@ -908,6 +908,7 @@ Win10/11 × Everything 1.4/1.5 分别执行：运行/退出、IPC 可用/不可�
 
 | 版本 | 日期 | 关键结论 | 是否被取代 |
 | --- | --- | --- | --- |
+| v3.20 | 2026-12-09 | **搜索设置「Everything 搜索」开关落地**（`file-search-everything-switch-plan-2026-12-07.md` v1.2）：新增持久化 `Settings.file_search_use_everything`（默认开，旧配置缺字段零迁移），宿主经 `entry.env` 注入 `DDRUN_DISABLE_EVERYTHING=0/1`（冷启动聚合 + `pool.exts` 快照双路径，复热不丢），sidecar 在 `everything_available()` 单点闸门短路；引导项 / Toast / 兜底副标题 / 内联描述四处文案按开关分支；零协议 / 清单 / 依赖改动。细则见 §11 |
 | v3.18 | 2026-12-04 | **本地索引回落落地**（`file-search-local-index-plan-2026-12-03.md` v0.4 / 实施 T12 文档回写）：`dd-ext-search` 内新增 `search_index` 私有模块（配置 / 扫描 / 缓存 / 候选筛选 / 状态机），Everything 双通道均不可用时接管文件搜索；默认三根 / 深度 4 / 3 万条 / 60 分钟，`DDRUN_INDEX_*` 覆盖、`DDRUN_DISABLE_LOCAL_INDEX=1` 关闭；截断追加 `files.index_truncated`；计时 `channel=local`；零协议 / 清单 / 宿主 / 依赖改动。细则见 §11 |
 | v3.16 | 2026-11-25 | 当前口径修订：A-33-08 明确为 A-33 唯一红线；P2-6 特殊失败分支另计，避免“唯一红线”被误读为全局唯一未测项 |
 | v3.15 | 2026-11-24 | 当前口径修订：A-33-03 已闭环；`es.exe` 前置在 v3.8 已解除，A-33-08 仅作跨环境覆盖红线 |
@@ -1124,13 +1125,14 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 
 ---
 
-## 11. 本地索引回落（v3.18，2026-12-04；v3.19，2026-12-08 增索引范围）
+## 11. 本地索引回落（v3.18，2026-12-04；v3.19，2026-12-08 增索引范围；v3.20，2026-12-09 增 Everything 开关）
 
-> **决策与任务来源**：[file-search-local-index-plan-2026-12-03.md](./file-search-local-index-plan-2026-12-03.md) v0.4 · [file-search-local-index-implementation-2026-12-04.md](./file-search-local-index-implementation-2026-12-04.md)。本节为**生效口径**；状态机与边界以本节为准。
+> **决策与任务来源**：[file-search-local-index-plan-2026-12-03.md](./file-search-local-index-plan-2026-12-03.md) v0.4 · [file-search-local-index-implementation-2026-12-04.md](./file-search-local-index-implementation-2026-12-04.md) · 后端开关：[file-search-everything-switch-plan-2026-12-07.md](./file-search-everything-switch-plan-2026-12-07.md)。本节为**生效口径**；状态机与边界以本节为准。
 
 ### 11.1 定位与生效条件
 
-- 本地索引是 **Everything 的回落**：`everything-available()` 为真（IPC 或 `es.exe` 任一可用）时**完全不读索引、不扫描、不改变既有排序与通道**；仅在两者都不可用时接管 `files.results` 与根页内联文件分组。
+- 本地索引是 **Everything 的回落**：`everything-available()` 为真（IPC 或 `es.exe` 任一可用）时**完全不读索引、不扫描、不改变既有排序与通道**；仅在不可用时接管 `files.results` 与根页内联文件分组。
+- **两种「不可用」**：① 环境里没有可用的 Everything（未安装 / 未运行 / 两通道都探不通）；② 用户在「设置 → 搜索」关掉「Everything 搜索」——宿主注入 `DDRUN_DISABLE_EVERYTHING=1`，`everything_available()` 顶部闸门直接返回 `false`（不探测、不缓存、不调 IPC/es）。两者对下游完全等价，`search` / 根页内联 / 构建取消探针共用这一个闸门。
 - 实现为 `dd-ext-search` sidecar 私有模块 `search_index`（经 `#[path]` 编入 bin），**不进 dd-ext lib、不增大宿主 exe**；零协议方法 / 字段 / 错误码改动，零清单与能力声明改动，零 `Cargo.toml` / `Cargo.lock` 改动。
 - 运行期：sidecar 启动即 `warm_start()`（先探活 Everything，可用则 `Deferred`；不可用再加载缓存或扫描）。索引构建与缓存读写只发生在 loader / 扫描线程；`search` / `status` 在主线程只读内存。
 
@@ -1191,6 +1193,7 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 | `DDRUN_INDEX_MAX_ENTRIES` / `DD_EXT_CFG_INDEX_MAX_ENTRIES` | 30000 | 钳制 1,000–200,000 |
 | `DDRUN_INDEX_REFRESH_MINUTES` / `DD_EXT_CFG_INDEX_REFRESH_MINUTES` | 60 | 钳制 5–10,080 |
 | `DDRUN_INDEX_EXCLUDE` / `DD_EXT_CFG_INDEX_EXCLUDE` | 默认表 | `;` 分隔目录名，最多 32 项、每项 ≤64 字符；`none` 表示不排除 |
+| `DDRUN_DISABLE_EVERYTHING` | 未设 | 置 `1`（也接受 `true`/`yes`/`on`）跳过 Everything 全部探活与查询，直接走内置索引。**宿主总是显式注入 `0`/`1`**（设置页「Everything 搜索」为唯一事实源）；仅在命令行/CI 直接跑 sidecar 时由环境独立控制 |
 
 > `DD_EXT_CFG_INDEX_*` 为宿主预留通道，优先级高于 `DDRUN_INDEX_*`。**2026-12-08 起宿主按下发范围写 `INDEX_SCOPE`**（默认 `default`），因此显式设置过 `DDRUN_INDEX_ROOTS` 的高级用户升级后会被默认档覆盖——需在设置页改用「自定义」录入同一批目录（口径见 [file-search-index-scope-plan-2026-12-08.md](./file-search-index-scope-plan-2026-12-08.md) §3.8）。
 
@@ -1200,6 +1203,7 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 - 范围（v3.19）：`[dd-ext-filesearch] 本地索引范围 scope=default|home|all_fixed|custom|legacy roots=N`——未下发 / 未知值记 `legacy`；自定义根不可读只记「忽略 N 个」，**不记路径**。
 - 固定盘枚举（v3.19，debug）：`固定盘枚举 mask=0x.. 命中=N 个`——只记掩码与命中数，用于定位「选了固定盘却回落默认」这类问题。
 - 取消原因、就绪 `cache_saved`；搜索 `tokens/candidates/returned/limit/elapsed_ms`。
+- 后端开关（v3.20）：启动一行 `[dd-ext-filesearch] Everything 搜索：开启` / `关闭（使用内置索引）`；`get_items 计时` 行的 `channel=local|ipc|es` 可直接核对后端。
 - **隐私口径**：只记计数、耗时与状态，不记文件名或路径。
 
 ### 11.8 限制与明确不做

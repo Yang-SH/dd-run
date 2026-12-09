@@ -177,6 +177,8 @@ fn main() -> eframe::Result {
             // 2026-12-08 索引范围：冷启动也走覆盖副本，否则 sidecar 读不到
             // DD_EXT_CFG_INDEX_SCOPE，范围设置要等首次重聚合才生效。
             let ext_settings = settings.ext_settings_with_index_scope();
+            // 2026-12-07 文件搜索后端：冷启动也要带 DDRUN_DISABLE_EVERYTHING。
+            let file_search_use_everything = settings.file_search_use_everything;
             let (agg_tx, agg_rx) = mpsc::channel();
             spawn_aggregation(
                 agg_tx,
@@ -184,6 +186,7 @@ fn main() -> eframe::Result {
                 engines_env,
                 disabled,
                 resolved_lang,
+                file_search_use_everything,
                 ext_settings,
             );
             let mut app = PaletteApp::new(

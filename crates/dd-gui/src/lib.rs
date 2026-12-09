@@ -30,6 +30,12 @@
 
 // ── 2026-09-05 分层重构（docs/refactor-layering-plan.md 方案 1）──────────
 
+// 配置序列化（`settings.rs::to_json_string`）的 `json!` 键数已顶到默认递归
+// 上限（128）：2026-12-07 加 `file_search_use_everything` 后触发 E0275
+// 「recursion limit reached while expanding `json_internal!`」。放宽一次；
+// 若后续再逼近，应改成分段构造（先 `json!` 基础块再逐键 insert），不要再加码。
+#![recursion_limit = "256"]
+
 pub mod aggregator;
 pub mod app;
 /// R-25：崩溃取证——panic hook 追加写 `%APPDATA%\dd-run\logs\panic.log`。

@@ -562,6 +562,26 @@ fn inline_file_search_roundtrip() {
     );
 }
 
+/// 2026-12-07：文件搜索后端开关默认开；旧配置缺失字段保持默认开；
+/// 显式关闭/开启可往返（含设置备份迁移）。
+#[test]
+fn file_search_use_everything_roundtrip() {
+    assert!(Settings::default().file_search_use_everything);
+    assert!(Settings::parse_json("{}").file_search_use_everything);
+    assert!(Settings::parse_json(r#"{"theme":"dark"}"#).file_search_use_everything);
+    assert!(Settings::parse_json(r#"{"file_search_use_everything":1}"#).file_search_use_everything);
+    let off = Settings {
+        file_search_use_everything: false,
+        ..Settings::default()
+    };
+    assert!(!Settings::parse_json(&off.to_json_string()).file_search_use_everything);
+    assert!(
+        !Settings::import_backup(&off.export_backup(), &Settings::default())
+            .unwrap()
+            .file_search_use_everything
+    );
+}
+
 #[test]
 fn search_steam_games_roundtrip() {
     // 2026-10-07：默认关（Steam 游戏默认不参与搜索）；字段缺失（旧版本

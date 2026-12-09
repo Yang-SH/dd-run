@@ -1,7 +1,29 @@
 # 搜索设置「Everything 搜索」开关实施方案
 
-> **状态**：规划中 ｜ **版本**：v1.1 ｜ **最后更新**：2026-12-08
+> **状态**：已实施（2026-12-09；§10 清单除金图重生成与真机走查外全部完成，偏差见下方「落地记录」）｜ **版本**：v1.2 ｜ **最后更新**：2026-12-09
 > **关联**：[search-file.md](./search-file.md) · [search.md](./search.md) · [file-search-local-index-plan-2026-12-03.md](./file-search-local-index-plan-2026-12-03.md) · [file-search-index-scope-plan-2026-12-08.md](./file-search-index-scope-plan-2026-12-08.md)（配套：索引范围）
+
+**落地记录（2026-12-09，实施batch 1–3 + 文档；batch 4 的金图见 §10 末项）**：
+
+- 批次 1–3 按 §5 逐条落地，测试与文案分支齐全。三处与方案原文的偏差：
+  1. **池快照注入没有新建方法**：§5.5 建议的 `inject_filesearch_runtime_env_on_pool` 与既有的
+     `inject_filesearch_index_on_pool`（2026-12-08 索引范围引入，Meta / Full / 运行期三处已在调）
+     职责相同，直接扩写后者（注解与 doc 同步说明它现在还带语言与 `DDRUN_DISABLE_EVERYTHING`），
+     方法名保留「index」的历史来源以免改 6 处调用点与方案文档引用。
+  2. **`dd-gui/src/lib.rs` 加 `#![recursion_limit = "256"]`**：`Settings::to_json_string` 的
+     `json!` 键数已顶到默认 128 上限，加 `file_search_use_everything` 后触发 E0275
+     （`recursion limit reached while expanding json_internal!`）。放宽一次并在注释里写明
+     「再逼近应改分段构造」。
+  3. `restart_aggregation` / `main.rs` 的 `spawn_aggregation` 参数顺序按实际签名（`lang` 之后、
+     `ext_settings` 之前）落地，与 §5.7 一致。
+- 单测：`settings::tests::file_search_use_everything_roundtrip`、
+  `aggregator::tests::filesearch_env_carries_language_and_backend_switch`、
+  `inject_index_scope_updates_pool_snapshot_only` 增开关断言、
+  sidecar 三条（`disable_everything_env_flag_parsing` /
+  `everything_off_copy_does_not_ask_to_install_everything` /
+  `fallback_subtitle_reflects_backend_switch`）——全部通过。
+- 尚未做：`settings_search.png` 金图重生成（新增一行必然失配；按既定流程走 CI
+  正典，见 §7.2）、真机四步走查（§7.4）。
 
 **结论**：新增一个**持久化布尔设置**（默认开），关闭后宿主向文件搜索 sidecar 注入
 `DDRUN_DISABLE_EVERYTHING=1`，sidecar 在唯一探活入口 `everything_available()` 直接返回

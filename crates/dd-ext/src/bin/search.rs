@@ -23,7 +23,9 @@
 //!
 //! 速度打磨（扩展侧，零宿主改动即可生效）：
 //! 1. **探测缓存**：`available()` 探测结果按 TTL 缓存（默认 3s），避免每次按键
-//!    都探测 Everything（IPC 轻量探活优先，回落 `es.exe -get-everything-version`）。
+//!    都探测 Everything（IPC 轻量探活优先，回落 `es.exe -get-everything-version`）；
+//!    用户在设置页关掉「Everything 搜索」（`DDRUN_DISABLE_EVERYTHING=1`）时
+//!    闸门直接返回 `false`，不探测、不调用 Everything。
 //! 2. **超时收紧**：探活与查询统一 `ES_TIMEOUT = 1200ms`（宿主 `get_items` 超时 2000ms，留余量）。
 //! 3. **结果数自适应**：默认 30 条，评分排序稳定；海量结果只取前 N。
 //! 4. **查询直透**：Everything 全部搜索语法（`ext:`/`dm:`/`path:`/通配符/正则）
@@ -34,7 +36,8 @@
 //! [`docs/search-file.md`](../../docs/search-file.md)）。协议 v1.0 冻结：
 //! **未新增任何协议方法**，完全复用 provider 模型。
 
-// 本地索引回落：Everything 的 IPC 与 es.exe 都不可用时，由该 sidecar 私有模块接管。
+// 本地索引回落：Everything 被用户关闭（`DDRUN_DISABLE_EVERYTHING=1`），或其 IPC
+// 与 es.exe 都不可用时，由该 sidecar 私有模块接管。
 #[path = "../search_index.rs"]
 mod search_index;
 
@@ -164,12 +167,39 @@ struct AvailCache {
 }
 static AVAIL: Mutex<Option<AvailCache>> = Mutex::new(None);
 
+/// 宿主「Everything 搜索」开关关闭时注入 `1`（也接受 true/yes/on）。
+/// 关闭 = 不探测、不调用 Everything，文件搜索直接走内置本地索引。
+const ENV_DISABLE_EVERYTHING: &str = "DDRUN_DISABLE_EVERYTHING";
+
+/// 环境变量值 → 是否禁用 Everything（纯函数，单测锚点）。
+fn parse_disable_everything(raw: Option<&str>) -> bool {
+    matches!(
+        raw.map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    )
+}
+
+/// 进程级缓存：环境在 sidecar 生命周期内不变，只读一次。
+fn everything_disabled() -> bool {
+    static DISABLED: LazyLock<bool> = LazyLock::new(|| {
+        parse_disable_everything(std::env::var(ENV_DISABLE_EVERYTHING).ok().as_deref())
+    });
+    *DISABLED
+}
+
 /// Everything 是否可用（带 TTL 缓存，避免每次按键都探测）。
 ///
 /// **探活顺序（§9.2 P2）**：IPC 轻量探活优先（`FindWindowW` + `is_ipc_available` +
 /// `is_db_loaded`，不建 client、不起线程）；IPC 不可用再回落 `es.exe -get-everything-version`
 /// （Everything 未运行时 es 以非 0 退出码失败，8 = 无 IPC 窗口）。
+///
+/// 用户在设置页关掉「Everything 搜索」（`DDRUN_DISABLE_EVERYTHING=1`）时直接返回
+/// `false`：不探测、不缓存、不调用 Everything——这是全链路（Ctrl+F 文件页 / 根页
+/// 内联 / 构建取消探针）唯一的改变后端的闸门。
 fn everything_available() -> bool {
+    if everything_disabled() {
+        return false;
+    }
     let now = Instant::now();
     if let Some(c) = AVAIL.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         if now.duration_since(c.at) < AVAIL_TTL {
@@ -1248,20 +1278,36 @@ fn hint_subtitle(status: search_index::LocalStatus) -> &'static str {
 
 /// Everything 与本地索引都不可用时的引导项（方案 §5.7 文案）。
 fn guide_item() -> CommandItem {
-    CommandItem {
-        id: "files.guide".into(),
-        title: tr(
-            "未检测到 Everything，本地索引也不可用",
-            "Everything not detected and local index unavailable",
+    guide_item_with(everything_disabled())
+}
+
+/// 引导项文案（按后端开关分支）：关闭 Everything 是用户主动选择，不得再提示
+/// 「安装 / 运行 Everything」。
+fn guide_item_with(everything_off: bool) -> CommandItem {
+    let (title, subtitle): (&'static str, &'static str) = if everything_off {
+        (
+            tr("内置文件索引不可用", "Built-in file index unavailable"),
+            tr(
+                "请检查桌面 / 文档 / 下载目录是否可读，或在搜索设置中开启 Everything 搜索",
+                "Check that Desktop / Documents / Downloads are readable, or enable Everything search in Settings",
+            ),
         )
-        .into(),
-        subtitle: Some(
+    } else {
+        (
+            tr(
+                "未检测到 Everything，本地索引也不可用",
+                "Everything not detected and local index unavailable",
+            ),
             tr(
                 "请安装并运行 Everything，或检查桌面 / 文档 / 下载目录是否可读",
                 "Install and run Everything, or check that Desktop / Documents / Downloads are readable",
-            )
-            .into(),
-        ),
+            ),
+        )
+    };
+    CommandItem {
+        id: "files.guide".into(),
+        title: title.into(),
+        subtitle: Some(subtitle.into()),
         icon: Some(Icon {
             kind: IconKind::Glyph,
             value: GLYPH_SEARCH.to_string(),
@@ -1272,6 +1318,22 @@ fn guide_item() -> CommandItem {
         text_to_suggest: None,
         more_commands: None,
         command: CommandRef::Invoke,
+    }
+}
+
+/// 引导项点击后的 Toast（与 [`guide_item_with`] 同口径，避免条目与 Toast
+/// 说法不一致）。
+fn guide_toast(everything_off: bool) -> &'static str {
+    if everything_off {
+        tr(
+            "内置文件索引不可用：请检查桌面 / 文档 / 下载目录，或在搜索设置中开启 Everything 搜索",
+            "Built-in file index unavailable — check Desktop / Documents / Downloads or enable Everything search in Settings",
+        )
+    } else {
+        tr(
+            "未检测到 Everything，本地索引也不可用：请安装并运行 Everything，或检查桌面 / 文档 / 下载目录",
+            "Everything not detected and local index unavailable — install/run Everything or check Desktop / Documents / Downloads",
+        )
     }
 }
 
@@ -1347,17 +1409,27 @@ fn top_level_commands() -> Vec<CommandItem> {
     }]
 }
 
+/// 兜底入口副标题（按后端开关分支）：关闭 Everything 后不得再宣称「用
+/// Everything 搜索」。
+fn fallback_subtitle(everything_off: bool) -> &'static str {
+    if everything_off {
+        tr(
+            "搜索本地文件（内置索引）",
+            "Search local files (built-in index)",
+        )
+    } else {
+        tr(
+            "用 Everything 搜索本地文件",
+            "Search local files with Everything",
+        )
+    }
+}
+
 fn fallback_commands() -> Vec<CommandItem> {
     vec![CommandItem {
         id: "files.search.query".into(),
         title: tr("在文件中搜索 {query}", "Search files for {query}").into(),
-        subtitle: Some(
-            tr(
-                "用 Everything 搜索本地文件",
-                "Search local files with Everything",
-            )
-            .into(),
-        ),
+        subtitle: Some(fallback_subtitle(everything_disabled()).into()),
         icon: Some(Icon {
             kind: IconKind::Glyph,
             value: GLYPH_SEARCH.to_string(),
@@ -1896,11 +1968,7 @@ fn handle_invoke(params: &InvokeParams) -> (CommandResult, Vec<Effect>) {
         ),
         "files.guide" => (
             CommandResult::ShowToast {
-                message: tr(
-                    "未检测到 Everything，本地索引也不可用：请安装并运行 Everything，或检查桌面 / 文档 / 下载目录",
-                    "Everything not detected and local index unavailable — install/run Everything or check Desktop / Documents / Downloads",
-                )
-                .to_string(),
+                message: guide_toast(everything_disabled()).to_string(),
                 duration_ms: Some(3000),
             },
             Vec::new(),
@@ -1943,6 +2011,15 @@ fn handle_invoke(params: &InvokeParams) -> (CommandResult, Vec<Effect>) {
 fn main() {
     // T7：日志后端先初始化（幂等），再启动本地索引预热，避免预热线程早期日志丢失。
     dd_protocol::logging::init();
+    // 真机核对生效状态用（用户可在设置页切换 Everything 搜索）。
+    log::info!(
+        "[dd-ext-filesearch] Everything 搜索：{}",
+        if everything_disabled() {
+            "关闭（使用内置索引）"
+        } else {
+            "开启"
+        }
+    );
     search_index::warm_start();
     run(&spec());
 }
@@ -2699,6 +2776,44 @@ mod tests {
             );
             assert!(!item.title.is_empty(), "{expected_id} 应有标题");
         }
+    }
+
+    // ─── 文件搜索后端开关（2026-12-07：DDRUN_DISABLE_EVERYTHING）─────
+    #[test]
+    fn disable_everything_env_flag_parsing() {
+        for raw in [Some("1"), Some("true"), Some("YES"), Some(" on ")] {
+            assert!(parse_disable_everything(raw), "{raw:?} 应判为关闭");
+        }
+        for raw in [None, Some("0"), Some("false"), Some("off"), Some("")] {
+            assert!(!parse_disable_everything(raw), "{raw:?} 不应判为关闭");
+        }
+    }
+
+    #[test]
+    fn everything_off_copy_does_not_ask_to_install_everything() {
+        let off = guide_item_with(true);
+        let on = guide_item_with(false);
+        assert_eq!(off.id, "files.guide");
+        assert_ne!(off.title, on.title, "关闭态的引导标题必须区分");
+        assert!(
+            off.title.contains("内置") || off.title.contains("Built-in"),
+            "关闭态应指向内置索引：{}",
+            off.title
+        );
+        assert_ne!(
+            guide_toast(true),
+            guide_toast(false),
+            "条目与 Toast 必须同口径"
+        );
+    }
+
+    #[test]
+    fn fallback_subtitle_reflects_backend_switch() {
+        assert!(fallback_subtitle(false).contains("Everything"));
+        assert!(
+            !fallback_subtitle(true).contains("Everything"),
+            "关闭态不得再宣称用 Everything 搜索"
+        );
     }
 
     // ─── T-13 索引容量上限（长跑内存泄漏防线）─────────────────────

@@ -112,6 +112,7 @@ pub fn spawn_aggregation(
     engines_json: String,
     disabled: Vec<String>,
     lang: crate::settings::Lang,
+    file_search_use_everything: bool,
     ext_settings: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
 ) {
     thread::spawn(move || {
@@ -181,6 +182,9 @@ pub fn spawn_aggregation(
                 .entry
                 .env
                 .insert("DDRUN_LANG".to_string(), lang_str.clone());
+            // 文件搜索后端开关（2026-12-07）：与语言同属进程启动期环境；
+            // filesearch 之外的扩展在函数内直接跳过。
+            aggregator::inject_filesearch_env(ext, &lang_str, file_search_use_everything);
         }
         // ② Ext×N：完成序逐个回传（快扩展先到先渲染——C2 的核心）。
         aggregator::collect_top_level_streaming(
@@ -233,7 +237,8 @@ impl PaletteApp {
         self.pool.arrived.clear(); // 新一轮开始（旧轮结果由 Root 列表持有）
         self.pool.exts = meta.exts;
         // 2026-12-08：Meta 是扫描原样（注入发生在其后），覆盖池快照后补一次
-        // 索引范围，否则 warm 复热拿不到 DD_EXT_CFG_INDEX_*。
+        // 索引范围，否则 warm 复热拿不到 DD_EXT_CFG_INDEX_*。2026-12-07 起同一
+        // 入口也补语言与文件搜索后端开关（DDRUN_DISABLE_EVERYTHING）。
         self.inject_filesearch_index_on_pool();
         self.pool.trust = meta.trust;
         self.pool.ledger_state = meta.ledger_state;
@@ -449,7 +454,8 @@ impl PaletteApp {
         self.pool.sources = payload.sources;
         self.pool.processes = payload.processes;
         self.pool.exts = payload.exts;
-        // 2026-12-08：同上——整包覆盖后补注入索引范围（warm 复热口径）。
+        // 2026-12-08：同上——整包覆盖后补注入索引范围（warm 复热口径）；
+        // 2026-12-07 起同一入口也补语言与文件搜索后端开关。
         self.inject_filesearch_index_on_pool();
         self.pool.trust = payload.trust;
         self.pool.ledger_state = payload.ledger_state;
@@ -634,6 +640,25 @@ mod tests {
         assert!(
             app.draft.settings.ext_settings.is_empty(),
             "池快照注入不写回持久化配置"
+        );
+        // 2026-12-07：同一入口也补文件搜索后端开关——默认开 → `0`；
+        // 关掉后重注入 → `1`（warm 复热不得回到 Everything）。
+        assert_eq!(
+            env.get("DDRUN_DISABLE_EVERYTHING").map(String::as_str),
+            Some("0"),
+            "默认开 Everything → 0"
+        );
+        app.draft.settings.file_search_use_everything = false;
+        app.inject_filesearch_index_on_pool();
+        assert_eq!(
+            app.pool.exts[0]
+                .manifest
+                .entry
+                .env
+                .get("DDRUN_DISABLE_EVERYTHING")
+                .map(String::as_str),
+            Some("1"),
+            "关闭 Everything → 1"
         );
     }
 
