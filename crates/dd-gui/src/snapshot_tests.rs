@@ -41,6 +41,12 @@
 //! 按本文件既定流程以 `workflow_dispatch`（`update_snapshots=true`，
 //! run 48062274658）在本 job 环境重生成全部金图并入库——换代即迁移正典，
 //! 不是调宽容差。
+//!
+//! **R11（2026-12-09）**：搜索设置「搜索行为」卡新增第 4 行「Everything 搜索」
+//! 开关（`file-search-everything-switch-plan-2026-12-07.md`），`settings_search`
+//! 出现真实内容改动（117,391 → 115,928 B，其余 18 张逐字节未变）。同流程
+//! `workflow_dispatch`（`update_snapshots=true`，run 48225059464）重生成，
+//! 只回写这一张。
 
 use crate::app::aggregate_job::{AggregateEvent, AggregatePayload};
 use crate::settings::{Settings, ThemePref};
