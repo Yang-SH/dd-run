@@ -22,7 +22,29 @@
 use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
+use std::sync::Mutex;
+
+#[cfg(windows)]
 use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
+/// Shell 图标抽取的**进程级串行锁**（仅 Windows）。
+///
+/// 2026-12-09 定位：`dd-ext-search` 测试进程在 CI 上稳定 `0xc0000005`，探针取证显示
+/// 出错指令落在 `MEM_FREE` 的映像区（`state=0x10000`、`protect=0x1`）——典型的
+/// 「跳进已卸载 DLL」，调用链根部是图标 worker（4 线程）里的 `SHGetFileInfoW`。
+/// Shell 侧在取图标时按引用计数装载/卸载 `imageres.dll` 一类资源模块，多线程同时
+/// 进入时存在窄窗口：一边 `FreeLibrary`，另一边还在该模块里执行。
+///
+/// 这里只把 **Shell 调用本身**串行化：PNG 编码、alpha 修正与落盘仍各线程并行，
+/// 图标管线总体吞吐不受影响（每次调用是微秒级的资源查询，且有磁盘缓存）。
+#[cfg(windows)]
+static SHELL_ICON_LOCK: Mutex<()> = Mutex::new(());
+
+/// 取 Shell 图标串行锁（中毒视为已释放：单次图标失败不该拖垮后续抽取）。
+#[cfg(windows)]
+fn shell_icon_guard() -> std::sync::MutexGuard<'static, ()> {
+    SHELL_ICON_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// PNG 魔数（含前 8 字节）；缓存自愈判据见 [`is_png`]。
 const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
@@ -215,13 +237,16 @@ pub unsafe fn shfileinfo_png(path: &Path) -> Option<Vec<u8>> {
         .chain(std::iter::once(0))
         .collect();
     let mut fi: SHFILEINFOW = std::mem::zeroed();
-    let hr = SHGetFileInfoW(
-        path_wide.as_ptr(),
-        0,
-        &mut fi,
-        std::mem::size_of::<SHFILEINFOW>() as u32,
-        SHGFI_ICON | SHGFI_LARGEICON,
-    );
+    let hr = {
+        let _shell = shell_icon_guard();
+        SHGetFileInfoW(
+            path_wide.as_ptr(),
+            0,
+            &mut fi,
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_LARGEICON,
+        )
+    };
     if hr == 0 || fi.hIcon.is_null() {
         return None;
     }
@@ -250,13 +275,16 @@ unsafe fn shfileinfo_generic_png(attributes: u32) -> Option<Vec<u8>> {
     // 属性口径下路径不落地：占位名即可（无扩展名 + 调用方给的 DIRECTORY 属性）。
     let name: Vec<u16> = "folder".encode_utf16().chain(std::iter::once(0)).collect();
     let mut fi: SHFILEINFOW = std::mem::zeroed();
-    let hr = SHGetFileInfoW(
-        name.as_ptr(),
-        attributes,
-        &mut fi,
-        std::mem::size_of::<SHFILEINFOW>() as u32,
-        SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES,
-    );
+    let hr = {
+        let _shell = shell_icon_guard();
+        SHGetFileInfoW(
+            name.as_ptr(),
+            attributes,
+            &mut fi,
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES,
+        )
+    };
     if hr == 0 || fi.hIcon.is_null() {
         return None;
     }
