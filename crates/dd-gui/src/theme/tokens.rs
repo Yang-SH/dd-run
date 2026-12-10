@@ -261,6 +261,15 @@ pub const FOCUS_RING_W: f32 = 2.0;
 pub const TOAST_W: f32 = 292.0;
 /// Toast bottom-end 距面板边距（G-08/G-10：24，4px ramp）。
 pub const TOAST_MARGIN: f32 = 24.0;
+/// Toast **底边**距（右侧仍走 [`TOAST_MARGIN`]）。
+///
+/// 面板底部有一条固定页脚（`FOOTER_PAD_Y × 2 + KEYCAP_H` = 36 高，键位图例
+/// 「执行 Enter / 返回 隐藏 Esc」所在）。Toast 若照旧贴窗口底 24，就会压在页脚
+/// 上把图例切掉一半（2026-12-10 真机反馈：截图里 Toast 正盖住 `返回 隐藏 Esc`）。
+/// 故底边距 = 页脚高 36 + 8 留白 = 44，Toast 浮在页脚之上。
+pub const TOAST_BOTTOM: f32 = 44.0;
+/// 编译期自检：底边距必须大于右边距（否则又会压回页脚）。
+const _: () = assert!(TOAST_BOTTOM > TOAST_MARGIN);
 /// Dialog 外宽上限（G-06：≤600；内容 380–552）。
 pub const DIALOG_MAX_W: f32 = 600.0;
 /// 空态图标边长（G-09：32 → 48）。

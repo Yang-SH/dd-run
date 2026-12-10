@@ -45,7 +45,7 @@ pub use tokens::{
     LIST_GLYPH_PT, LIST_ICON_CELL, LIST_ICON_GAP, LIST_TITLE_PT, LOADING_TOP, NORMAL, ROW_H,
     ROW_RADIUS, SEARCHBAR_H, SEARCHBAR_RADIUS, SEMIBOLD_CJK_MIN_PT, SEMIBOLD_FAMILY,
     SEMIBOLD_TEXT_FAMILY, SETTINGS_CARD_GAP, SETTINGS_PAD_X, SPINNER_PERIOD, SPINNER_SIZE,
-    SPINNER_STROKE, TOAST_MARGIN, TOAST_W, ULTRA_FAST,
+    SPINNER_STROKE, TOAST_BOTTOM, TOAST_MARGIN, TOAST_W, ULTRA_FAST,
 };
 
 /// F-08：状态过渡进度（0→1）。动画关闭时直出目标值；开启时按 `dur` 插值。
@@ -697,6 +697,11 @@ mod tests {
         assert_eq!(ROW_RADIUS, 4, "行圆角 4（G-04）");
         assert_eq!(TOAST_W, 292.0, "Toast 宽 292（G-10）");
         assert_eq!(TOAST_MARGIN, 24.0, "Toast 距边 24（G-08）");
+        assert_eq!(
+            TOAST_BOTTOM,
+            FOOTER_PAD_Y * 2.0 + KEYCAP_H + 8.0,
+            "Toast 底边距 = 页脚高 36 + 8 留白 44（2026-12-10 真机：不再压住键位图例）"
+        );
         assert_eq!(DIALOG_MAX_W, 600.0, "Dialog 外宽上限 600（G-06）");
         assert_eq!(EMPTY_ICON, 48.0, "空态图标 48（G-09）");
         assert_eq!(EMPTY_TOP, 32.0, "空态顶部 32（G-08）");
