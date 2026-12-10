@@ -181,6 +181,60 @@ pub(crate) fn settings_panel_size(
     }
 }
 
+/// 面板最小尺寸按页面语义取值（2026-09-30「设置页拉小即布局崩坏」的收口）：
+/// 设置页 = 本页 clamp 后有效尺寸（面板拉不小；小屏等比收缩后 min 随之收缩，
+/// 恒 ≤ 实际尺寸，不会反向撑大窗口）；根页 = 全局下限 [`PANEL_MIN_W`]/[`PANEL_MIN_H`]。
+pub(crate) fn panel_min_size(is_settings: bool, target: (f32, f32)) -> (f32, f32) {
+    if is_settings {
+        target
+    } else {
+        (PANEL_MIN_W, PANEL_MIN_H)
+    }
+}
+
+/// v4.12 D37 ②：面板尺寸记忆的落盘决策（纯函数，`persist_panel_size` 的唯一判据）。
+///
+/// 返回 `Some(next)` = 需要写入（`next = None` 表示清除记忆）；`None` = 跳过本次。
+/// 判定顺序（任一条命中即跳过）：
+/// - `at_settings`：窗口当前处于**设置页几何**（含隐藏后尚未收回根页尺寸的
+///   残余态）→ 尺寸属设置页，不入根页记忆；
+/// - `cur ≈ settings_size`：硬护栏——设置页尺寸因 resize 未落地 / 被最小尺寸
+///   顶住而残留时，绝不当成用户拉伸（2026-12-10 真机：780×700 = 设置页基准
+///   被写进 `panel_size`，根页此后永久按设置页尺寸打开）；
+/// - 参照缺失（`shown` = 本进程尚未 show 过 / `cur` = 取不到 `inner_rect`）→
+///   无参照不落盘；
+/// - `cur ≈ shown`：未偏离程序设定值 = 用户未拉伸。
+///
+/// 通过上述闸门后：等于基准 `APP_W/APP_H` 时存 `None`（「从未拉伸」语义，基准
+/// 日后调整不残留旧记录），否则存取整后的当前尺寸。
+pub(crate) fn size_memory_write(
+    shown: Option<(f32, f32)>,
+    cur: Option<(f32, f32)>,
+    settings_size: Option<(f32, f32)>,
+    at_settings: bool,
+) -> Option<Option<(u32, u32)>> {
+    if at_settings {
+        return None;
+    }
+    let shown = shown?;
+    let (w, h) = cur?;
+    if let Some((sw, sh)) = settings_size {
+        if (w - sw).abs() <= SIZE_EPSILON && (h - sh).abs() <= SIZE_EPSILON {
+            return None;
+        }
+    }
+    if (w - shown.0).abs() <= SIZE_EPSILON && (h - shown.1).abs() <= SIZE_EPSILON {
+        return None;
+    }
+    let rounded = (w.round().max(1.0) as u32, h.round().max(1.0) as u32);
+    let baseline = (APP_W.round() as u32, APP_H.round() as u32);
+    Some(if rounded == baseline {
+        None
+    } else {
+        Some(rounded)
+    })
+}
+
 pub(crate) const FILE_SEARCH_EXT_ID: &str = "com.ddrun.filesearch";
 pub(crate) const FILE_SEARCH_PAGE_ID: &str = "files.results";
 
@@ -1342,34 +1396,10 @@ impl eframe::App for PaletteApp {
         // 时不 clamp）。
         let want_settings = self.view.stack.current().is_settings;
         if want_settings != self.window.settings_sized {
-            self.window.settings_sized = want_settings;
-            let (w, h) = if want_settings {
-                settings_panel_size(
-                    self.window.last_work_area,
-                    self.draft.settings.panel_size,
-                    crate::theme::ListMetrics::of(self.draft.settings.density).row_h,
-                )
-            } else {
-                root_panel_size(
-                    self.window.last_work_area,
-                    self.draft.settings.panel_size,
-                    crate::theme::ListMetrics::of(self.draft.settings.density).row_h,
-                )
-            };
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
-            // 设置页最小尺寸动态切换（2026-09-30 真机反馈"设置页拉小即布局
-            // 崩坏"）：进设置页抬高到**本页 clamp 后有效尺寸**（面板拉不小；
-            // 小屏等比收缩后 min 随之收缩，min 恒 ≤ 实际尺寸，不会反向撑大
-            // 窗口）；返回根页恢复全局下限 460×400。egui-winit 运行时真实
-            // 应用该命令（window.set_min_inner_size，自动 DPI 换算），与启动
-            // 期 `with_min_inner_size` 同字段；隐藏态下应用无害。所有进/出
-            // 路径都经本帧间 diff 收口，与 InnerSize 同帧同步，无遗漏面。
-            let min_size = if want_settings {
-                egui::vec2(w, h)
-            } else {
-                egui::vec2(PANEL_MIN_W, PANEL_MIN_H)
-            };
-            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(min_size));
+            // 尺寸 + 最小尺寸 + 参照三者由单一收口点下发（见
+            // [`Self::apply_panel_geometry`]：min 先于 size，避免返回根页的
+            // 收缩被上一页的最小尺寸顶住）。
+            let (w, h) = self.apply_panel_geometry(&ctx, want_settings);
             // v4.15 真机反馈修（2026-09-06）：程序性尺寸变化（进/出设置页）
             // 同时**重新居中**——否则移动过的窗口按原左上角缩放，移动设置页
             // 后退回再进，面板出现在移动后的位置而非默认居中位置。隐藏态
@@ -1672,6 +1702,57 @@ mod size_tests {
             clamp_to_workarea(650.0, 420.0, 1920.0, 1040.0),
             (650.0, 420.0),
         );
+    }
+
+    #[test]
+    fn min_size_follows_page_semantics() {
+        // 设置页：min = 本页 clamp 后有效尺寸（面板拉不小）
+        assert_eq!(panel_min_size(true, (780.0, 700.0)), (780.0, 700.0));
+        // 根页：恢复全局下限（460×400），与目标尺寸无关
+        assert_eq!(
+            panel_min_size(false, (650.0, 532.0)),
+            (PANEL_MIN_W, PANEL_MIN_H)
+        );
+        assert_eq!(
+            panel_min_size(false, (900.0, 640.0)),
+            (PANEL_MIN_W, PANEL_MIN_H)
+        );
+    }
+
+    /// 2026-12-10 真机回归：设置页 780×700 曾被当成用户拉伸写进 `panel_size`，
+    /// 根页此后永久按设置页尺寸打开（且因 root = max 恒等，尺寸差消失而固化）。
+    #[test]
+    fn settings_geometry_is_never_remembered() {
+        let root = Some((650.0, 532.0));
+        let settings = Some((780.0, 700.0));
+        // ① 窗口恰为设置页尺寸（resize 未落地 / 被旧 min 顶住）→ 不落盘
+        assert_eq!(
+            size_memory_write(root, Some((780.0, 700.0)), settings, false),
+            None
+        );
+        // ② 窗口仍处于设置页几何（隐藏后尚未收回根页尺寸）→ 不落盘
+        assert_eq!(
+            size_memory_write(root, Some((900.0, 640.0)), settings, true),
+            None
+        );
+        // ③ 未偏离程序设定值 = 用户未拉伸 → 不落盘
+        assert_eq!(size_memory_write(root, root, settings, false), None);
+        // ④ 用户真拉伸 → 落盘取整值
+        assert_eq!(
+            size_memory_write(root, Some((900.0, 640.4)), settings, false),
+            Some(Some((900, 640)))
+        );
+        // ⑤ 缩回基准 → 清除记忆（「从未拉伸」语义）
+        assert_eq!(
+            size_memory_write(root, Some((APP_W, APP_H)), settings, false),
+            Some(None)
+        );
+        // ⑥ 参照缺失 → 跳过（本进程尚未 show / 取不到 inner_rect）
+        assert_eq!(
+            size_memory_write(None, Some((900.0, 640.0)), settings, false),
+            None
+        );
+        assert_eq!(size_memory_write(root, None, settings, false), None);
     }
 
     #[test]
