@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- **验收 preflight 支持安装目录布局（2026-12-10，工具链改动）**：`tools/acceptance/win-preflight.ps1` 原先硬要 `-BinDir\dd-run.exe`，而安装目录（`G:\Program Files\dd-run`）里宿主是版本化文件名 `dd-run-<ver>.exe`、sidecar 在 `extensions.d\` 下，直接指过去会报「找不到 dd-run.exe」——2026-12-10 真跑撞到。改法：宿主缺省名不存在时取**唯一**的 `dd-run-*.exe`（多个则报错要求显式指定，不猜），sidecar 同时扫 bin 根与 `extensions.d\`，验收目录里宿主一律复制成 `dd-run.exe`（`-Start` 与剧本按这个名字拉起）。实测两条路径：`-DryRun` 识别「宿主 `dd-run-0.4.0.exe` + sidecar 1 个」；`-Start` 从安装目录起隔离实例（镜像真实 `config.json`），`win-teardown.ps1` 回 `verdict=unchanged`（真实 config/usage/history/trust 逐字节未变）。剧本 `docs/acceptance-leg-runbook-2026-12-09.md` §2 前置同步。
+
 - **本机重出 0.4.0 包（2026-12-10，版本号未变，含 12-08/12-09 全部源码）**：在 main `ea774cb` 上重跑 `bash tools/package.sh`，产物 `dist/dd-run-0.4.0.exe` **9,791,488 B**（`74c44d751e51…`）、`dist/extensions.d/dd-ext-search.exe` **1,026,048 B**（`c8c011af635d…`）、`dist/dd-run-0.4.0-portable.zip` **4,936,927 B**（`07e1e50d0a0f…`），`SHA256SUMS.txt` 四行重算。相较 12-07 那版：宿主 +53,248 B、sidecar +23,040 B，内容增量 = 索引范围四档、扩展信任就地刷新、Everything 搜索开关与 `cargo dev`。旧产物备份 `target/dist-backup-20261210-1140`，旧安装件备份 `target/install-backup/*.20261210-1209`。隔离 `APPDATA` 冒烟：10 s 内聚合完成、`文件搜索 warm`、无 panic；随后覆盖 `G:\Program Files\dd-run\`，装后 `dd-run-cli --conformance` 全表面通过（117 ms），`config.json` 已出现 `index_scope` / `index_roots`。
   两处只有真跑才暴露的前提，本条目一并记档：
   ① **链接前提**：本机 rustup 自带的 gnu `self-contained` 只有 `as` / `dlltool` / `ld` / `gcc` 驱动，缺 `crt2.o`、`crtbegin.o` 与 `cc1`，直接跑 `package.sh` 会在第一个 build script 上 `ld: cannot find crt2.o`；把 mingw-w64 的 `bin`（本机 `G:\mingw64\bin`）前置到 `PATH` 后正常。`rust-mingw` 组件不能替代完整 mingw-w64（见 `CONTRIBUTING.md` 环境搭建第 3 条）。
