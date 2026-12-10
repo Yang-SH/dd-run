@@ -6,7 +6,7 @@
 
 ## [0.4.1] - 2026-12-10
 
-> **状态：已发布**（tag `v0.4.1`，2026-12-10）。版本 0.4.0 → 0.4.1；Windows 包先由维护者在本机 `bash tools/package.sh` 重出并覆盖安装验证（宿主 9,793,536 B / sidecar 1,026,048 B / portable zip 4,938,158 B），随后按 §7.2 走 `v*` tag + release 工作流出三平台产物与 `SHA256SUMS.txt`（CI 构建字节数与 run 号随发版链回填）。下列条目即 `[Unreleased]` 期累积的全部变更（归段时按原序整体下移，未改写内容）。
+> **状态：已发布**（tag `v0.4.1`，2026-12-10；release run `48529549465`）。版本 0.4.0 → 0.4.1；Windows 包先由维护者在本机 `bash tools/package.sh` 重出并覆盖安装验证，随后经 tag 触发 release 工作流出三平台产物与 `SHA256SUMS.txt`——CI 构建 `dd-run-0.4.1.exe` **9,789,440 B** / sidecar **1,020,416 B**（本机出包 9,793,536 B / 1,026,048 B，差异为构建调用面与服务端重编译量级）、`dd-run-0.4.1-portable.zip` **4,936,330 B**、Linux x86_64 tar.gz 6,421,589 B、macOS aarch64 tar.gz 3,845,423 B，Release 已发布（非 draft / 非 prerelease）。下列条目即 `[Unreleased]` 期累积的全部变更（归段时按原序整体下移，未改写内容）。
 
 ### 发布摘要（自 0.4.0 起的变更）
 
