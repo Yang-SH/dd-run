@@ -49,6 +49,8 @@ Linux/macOS 将 `--platform` 替换为 `linux` 或 `macos`。`quality` 覆盖 bu
 
 注意：上述门禁均为 debug profile——**「全绿」≠「出得了包」**，交付/发布/体积测量前实跑 `bash tools/package.sh`。
 
+**Windows 上跑门禁别把 `PATH` 清空**：`PATH` 必须保留 `C:\Windows\System32`。`-p dd-ext --lib` 里的 `run_capture_timeouts_long_command` 会 spawn `cmd.exe /C ping -n 10 127.0.0.1` 验证 3 s 超时；精简环境（只带 MSYS/mingw 路径的终端或沙箱）里 `cmd.exe` 仍能由系统目录搜索到，但 `ping` 在 cmd 内部不可解析、进程立刻以错误退出，用例会以「超过 3s 的命令应被终止」**假失败**（2026-12-10 实测：缺 System32 时红，补回后 3.05 s 绿）。
+
 修改 `tests/suite.json` 或测试文档后，先运行 `node tools/test-suite.mjs docs --write`，再运行 `node tools/docscan.mjs --write-index` 回填 INDEX 行数；CI 使用严格模式检查。
 
 ## 仓库纪律
