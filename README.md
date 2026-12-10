@@ -2,11 +2,11 @@
 
 [English](./README.md) | [简体中文](./README.zh-CN.md)
 
-> **状态**：生效中 ｜ **版本**：v0.4.0 ｜ **最后更新**：2026-12-01
+> **状态**：生效中 ｜ **版本**：v0.4.1（本地候选，未发布） ｜ **最后更新**：2026-12-10
 
 **A command palette / launcher written in Rust, built on a platform-agnostic core.** **Windows** is the primary supported platform; macOS / Linux portable builds ship as CI-gated previews (same codebase, all three platforms under blocking CI gates; real-device acceptance in progress). Design inspired by the [PowerToys Command Palette (CmdPal)](https://github.com/microsoft/PowerToys/tree/main/src/modules/cmdpal) module.
 
-> **Status**: MVP milestones **M0–M9 are all closed** and verified on real hardware (M0–M6 core panel & settings; M7 release engineering; M8 extension ecosystem validation; M9 in-process built-ins). **v0.3.0** published **2026-11-23** (previous: v0.2.1, 2026-10-11) — see the `[0.3.0]` section for the cumulative highlights since v0.2.1 (quality gates, repository restructure, feature increments). **v0.4.0** published **2026-12-01** (previous: v0.3.0, 2026-11-23) — see the `[0.4.0]` section for the changes since v0.3.0. See [`docs/implementation.md`](./docs/implementation.md) §5 for milestone progress and §6.1 for the follow-ups ledger.
+> **Status**: MVP milestones **M0–M9 are all closed** and verified on real hardware (M0–M6 core panel & settings; M7 release engineering; M8 extension ecosystem validation; M9 in-process built-ins). **v0.3.0** published **2026-11-23** (previous: v0.2.1, 2026-10-11) — see the `[0.3.0]` section for the cumulative highlights since v0.2.1 (quality gates, repository restructure, feature increments). **v0.4.0** published **2026-12-01** (previous: v0.3.0, 2026-11-23) — see the `[0.4.0]` section for the changes since v0.3.0; **v0.4.1 is a local candidate (2026-12-10, no tag / not published)** — see the `[0.4.1]` section. See [`docs/implementation.md`](./docs/implementation.md) §5 for milestone progress and §6.1 for the follow-ups ledger.
 
 ---
 

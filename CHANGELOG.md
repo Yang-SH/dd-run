@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-10
+
+> **状态：本地候选（未发布）**。工作区版本已升 0.4.0 → 0.4.1，Windows 包由维护者在本机用 `bash tools/package.sh` 重出并覆盖安装验证；**尚未打 tag、未走 release 工作流、未上传任何资产**，`v0.4.0`（2026-12-01）仍是最新已发布版本。下列条目即 `[Unreleased]` 期累积的全部变更（归段时按原序整体下移，未改写内容）。
+
+### 发布摘要（自 0.4.0 起的变更）
+
+- **文件搜索可用性**：新增「索引范围」四档（默认 / 用户目录 / 所有本地固定盘 / 自定义目录）与「Everything 搜索」开关；修复「所有本地固定盘」静默回落默认三根（`GetDriveTypeW` 根路径拼错导致 `all_fixed` 恒为空）、文件图标改真正的系统图标（COM 口径）、根页文件结果与命令结果混排、内联文件查询失败自动重试一次并留痕、无 Everything 时的本地只读索引（含预算截断提示与时间越界防护）。
+- **面板唤起观感**：cloak 常驻 + 就绪帧 + 热键快速路径落地，隐藏/唤起不再走 `ShowWindow` 显隐；每次用户唤起重置到根页并在后台刷新；本次修复「唤起时高亮先跳『计算器』再跳回『打开终端』」与首屏逐项换表的刷屏观感（刷新轮合并到 `Done`、选中钉身份）。
+- **设置与外观**：Fluent 2 排印/控件尺寸/小控件/阴影与动效收口，高对比度主题（运行期 1Hz 热刷新）与 `accesskit` 无障碍语义（角色/名称/状态、Toast live-region）接入。
+- **信任与安全**：设置页「扩展」信任状态就地刷新（不再需要重启宿主才能批准）；P2-10 宿主签名决策入档（采纳 SignPath OSS，仅发版链 `dist/dd-run-<ver>.exe` 签）；P1-15 socket 用例时序假失败修复；单实例/超时/崩溃分类用例补齐。
+- **工程与发布链**：`main` 开启分支保护（一切改动走 PR，5 项必需检查）；新增 `cargo dev`（构建后自动同步 sidecar 到 `target\<profile>\extensions.d`）；统一测试集与金图正典重生成（R10）；`tools/acceptance/` 三件套与逐腿剧本（支持直接指向安装目录）；记录 Windows 出包的 mingw-w64 前提与本地门禁的 `PATH` 前提。
+- **测试基线**：Windows 本机 Rust `cargo test --workspace` **1021 passed / 0 failed / 24 ignored**、`dd-gui --lib` **517 passed / 0 failed / 18 ignored**、Node **124 passed / 5 skipped**；`clippy -D warnings` 与 `fmt --check` 干净（`target/gate-20261210-release.log`）。
+- **本机包（0.4.1）**：`dist/dd-run-0.4.1.exe` **9,793,024 B**（`03f0c143f713…`）、`dist/extensions.d/dd-ext-search.exe` **1,026,048 B**（`c34d40ca58ef…`）、`dist/dd-run-0.4.1-portable.zip` **4,937,931 B**（`0c6922d0ae64…`）；覆盖安装到 `G:\Program Files\dd-run\`，`HKCU\...\Run` 的 `dd-run` 值同步指向 `dd-run-0.4.1.exe`。安装后首启日志实证「宿主升级（0.4.0 → 0.4.1）→ 静默重钉」+ `文件搜索 warm（1 命令）`——**这次没有再手工改台账**，也印证了上一条的结论（正式发版升版本号即可，别用同版本重打包）。旧件备份 `target/install-backup/20261210-1532`、旧 `dist` 备份 `target/dist-backup-20261210-1530`。
+
+### 明细（归段前 `[Unreleased]` 条目，按原序保留）
+
 - **修「唤起面板时高亮先跳『计算器』再跳回『打开终端』」+ 首屏刷新观感（2026-12-10 真机反馈）**：两个症状同一条链路。① `show()` 起刷新轮后，聚合是**逐扩展流式到达**的（C2），而 `apply_aggregate_ext` 每次到达都整包重建 Root 列表——于是屏幕上先出现**最早完成的那一个扩展**的条目（本机常是 in-process 的「计算器」），选中被 `clamp_selection` 落到第 1 行，高亮跟着跳过去；② 其余扩展到达后整表回来，但 `rebuild_root_from_arrived` 是**先按身份恢复选中、再 `sync_usage_index()` 注入使用频次快照**，`set_usage` 的重排只夹紧行号不钉身份，于是高亮又被挪回「新行号」上的另一条（本机是「打开终端」）。而 `aggregate_rx` 在途时 `logic()` 每帧 `request_repaint`，中间那张「只剩计算器」的列表**确实被画出来了**——这就是「刷新效果很奇怪」。修法：① `ExtPool` 新增 `refresh_coalesce`，`restart_aggregation` 在 Root 列表**非空**时置真（= 本轮是刷新而非首屏），刷新轮逐项到达只入 `arrived` 不换表、`Done`（及线程异常断连兜底）一次性重建——旧表本来就可交互，不损 C2 的「首项可交互」，只把 N 次可见换表压成 1 次；冷启动（列表为空）保持流式不变。② `PanelState::set_usage` 改为先记 `(ext_id, id)` 身份、重算后按身份恢复（`selected_identity` / `restore_identity`），重排不再挪走高亮。用例：`refresh_round_coalesces_until_done`（到达不换表、不挪高亮、Done 换新表且高亮仍在原命令上）、`usage_resort_keeps_selected_identity`（重排后高亮跟身份不跟行号）；既有 `streaming_first_arrival_renders_before_done` / `streaming_arrival_preserves_selection_by_identity` 保持绿。门禁：`dd-gui --lib` **517 passed / 0 failed / 18 ignored**、`clippy -p dd-gui --all-targets` 零告警、`fmt --check` 干净。**仅源码，未出包**——装到本机需重打包并重新批准 sidecar（同版覆盖 → `Pending`）。
 
 - **验收 preflight 支持安装目录布局（2026-12-10，工具链改动）**：`tools/acceptance/win-preflight.ps1` 原先硬要 `-BinDir\dd-run.exe`，而安装目录（`G:\Program Files\dd-run`）里宿主是版本化文件名 `dd-run-<ver>.exe`、sidecar 在 `extensions.d\` 下，直接指过去会报「找不到 dd-run.exe」——2026-12-10 真跑撞到。改法：宿主缺省名不存在时取**唯一**的 `dd-run-*.exe`（多个则报错要求显式指定，不猜），sidecar 同时扫 bin 根与 `extensions.d\`，验收目录里宿主一律复制成 `dd-run.exe`（`-Start` 与剧本按这个名字拉起）。实测两条路径：`-DryRun` 识别「宿主 `dd-run-0.4.0.exe` + sidecar 1 个」；`-Start` 从安装目录起隔离实例（镜像真实 `config.json`），`win-teardown.ps1` 回 `verdict=unchanged`（真实 config/usage/history/trust 逐字节未变）。剧本 `docs/acceptance-leg-runbook-2026-12-09.md` §2 前置同步。

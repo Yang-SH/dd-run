@@ -221,21 +221,26 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   const cargoLock = readFileSync(join(root, "Cargo.lock"), "utf8");
   const readme = readFileSync(join(root, "README.md"), "utf8");
   const readmeZh = readFileSync(join(root, "README.zh-CN.md"), "utf8");
-  assert.match(cargoToml, /^version = "0\.4\.0"$/m);
+  assert.match(cargoToml, /^version = "0\.4\.1"$/m);
   assert.match(changelog, /## \[0\.4\.0\] - 2026-12-01/);
   const firstRelease = changelog.match(/^## \[(\d+\.\d+\.\d+)\] - /m);
-  assert.equal(firstRelease?.[1], "0.4.0", "0.4.0 必须是最新已发布段");
-  assert.match(readme, /版本\*\*：v0\.4\.0/);
-  assert.match(readmeZh, /版本\*\*：v0\.4\.0/);
+  assert.equal(firstRelease?.[1], "0.4.1", "0.4.1 必须是最新已发布段（本地候选，未打 tag）");
+  assert.match(
+    changelog,
+    /## \[0\.4\.1\] - 2026-12-10[\s\S]{0,200}?本地候选（未发布）/,
+    "0.4.1 段必须显式标注「本地候选（未发布）」，避免与已发布版本混淆",
+  );
+  assert.match(readme, /版本\*\*：v0\.4\.1/);
+  assert.match(readmeZh, /版本\*\*：v0\.4\.1/);
   assert.match(readme, /published \*\*2026-12-01\*\*/);
   assert.match(readmeZh, /已于 \*\*2026-12-01\*\* 发布/);
   assert.match(readme, /9,270,784 B/);
   assert.match(checklist, /46587096238/);
   assert.match(implementation, /46587096238/);
   for (const pkg of ["dd-ext", "dd-ext-sample", "dd-gui", "dd-host", "dd-run-cli"]) {
-    assert.match(cargoLock, new RegExp(`name = "${pkg}"\\r?\\nversion = "0\\.4\\.0"`));
+    assert.match(cargoLock, new RegExp(`name = "${pkg}"\\r?\\nversion = "0\\.4\\.1"`));
   }
-  assert.doesNotMatch(cargoLock, /name = "dd-protocol"\r?\nversion = "0\.4\.0"/);
+  assert.doesNotMatch(cargoLock, /name = "dd-protocol"\r?\nversion = "0\.4\.1"/);
 
   const v137 = roadmap.slice(roadmap.indexOf("| v1.37"), roadmap.indexOf("| v1.38"));
   assert.match(v137, /P2-2 观测中断待重启/);
