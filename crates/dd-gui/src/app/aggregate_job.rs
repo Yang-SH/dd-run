@@ -229,6 +229,12 @@ impl PaletteApp {
             // 线程异常终止兜底（无 Done）：至少停掉加载态，别让面板永久转圈。
             self.pool.aggregating = false;
             self.pool.aggregate_rx = None;
+            // 刷新轮靠 Done 换表——没有 Done 就必须在这里补一次，否则本轮到达
+            // 的结果永远上不了屏幕（且合并标志会一直挂着）。
+            if self.pool.refresh_coalesce {
+                self.pool.refresh_coalesce = false;
+                self.rebuild_root_from_arrived();
+            }
         }
     }
 
@@ -271,7 +277,12 @@ impl PaletteApp {
                 .push((arrival.item.id().to_string(), proc));
         }
         self.pool.arrived.push(arrival.item);
-        self.rebuild_root_from_arrived();
+        // 刷新轮（列表已有上一轮完整内容）：先攒够再换，避免屏幕上的列表先缩成
+        // 「最早完成的那一个扩展」再长回来（2026-12-10 真机：唤起时高亮先跳
+        // 「计算器」再跳回「打开终端」）。旧表照常可交互，Done 时统一重建。
+        if !self.pool.refresh_coalesce {
+            self.rebuild_root_from_arrived();
+        }
         // A2「数据就绪」= 首个结果可交互的时刻（幂等；无扩展到达时 Done 兜底）
         if first {
             self.pool.cold.mark_first_interactive();
@@ -387,6 +398,12 @@ impl PaletteApp {
     fn finish_aggregation(&mut self, agg_ms: u64) {
         self.pool.aggregating = false;
         self.pool.aggregate_rx = None;
+        // 刷新轮把「逐项重建」推迟到了这里：到达集还完整，换表一次完成。
+        // 必须在 `arrived.clear()` 之前（重建的源就是它）。
+        if self.pool.refresh_coalesce {
+            self.pool.refresh_coalesce = false;
+            self.rebuild_root_from_arrived();
+        }
         self.pool
             .aggregation_started_at
             .get_or_insert_with(Instant::now);
@@ -738,6 +755,76 @@ mod tests {
             selected_after,
             Some(selected_before),
             "增量到达后选中项按身份恢复（不跳）"
+        );
+    }
+
+    /// 2026-12-10 真机反馈：唤起面板时列表先只剩「计算器」（最早完成的扩展）、
+    /// 高亮跟着跳过去，再被整表替换回「打开终端」。
+    /// 刷新轮（列表已有上一轮完整内容）必须攒到 `Done` 再换表——中途到达不动
+    /// 屏幕，且选中按身份保留。
+    #[test]
+    fn refresh_round_coalesces_until_done() {
+        let mut app = make_app();
+        app.pool.aggregate_rx = None;
+        app.pool.aggregating = true;
+        app.apply_aggregate_meta(empty_meta());
+        // 上一轮的完整内容：1 条，选中第 1 行
+        app.apply_aggregate_ext(arrival("old", &["打开终端"]));
+        let selected_before = app
+            .view
+            .stack
+            .root()
+            .list
+            .selected_item()
+            .map(|it| it.id.clone())
+            .expect("旧表已有选中");
+        assert_eq!(selected_before, "old.打开终端");
+
+        // 模拟 show() 起的刷新轮（列表非空 → 合并到 Done）
+        app.pool.refresh_coalesce = true;
+        app.apply_aggregate_ext(arrival("calc", &["计算器"]));
+        assert_eq!(
+            app.view.stack.root().list.visible_count(),
+            1,
+            "刷新轮首项到达不得把屏幕上的列表缩成 1 条新项"
+        );
+        assert_eq!(
+            app.view
+                .stack
+                .root()
+                .list
+                .selected_item()
+                .map(|it| it.id.as_str()),
+            Some("old.打开终端"),
+            "中途到达不得挪动高亮"
+        );
+
+        app.apply_aggregate_ext(arrival("shell", &["重启"]));
+        assert_eq!(
+            app.view.stack.root().list.visible_count(),
+            1,
+            "其余到达同样不换表"
+        );
+
+        app.finish_aggregation(7);
+        assert_eq!(
+            app.view.stack.root().list.visible_count(),
+            3,
+            "Done 一次性换成新表（old + calc + shell）"
+        );
+        assert_eq!(
+            app.view
+                .stack
+                .root()
+                .list
+                .selected_item()
+                .map(|it| it.id.as_str()),
+            Some("old.打开终端"),
+            "换表后高亮仍钉在原来那条命令上"
+        );
+        assert!(
+            !app.pool.refresh_coalesce,
+            "Done 后标志复位，下一次冷启动/新增轮次恢复流式"
         );
     }
 

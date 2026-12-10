@@ -946,5 +946,9 @@ impl PaletteApp {
         );
         self.pool.aggregate_rx = Some(rx);
         self.pool.aggregating = true;
+        // 2026-12-10：列表已有内容 → 本轮是「刷新」而非「首屏」。逐扩展到达不
+        // 重建列表（否则屏幕上会先只剩最早完成的那一个扩展的条目、选中跟着
+        // 跳到它，再被整表替换回原位）；Done 时一次性换新（见 finish_aggregation）。
+        self.pool.refresh_coalesce = !self.view.stack.root().list.items().is_empty();
     }
 }
