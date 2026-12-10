@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+- **本机重出 0.4.0 包（2026-12-10，版本号未变，含 12-08/12-09 全部源码）**：在 main `ea774cb` 上重跑 `bash tools/package.sh`，产物 `dist/dd-run-0.4.0.exe` **9,791,488 B**（`74c44d751e51…`）、`dist/extensions.d/dd-ext-search.exe` **1,026,048 B**（`c8c011af635d…`）、`dist/dd-run-0.4.0-portable.zip` **4,936,927 B**（`07e1e50d0a0f…`），`SHA256SUMS.txt` 四行重算。相较 12-07 那版：宿主 +53,248 B、sidecar +23,040 B，内容增量 = 索引范围四档、扩展信任就地刷新、Everything 搜索开关与 `cargo dev`。旧产物备份 `target/dist-backup-20261210-1140`，旧安装件备份 `target/install-backup/*.20261210-1209`。隔离 `APPDATA` 冒烟：10 s 内聚合完成、`文件搜索 warm`、无 panic；随后覆盖 `G:\Program Files\dd-run\`，装后 `dd-run-cli --conformance` 全表面通过（117 ms），`config.json` 已出现 `index_scope` / `index_roots`。
+  两处只有真跑才暴露的前提，本条目一并记档：
+  ① **链接前提**：本机 rustup 自带的 gnu `self-contained` 只有 `as` / `dlltool` / `ld` / `gcc` 驱动，缺 `crt2.o`、`crtbegin.o` 与 `cc1`，直接跑 `package.sh` 会在第一个 build script 上 `ld: cannot find crt2.o`；把 mingw-w64 的 `bin`（本机 `G:\mingw64\bin`）前置到 `PATH` 后正常。`rust-mingw` 组件不能替代完整 mingw-w64（见 `CONTRIBUTING.md` 环境搭建第 3 条）。
+  ② **同版本覆盖安装的信任语义**：台账里已钉 0.4.0 且 sidecar 字节已变时，宿主按「同版篡改或钉扎版本为空」分支判 `Pending` 并拦下文件搜索（`extensions.d/` 无 `.sig`，走不到发行方签名免同意那条）。**全新机器首次安装不受影响**——首跑钉扎直接 `AutoTrusted`，已用隔离 `APPDATA` 冒烟实证（此前「任何新机器都会撞 Pending」的判断有误，特此更正）。本次按「允许」语义重钉台账（备份 `trust.json.bak-20261210-filesearch` / `trust.json.bak-20261210-1210`），启动即 `冷启动：文件搜索 warm（1 命令）`。**结论**：正式发版应升版本号，让宿主走「宿主升级 → 静默重钉」；同版本重打包只适合本机自用，别用来发版。
+
 - **P2-10 宿主签名决策入档（2026-12-09，零代码改动）**：维护者按 `docs/code-signing-evaluation-2026-11-22.md` 的建议顺序拍板——**采纳 SignPath OSS 计划为首选**，被拒转 Azure Trusted Signing，再被拒则维持现状按需重评（「暂不采纳」降为兜底，不再是并列选项）；签名产物口径 = **仅发版链 `dist/dd-run-<ver>.exe`**（zip 与其它资产不签、本地构建不签）。决策文本写进该文档 §4.1 并升 v1.1，清单 §1.1 P2-10 行同步改写。本次**不产生代码/流程改动**：账号申请、证书与私钥零落地路径、`release.yml` 插入点、双钥过渡期、吊销与密钥轮换的回滚步骤均另立任务；签名上线前现有 `.sig` + attestation 链路与分发信任面零变化。
 
 - **P2-2 观测载体换轨：隔离实例方案作废，改真实 profile 采样（2026-12-09）**：复核 11-30 那轮的原始证据后查清两条硬约束——① 单实例互斥体 `Local\dd-run-single-instance` 按**会话**生效、不随 `APPDATA` 走，日常实例在跑时隔离实例只会弹「已在运行」；② 观测只在带 `DDRUN_FRECENCY_OBSERVE=1` 的进程里落盘，而**真实使用全部落在日常实例上**，隔离实例即使起得来也采不到样本（这正是两轮只攒到 1–2 条样本的原因）。改为在真实 profile 上采样：用户级环境变量 `DDRUN_FRECENCY_OBSERVE=1`（`0`/未设即关）配合已发布且含 2026-11-27 埋点的 `dd-run-0.4.0`，日常实例下次启动即写 `%APPDATA%\dd-run\frecency-observations.jsonl`（仅本地、不上传），七天窗口自该次启动起算。隔离实例、任务计划程序、`start-observation.cmd` 那套不再使用；连续 7 个自然日仍需真人日常使用。

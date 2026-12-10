@@ -14,6 +14,15 @@
    # 或等价的 cargo +stable-x86_64-pc-windows-gnu build
    ```
 
+   **但 `rustup` 的 `rust-mingw` 组件不等于可链接的 mingw-w64**：它的 `self-contained` 目录只有 `as` / `dlltool` / `ld` / `gcc` 驱动，没有 `crt2.o`、`crtbegin.o`，也没有 `cc1`。表现是任何一次真实链接（含 `cargo build` 时的 build script）都报 `ld: cannot find crt2.o` / `cannot find -lkernel32`，`cc1: No such file or directory`。**本机出包或跑真机构建时**需再准备一份完整 mingw-w64，并把它的 `bin` 放在 `PATH` 前面：
+
+   ```bash
+   export PATH=/g/mingw64/bin:/c/Users/<你>/.cargo/bin:$PATH
+   bash tools/package.sh          # 或 cargo +stable-x86_64-pc-windows-gnu build
+   ```
+
+   CI 的 Windows runner 预装 mingw-w64，因此这条只影响本地。
+
 4. **要跑真机 / 手动走查**时用 `cargo dev`（`cargo +stable-x86_64-pc-windows-gnu dev`），它构建 `dd-run` + `dd-ext-search` 之后把 sidecar 与清单同步进 `target/<profile>/extensions.d/`：
 
    ```bash
