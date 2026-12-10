@@ -147,10 +147,29 @@ $BinDir = (Resolve-Path -LiteralPath $BinDir).Path
 
 $hostExe = Join-Path $BinDir 'dd-run.exe'
 if (-not (Test-Path -LiteralPath $hostExe)) {
-    throw "找不到 $hostExe：先跑 `cargo build --release`（或传 -BinDir 指向已有产物目录）"
+    # 安装目录里宿主是**版本化**文件名（dd-run-0.4.0.exe，见 tools/package.sh），
+    # 这里放行唯一匹配；多个匹配时不猜，要求先复制成 dd-run.exe。
+    $versioned = @(Get-ChildItem -LiteralPath $BinDir -Filter 'dd-run-*.exe' -File |
+        Where-Object { $_.Name -notlike 'dd-run-cli*' })
+    if ($versioned.Count -eq 1) {
+        $hostExe = $versioned[0].FullName
+        Write-Step "宿主取版本化文件名：$(Split-Path -Leaf $hostExe)（验收目录里统一复制为 dd-run.exe）"
+    }
+    elseif ($versioned.Count -gt 1) {
+        $names = ($versioned | ForEach-Object Name) -join '、'
+        throw "$BinDir 下有多个 dd-run-*.exe（$names）：请先把要验收的那个复制成 dd-run.exe，或换一个 -BinDir"
+    }
+    else {
+        throw "找不到 $hostExe（也没有 dd-run-*.exe）：先跑 `cargo build --release`（或传 -BinDir 指向已有产物目录）"
+    }
 }
-$sidecars = @(Get-ChildItem -LiteralPath $BinDir -Filter 'dd-ext-*.exe' -File)
-if ($sidecars.Count -eq 0) { throw "$BinDir 下没有 dd-ext-*.exe：sidecar 至少需要 dd-ext-search.exe" }
+# sidecar 位置有两种口径：构建目录在 bin 根，安装目录在 `extensions.d\`
+# （见 tools/package.sh 的随包归集）。两处都找，验收目录里统一放 app\ 根。
+$sidecarDirs = @($BinDir, (Join-Path $BinDir 'extensions.d')) | Where-Object { Test-Path -LiteralPath $_ }
+$sidecars = @(foreach ($d in $sidecarDirs) { Get-ChildItem -LiteralPath $d -Filter 'dd-ext-*.exe' -File })
+if ($sidecars.Count -eq 0) {
+    throw "$BinDir 下（含 extensions.d\）没有 dd-ext-*.exe：sidecar 至少需要 dd-ext-search.exe"
+}
 
 $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
 $dir = Join-Path $Root "$Leg-$stamp"
@@ -191,7 +210,9 @@ New-Item -ItemType Directory -Path (Join-Path $dir 'localappdata') -Force | Out-
 
 $realBefore | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $dir 'real-data-before\hashes.json') -Encoding utf8
 
-Copy-Item -LiteralPath $hostExe -Destination (Join-Path $dir 'app') -Force
+# 宿主在验收目录里统一叫 dd-run.exe（`-Start` 与剧本都按这个名字拉起），
+# 源文件是 versioned（dd-run-0.4.0.exe）时也不改名地留在 app\ 里会拉不起来。
+Copy-Item -LiteralPath $hostExe -Destination (Join-Path $dir 'app\dd-run.exe') -Force
 foreach ($sidecar in $sidecars) {
     Copy-Item -LiteralPath $sidecar.FullName -Destination (Join-Path $dir 'app') -Force
 }

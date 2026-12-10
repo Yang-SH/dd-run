@@ -166,6 +166,13 @@ fi
 
 prepare_signing_key
 
+# 0) 链接前提（2026-12-10 记档）：`rust-mingw` 组件的 self-contained 目录只有
+#    as / dlltool / ld / gcc 驱动，没有 crt2.o、crtbegin.o 与 cc1 —— 只靠它会在
+#    第一个 build script 上 `ld: cannot find crt2.o` / `cannot find -lkernel32`。
+#    本机需一份**完整 mingw-w64** 的 bin 前置到 PATH（实测 `/g/mingw64/bin`）；
+#    CI 的 Windows runner 预装 mingw-w64，不受此条影响。
+#    下面的 self-contained 追加只兜「as.exe 及其 DLL」这一半，不能替代完整工具链。
+
 # 1) windows-gnu 工具链 self-contained bin（含 as.exe 等），**追加**到 PATH 末尾：
 #    优先使用 PATH 上已有的可用 mingw（如本机 /c/Strawberry/c/bin），self-contained
 #    仅作兜底。前置会遮蔽可用链接器、导致 ld 找不到 crt2.o/libkernel32.a。

@@ -288,9 +288,13 @@ impl PanelState {
         if self.usage == scores {
             return;
         }
+        // 2026-12-10 真机反馈（唤起时高亮先跳「计算器」再跳回「打开终端」）：
+        // 排序权重变化会重排可见表，而选中是**下标**——不钉身份就等于把高亮
+        // 留在旧行号上（重排后指向另一条）。先记身份、重算后按身份恢复。
+        let anchor = self.selected_identity();
         self.usage = scores;
         self.recompute_visible();
-        self.clamp_selection();
+        self.restore_identity(anchor);
     }
 
     pub fn items(&self) -> &[PanelItem] {
@@ -785,6 +789,21 @@ impl PanelState {
     /// 机器标签的项，2026-10-07）。
     fn steam_shown(&self, i: usize) -> bool {
         !self.steam_hidden || !self.items[i].tags.iter().any(|t| t == "steam")
+    }
+
+    /// 选中身份快照 `(ext_id, id)`（无选中时 None）。重排/重过滤前后用它
+    /// 把高亮钉在同一条命令上，而不是同一个行号上。
+    fn selected_identity(&self) -> Option<(String, String)> {
+        self.selected_item()
+            .map(|it| (it.ext_id.clone(), it.id.clone()))
+    }
+
+    /// 按身份恢复选中；身份已不在可见集（被过滤/本轮尚未到达）才回落 clamp。
+    fn restore_identity(&mut self, identity: Option<(String, String)>) {
+        match identity {
+            Some((ext_id, id)) if self.select_by_identity(&ext_id, &id) => {}
+            _ => self.clamp_selection(),
+        }
     }
 
     /// 选中索引夹紧到 [0, visible_count)，越界则归零；空列表置 None。
@@ -1357,6 +1376,29 @@ mod tests {
         s.set_usage(None);
         let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
         assert_eq!(order, vec!["settings", "file", "copy"], "应回到聚合原序");
+    }
+
+    /// 2026-12-10 真机反馈：唤起时高亮先跳「计算器」再跳回「打开终端」。
+    /// 根因之一是排序快照注入后按**行号**保留选中——重排后同一行号已换命令。
+    /// 选中必须钉在 `(ext_id, id)` 身份上。
+    #[test]
+    fn usage_resort_keeps_selected_identity() {
+        let mut s = PanelState::new(sample_items());
+        s.move_down(); // settings(0) → file(1)
+        assert_eq!(s.selected_item().map(|it| it.id.as_str()), Some("file"));
+
+        let mut map = std::collections::BTreeMap::new();
+        map.insert(crate::usage::usage_key("ext.a", "copy"), 9u32);
+        s.set_usage(Some(std::sync::Arc::new(map)));
+
+        let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
+        assert_eq!(order, vec!["copy", "settings", "file"], "copy 升到首行");
+        assert_eq!(
+            s.selected_item().map(|it| it.id.as_str()),
+            Some("file"),
+            "重排后高亮仍钉在 file（身份），而不是原行号上的 settings"
+        );
+        assert_eq!(s.selected_index(), Some(2), "file 的新位置是第 3 行");
     }
 
     /// 嵌套页 passthrough 不受 frecency 影响（扩展返回序即权威序，A11）。

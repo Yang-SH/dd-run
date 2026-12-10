@@ -18,6 +18,9 @@ DPI。CI 与无头会话里这些量不存在（Session 0 连 Explorer 都没有
 
 1. 二进制：`cargo build --release` 产物在 `target\release`（宿主 `dd-run.exe` + 至少
    `dd-ext-search.exe`；`-BinDir` 可指向别处，脚本要求 `dd-ext-*.exe` 至少 1 个）。
+   **也可直接指向安装目录**（`G:\Program Files\dd-run`）：宿主是版本化文件名
+   `dd-run-<ver>.exe`、sidecar 在 `extensions.d\` 下，2026-12-10 起两种布局都能识别
+   （验收目录里宿主统一复制成 `dd-run.exe`，sidecar 归到 `app\` 根）。
 2. **退出日常实例**：单实例互斥体名是 `Local\dd-run-single-instance`，按**会话**生效、
    不随 `APPDATA` 走。日常实例在跑时隔离实例只会弹「已在运行」挂住，面板类判据全废。
    `win-preflight.ps1 -Start` 会先查并在冲突时直接报错退出（不建目录、不拉假窗口）。

@@ -75,7 +75,7 @@ impl PaletteApp {
             .order(egui::Order::Foreground)
             .anchor(
                 egui::Align2::RIGHT_BOTTOM,
-                [-theme::TOAST_MARGIN, -theme::TOAST_MARGIN + offset],
+                [-theme::TOAST_MARGIN, -theme::TOAST_BOTTOM + offset],
             )
             .show(ctx, |ui| {
                 ui.set_opacity(opacity);
@@ -111,7 +111,7 @@ impl PaletteApp {
                     .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
                         ui.set_width(theme::TOAST_W - 24.0);
-                        ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
                             ui.label(
                                 egui::RichText::new(kind.glyph().to_string())
@@ -125,6 +125,11 @@ impl PaletteApp {
                                 egui::vec2(text_w, 0.0),
                                 egui::Layout::top_down(egui::Align::Min),
                                 |ui| {
+                                    // 锁死文本列宽：`allocate_ui_with_layout` 结束后会
+                                    // 回缩到内容宽度，不锁则关闭按钮贴着文字尾巴走
+                                    // （2026-12-10 真机：两行消息时 × 落在卡片中间、
+                                    // 右侧空出 100px 死白）。
+                                    ui.set_min_width(text_w);
                                     ui.add(
                                         egui::Label::new(
                                             theme::semibold_title(&message, 14.0).color(p.text),

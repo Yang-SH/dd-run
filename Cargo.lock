@@ -1042,11 +1042,11 @@ dependencies = [
 
 [[package]]
 name = "dd-dev"
-version = "0.4.0"
+version = "0.4.1"
 
 [[package]]
 name = "dd-ext"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1062,7 +1062,7 @@ dependencies = [
 
 [[package]]
 name = "dd-ext-sample"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "dd-protocol",
  "log",
@@ -1071,7 +1071,7 @@ dependencies = [
 
 [[package]]
 name = "dd-gui"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "arboard",
  "chrono",
@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "dd-host"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "chrono",
  "dd-protocol",
@@ -1123,7 +1123,7 @@ dependencies = [
 
 [[package]]
 name = "dd-run-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "dd-ext",
  "dd-host",

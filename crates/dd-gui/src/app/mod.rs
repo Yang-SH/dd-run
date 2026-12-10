@@ -445,6 +445,10 @@ pub(crate) struct ExtPool {
     /// C2：本轮流式聚合已到达的扩展结果（Meta 起清零、Done 后释放；
     /// 每次到达以其为源全量重跑 flatten 重建 Root 列表）。
     pub(crate) arrived: Vec<aggregator::ExtItems>,
+    /// 2026-12-10 真机反馈（唤起时列表先只剩「计算器」再刷成整表）：**刷新轮**
+    /// （列表已有上一轮的完整内容）逐扩展到达时不重建列表——屏幕继续显示旧表
+    /// 且照常可交互，Done 时一次性换新。冷启动（列表为空）仍走逐项流式。
+    pub(crate) refresh_coalesce: bool,
     /// 扩展源状态（健康检查/LRU 复热逻辑用；**页脚不再展示**，用户决策 2026-09-04）。
     pub(crate) sources: Vec<aggregator::SourceSummary>,
     /// 保活客户端：`(扩展 id, 客户端)`。发起请求时 take、结果归还，
@@ -858,6 +862,7 @@ impl PaletteApp {
                 aggregation_started_at: None,
                 aggregation_completed_at: None,
                 arrived: Vec::new(),
+                refresh_coalesce: false,
                 sources: Vec::new(),
                 processes: Vec::new(),
                 exts: Vec::new(),
