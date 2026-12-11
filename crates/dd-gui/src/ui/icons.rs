@@ -25,6 +25,10 @@ pub(crate) enum IconView {
     Empty,
     /// glyph 码位文本（§8.6 glyph 值本身；path 解码失败回落占位 glyph 也走此态）。
     Glyph { text: String },
+    /// 默认图标档（2026-12-11）：扩展发的字形码位命中宿主 Fluent 2 图标表
+    /// （见 [`crate::ui::fluent`]）时改画官方图标位图，按主题 token tint 到
+    /// 字形同色——比字形更贴近 Fluent 2，且不随系统图标字体版本漂移。
+    Fluent { tex: egui::TextureHandle },
     /// path 本地文件解码成功后的纹理；`dark` = 图标本体偏暗（暗色主题下
     /// 需垫浅色圆角底，否则黑 glyph 贴暗背景不可见——真机反馈 ChatGPT 图标）。
     Texture {
@@ -140,9 +144,50 @@ impl PaletteApp {
                 continue;
             };
             let view = match icon.kind {
-                IconKind::Glyph => IconView::Glyph {
-                    text: icon.value.clone(),
-                },
+                IconKind::Glyph => {
+                    // 默认图标档：单码位且命中 Fluent 表 → 画官方图标位图；
+                    // 未命中（含多码位串、占位 Page）仍走字形，行为与旧版一致。
+                    let mapped = {
+                        let mut it = icon.value.chars();
+                        match (it.next(), it.next()) {
+                            (Some(ch), None) => {
+                                crate::ui::fluent::fluent_icon_for(ch).map(|bytes| (ch, bytes))
+                            }
+                            _ => None,
+                        }
+                    };
+                    match mapped {
+                        Some((ch, bytes)) => {
+                            // 同帧常有多行同码位（窗口行整列同图标）：先查本帧
+                            // 已建的纹理，避免同一张图重复解码 + 上传。
+                            if let Some((_, tex)) = writes.fluent.iter().find(|(c, _)| *c == ch) {
+                                IconView::Fluent { tex: tex.clone() }
+                            } else if let Some(tex) = self.view.fluent_glyph_cache.get(&ch) {
+                                IconView::Fluent { tex: tex.clone() }
+                            } else {
+                                match decode_icon_image(bytes) {
+                                    Some(img) => {
+                                        let tex = ctx.load_texture(
+                                            format!("dd-fluent://{:04X}", ch as u32),
+                                            img,
+                                            egui::TextureOptions::LINEAR,
+                                        );
+                                        writes.fluent.push((ch, tex.clone()));
+                                        IconView::Fluent { tex }
+                                    }
+                                    // 内置资产解码失败属实现缺陷，但不该让图标列消失：
+                                    // 退回原字形（用户看到的仍是旧图标，不是空框）。
+                                    None => IconView::Glyph {
+                                        text: icon.value.clone(),
+                                    },
+                                }
+                            }
+                        }
+                        None => IconView::Glyph {
+                            text: icon.value.clone(),
+                        },
+                    }
+                }
                 IconKind::Path => {
                     if let Some((tex, dark)) = self.view.icon_cache.get(&icon.value) {
                         IconView::Texture {
@@ -197,6 +242,9 @@ impl PaletteApp {
         for key in writes.failed {
             self.view.icon_failed.insert(key);
         }
+        for (ch, tex) in writes.fluent {
+            self.view.fluent_glyph_cache.insert(ch, tex);
+        }
     }
 }
 
@@ -208,6 +256,16 @@ pub(crate) struct IconCacheWrites {
     cache: Vec<(String, (egui::TextureHandle, bool))>,
     /// 负缓存：读盘/解码失败过的路径（本会话不再重试）
     failed: Vec<String>,
+    /// 默认图标档：码位 → 已建纹理（每码位只解码一次）
+    fluent: Vec<(char, egui::TextureHandle)>,
+}
+
+impl IconCacheWrites {
+    /// 本帧新建的默认图标纹理数（用例核对「每码位只建一次 / 缓存命中不再建」）。
+    #[cfg(test)]
+    pub(crate) fn fluent_textures_created(&self) -> usize {
+        self.fluent.len()
+    }
 }
 
 /// 渲染列表行图标单元格（边长 `m.icon_cell`，行首固定列，垂直居中）。
@@ -242,6 +300,16 @@ pub(crate) fn draw_icon_cell(ui: &mut egui::Ui, icon: Option<&IconView>, m: them
                 egui::FontId::proportional(m.glyph_pt),
                 p.text2,
             );
+        }
+        Some(IconView::Fluent { tex }) => {
+            // 默认图标位图：按图标格边长绘制——Fluent 24 格自带 2px 内边距，
+            // 铺满 24 格后内容约 20px，与 20pt 字形的光学大小对齐（按 20 画会
+            // 比同排字形小一圈）。tint 取 text2（与字形同 token），故亮/暗/高
+            // 对比主题自动跟随，无需额外深色底（资产是白色单色，不是彩色图标）。
+            let side = m.icon_cell;
+            let r = egui::Rect::from_center_size(rect.center(), egui::vec2(side, side));
+            let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+            ui.painter().image(tex.id(), r, uv, p.text2);
         }
         Some(IconView::Texture { tex, dark }) => {
             // 暗色主题 + 暗色本体图标：垫浅色圆角底（ueli/Start 菜单式白底 tile），

@@ -430,6 +430,10 @@ pub(crate) struct UiViewState {
     /// Path 图标读盘/解码失败的负缓存（路径集）：失败只报一次 + 回落占位 glyph，
     /// 否则每帧重读盘 → eprintln 刷屏（真机 2026-09-05 反馈）。
     pub(crate) icon_failed: HashSet<String>,
+    /// 默认图标档纹理缓存（2026-12-11）：字形码位 → 已建纹理，见
+    /// [`crate::ui::fluent`]。与 `icon_cache` 分开存放：键是码位而非路径，
+    /// 且只有宿主内置的那几张（≤ 8 张、单张 < 2 KB），隐藏帧不清空。
+    pub(crate) fluent_glyph_cache: HashMap<char, egui::TextureHandle>,
     /// R-07：剪贴板常驻工作线程——请求发送端（线程创建失败时 `None`，
     /// `host/set_clipboard` 降级不可用）与结果接收端（`poll_clipboard_results`
     /// 消费 → toast 反馈）。
@@ -1007,6 +1011,7 @@ impl PaletteApp {
                 appearance_reset_armed: None,
                 icon_cache: HashMap::new(),
                 icon_failed: HashSet::new(),
+                fluent_glyph_cache: HashMap::new(),
                 clipboard_tx,
                 clipboard_rx,
                 backdrop_cache: crate::ui::backdrop_image::BackdropImageCache::new(),
