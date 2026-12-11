@@ -137,7 +137,7 @@
 - 搜索可见顶层窗口的标题或进程名，`Enter` 激活；最小化窗口会先恢复。
 - 最多列出 50 个窗口，过滤工具窗、幽灵窗口和 dd-run 自身。
 - Windows 专属；提权窗口受系统权限限制，失败时显示 Toast，不强制切换。
-- 窗口行图标取该窗口所属进程的真实图标（复用「应用」列表的 Shell 抽取管线，缓存 `window-icons/`）；取不到时回落 Fluent 窗口图标。不提供窗口内容预览。
+- 窗口行图标取该窗口所属进程的真实图标（复用「应用」列表的 Shell 抽取管线，缓存 `window-icons/`）；UWP 窗口（由 `ApplicationFrameHost.exe` 承载）改借同标题影子窗口的真实应用 exe（如「设置」→ `SystemSettings.exe`）；取不到时回落 Fluent 窗口图标。不提供窗口内容预览。
 
 实现：`crates/dd-ext/src/builtins/windows.rs`、`crates/dd-host/src/builtin.rs`。
 
