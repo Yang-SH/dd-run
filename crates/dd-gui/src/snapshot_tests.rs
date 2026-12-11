@@ -685,3 +685,161 @@ fn snapshot_high_contrast_settings() {
         harness.snapshot("high_contrast_settings");
     });
 }
+
+/// 默认图标夹具（预览出图与解析层用例共用）：当前产品实际启用的内置扩展在真机
+/// 会发出的 5 个默认/兜底字形码位（calc / shell / apps 兜底 / 文件与网络搜索 /
+/// 窗口行），标题与分组取真机首屏的形态。
+fn fluent_fixture_items() -> Vec<PanelItem> {
+    use dd_protocol::model::{CommandRef, Icon, IconKind};
+    let rows: [(char, &str, &str); 5] = [
+        ('\u{E8EF}', "Calculator", "计算"),
+        ('\u{E756}', "打开终端", "Shell"),
+        ('\u{E7C4}', "Notepad", "应用"),
+        ('\u{E721}', "文件搜索", "文件"),
+        ('\u{E7F4}', "新版本启动面板宽高变化", "窗口"),
+    ];
+    rows.iter()
+        .enumerate()
+        .map(|(i, (ch, title, section))| {
+            let mut it = PanelItem::new(*title);
+            it.id = format!("row-{i}");
+            it.ext_id = "com.ddrun.calc".to_string();
+            it.icon = Some(Icon {
+                kind: IconKind::Glyph,
+                value: ch.to_string(),
+            });
+            it.section = (*section).to_string();
+            it.pinyin = crate::state::pinyin_haystack(title);
+            it.command = CommandRef::Invoke;
+            it
+        })
+        .collect()
+}
+
+/// 解析层用例（不需要 GPU、不进金图）：默认码位必须解析成 `IconView::Fluent`，
+/// 未登记码位必须回落 `IconView::Glyph`——金图只证明「画出来是什么样」，这一条
+/// 证明「映射本身对、且缓存只建一次」。
+#[test]
+fn default_glyphs_resolve_to_fluent_textures() {
+    use crate::ui::icons::IconView;
+    use dd_protocol::model::{Icon, IconKind};
+
+    let ctx = egui::Context::default();
+    let mut app = snapshot_app_with(ThemePref::Dark, Vec::new(), |_| {});
+
+    // 5 个已登记码位 + 1 个占位符 + 1 个多码位串（都必须回落字形）
+    let values = [
+        "\u{E8EF}",
+        "\u{E756}",
+        "\u{E7C4}",
+        "\u{E721}",
+        "\u{E7F4}",
+        "\u{E7C3}",
+        "\u{E721}\u{E8EF}",
+    ];
+    let items: Vec<PanelItem> = values
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let mut it = PanelItem::new("x");
+            it.id = format!("case-{i}");
+            it.icon = Some(Icon {
+                kind: IconKind::Glyph,
+                value: (*v).to_string(),
+            });
+            it
+        })
+        .collect();
+    let refs: Vec<(usize, &PanelItem)> = items.iter().enumerate().collect();
+
+    let (views, writes) = app.resolve_icons_readonly(&ctx, &refs);
+    for (idx, value) in values.iter().enumerate().take(5) {
+        assert!(
+            matches!(views.get(&idx), Some(IconView::Fluent { .. })),
+            "码位 {value} 应走 Fluent 位图"
+        );
+    }
+    for idx in [5usize, 6] {
+        assert!(
+            matches!(views.get(&idx), Some(IconView::Glyph { .. })),
+            "未登记/多码位 {} 必须回落字形",
+            values[idx]
+        );
+    }
+    assert_eq!(writes.fluent_textures_created(), 5, "五个码位各建一次纹理");
+
+    // 落盘后再解析：必须命中缓存、不再新建纹理（否则每帧都会重传 GPU 纹理）
+    app.ingest_icon_writes(writes);
+    let (views2, writes2) = app.resolve_icons_readonly(&ctx, &refs);
+    assert_eq!(
+        writes2.fluent_textures_created(),
+        0,
+        "缓存命中不应重复建纹理"
+    );
+    assert!(matches!(views2.get(&0), Some(IconView::Fluent { .. })));
+}
+
+/// 出图（非金图）：默认图标 Fluent 2 化的**人工核对**工具（2026-12-11）。
+///
+/// 与上面十八张金图不同，这里**不比对、不落正典**：只把「列表行会渲染成什么样」
+/// 写成 PNG，供换图/调尺寸时肉眼核对（不必装包、不必等 CI 快照 job）。
+/// 跑法（**必须带 `-- --ignored`**）：
+/// `cargo test -p dd-gui --lib fluent_icon_preview -- --ignored --nocapture`
+/// 产物：`target/fluent-trial/fluent-{dark,light,hc}.png`
+#[test]
+#[ignore = "手动出图（不比对金图）"]
+fn fluent_icon_preview() {
+    let items = fluent_fixture_items();
+
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/fluent-trial");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (theme, name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(650.0, 560.0))
+            .with_theme(theme)
+            .with_pixels_per_point(1.0)
+            .wgpu()
+            .build_eframe({
+                let items = items.clone();
+                move |cc| {
+                    crate::platform::install_test_fonts(&cc.egui_ctx, true);
+                    snapshot_app_with(
+                        match theme {
+                            egui::Theme::Light => ThemePref::Light,
+                            egui::Theme::Dark => ThemePref::Dark,
+                        },
+                        items,
+                        |_| {},
+                    )
+                }
+            });
+        harness.run();
+        let img = harness.render().expect("渲染应成功");
+        let path = dir.join(format!("fluent-{name}.png"));
+        img.save(&path).expect("写 PNG");
+        println!("wrote {}", path.display());
+    }
+
+    // 高对比度腿（CI 金图未覆盖 HC 下的位图图标）：确认 tint 走 HC 的 windowText，
+    // 而不是被亮/暗主题色写死。
+    let hc = hc_black();
+    crate::theme::with_test_high_contrast(Some(hc), || {
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(650.0, 560.0))
+            .with_theme(egui::Theme::Dark)
+            .with_pixels_per_point(1.0)
+            .wgpu()
+            .build_eframe({
+                let items = items.clone();
+                move |cc| {
+                    crate::platform::install_test_fonts(&cc.egui_ctx, true);
+                    snapshot_app_with(ThemePref::Dark, items, |_| {})
+                }
+            });
+        harness.run();
+        let img = harness.render().expect("渲染应成功");
+        let path = dir.join("fluent-hc.png");
+        img.save(&path).expect("写 PNG");
+        println!("wrote {}", path.display());
+    });
+}

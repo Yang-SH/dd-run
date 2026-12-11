@@ -1,0 +1,38 @@
+Fluent UI System Icons
+Copyright (c) Microsoft Corporation.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+本目录的 PNG 由下列官方 SVG 光栅化而来（24 regular 档 → 64px 纯白透明底）：
+
+| PNG | 上游 SVG（microsoft/fluentui-system-icons） |
+|---|---|
+| calculator.png | `assets/Calculator/SVG/ic_fluent_calculator_24_regular.svg` |
+| code.png | `assets/Code/SVG/ic_fluent_code_24_regular.svg` |
+| app_generic.png | `assets/App Generic/SVG/ic_fluent_app_generic_24_regular.svg` |
+| search.png | `assets/Search/SVG/ic_fluent_search_24_regular.svg` |
+| window.png | `assets/Window/SVG/ic_fluent_window_24_regular.svg` |
+
+光栅化方式：SVG 的 `fill="#212121"` 改为 `#FFFFFF`、`width/height` 由 24 改 64，
+再用 Chrome headless（`--default-background-color=00000000`）按 64×64 截图。
+换图时保持「64×64、单色白、透明底」三条不变量（`ui::fluent` 的单测会校验尺寸）。

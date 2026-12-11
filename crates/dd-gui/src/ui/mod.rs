@@ -6,6 +6,7 @@ pub(crate) mod backdrop_image;
 pub(crate) mod chrome;
 pub(crate) mod confirm;
 pub(crate) mod context_menu;
+pub(crate) mod fluent;
 pub(crate) mod focus;
 pub(crate) mod icons;
 pub(crate) mod panel;
