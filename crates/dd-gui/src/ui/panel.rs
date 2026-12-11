@@ -621,7 +621,16 @@ impl PaletteApp {
         // 在结果行上（唤起前的残留位置），此时画 hover 会让用户以为"那行被选中了"，
         // 而实际选中是第一项（键盘流）。一旦鼠标真正动过即恢复常驻 hover。
         // A-6/A-05：模态/捕获期间背景 ui 已 disable，行 hover 一并关闭。
+        // 2026-12-11 真机反馈：键盘 ↓ 移走后，静止指针所在行仍画 hover 填充，
+        // 与选中行一起形成「两行都选中」的错觉——键盘主导期间一并关掉 hover
+        // 视觉（含行 tooltip），指针一真实移动就交还鼠标。
+        self.window.keyboard_leading = keyboard_leads(
+            self.window.keyboard_leading,
+            pointer_active_now(ui, self.window.last_pointer_pos),
+            any_key_pressed(ui),
+        );
         let hover_visual = ui.is_enabled()
+            && !self.window.keyboard_leading
             && self
                 .window
                 .mouse_hide
@@ -815,6 +824,66 @@ impl PaletteApp {
     }
 }
 
+/// 键盘主导判定（纯函数，可单测）：指针本帧**有活动**（移动/按下/滚轮）→ 交还
+/// 鼠标（`false`）；否则本帧**有按键按下** → 键盘主导（`true`）；两者都没有 →
+/// 保持上一帧状态。
+///
+/// 为什么不「一有按键就永远关掉 hover」、也不「只看键盘是否改过选中」：前者会
+/// 让鼠标悬停失效，后者漏掉「输入过滤词导致选中复位」这类键盘行为。用「指针
+/// 活动」作为唯一交还条件，与既有的「静止鼠标不抢占键盘选中」同一口径
+/// （本模块 `pointer_moved` 回写逻辑、`platform::MouseHideScope` 的活动定义）。
+fn keyboard_leads(prev: bool, pointer_active: bool, key_pressed: bool) -> bool {
+    if pointer_active {
+        false
+    } else if key_pressed {
+        true
+    } else {
+        prev
+    }
+}
+
+/// 本帧指针是否有**用户活动**：窗口内真实移动、按下、滚轮。
+///
+/// 只算移动会漏掉「滚轮滚动/单击」这类明确的鼠标交互——那时也不该再压着键盘
+/// 主导态。口径与 `platform::MouseHideScope::apply` 的 `pointer_activity` 一致；
+/// 首次采样（`None`）与指针离开窗口都不算活动（`last_pointer_pos` 的既有语义）。
+///
+/// 事件一律读 `i.raw.events` 而不是 `i.events`：后者会被 `consume_key` /
+/// TextEdit **删除**已处理的事件（egui 的输入消费机制），列表绘制跑到此时
+/// 已经看不到 ↓ 与文字键——2026-12-11 用例 `keyboard_input_suppresses_hover_…`
+/// 就是靠这一点抓出「按键根本不算数」的。
+fn pointer_active_now(ui: &egui::Ui, last: Option<egui::Pos2>) -> bool {
+    ui.input(|i| {
+        let moved = match (last, i.pointer.hover_pos()) {
+            (Some(prev), Some(cur)) => prev != cur,
+            _ => false,
+        };
+        moved
+            || i.pointer.any_pressed()
+            || i.raw
+                .events
+                .iter()
+                .any(|e| matches!(e, egui::Event::MouseWheel { .. }))
+    })
+}
+
+/// 本帧是否有键盘输入（键按下含按住重复，或输入法/键盘提交了文字）。
+///
+/// 同样读 `i.raw.events`：键盘事件在页面键位处理 / 搜索框里被消费后，
+/// `i.events` 已被清掉（见 [`pointer_active_now`] 的说明）。
+/// 除 `Key` 之外也算 `Text`：中文走输入法时先出的就是 `Text`（打拼音时没有
+/// 对应的 `Key` 事件），漏了它会让「打字过滤」这条最常见的键盘路径不生效。
+fn any_key_pressed(ui: &egui::Ui) -> bool {
+    ui.input(|i| {
+        i.raw.events.iter().any(|e| {
+            matches!(
+                e,
+                egui::Event::Key { pressed: true, .. } | egui::Event::Text(_)
+            )
+        })
+    })
+}
+
 pub(crate) fn draw_searchbar(
     ui: &mut egui::Ui,
     query: &mut String,
@@ -968,4 +1037,24 @@ pub(crate) fn draw_searchbar(
     }
 
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 2026-12-11 真机反馈（键盘移走后静止指针所在行仍有 hover 选中感）：
+    /// 键盘主导状态机——指针活动优先交还鼠标，其次按键置键盘主导，无输入不翻转。
+    #[test]
+    fn keyboard_leads_gives_pointer_priority_and_holds_without_input() {
+        // 按键 → 键盘主导（hover 视觉关闭）
+        assert!(keyboard_leads(false, false, true), "按键应置键盘主导");
+        // 之后没有任何输入：保持键盘主导（不逐帧抖动回鼠标）
+        assert!(keyboard_leads(true, false, false), "无输入应保持上一帧");
+        // 指针活动（移动/按下/滚轮）：立即交还鼠标，即便同帧还有按键
+        assert!(!keyboard_leads(true, true, false), "指针活动交还鼠标");
+        assert!(!keyboard_leads(true, true, true), "指针活动优先于按键");
+        // 初始态 + 无输入：保持非键盘主导（hover 正常）
+        assert!(!keyboard_leads(false, false, false));
+    }
 }

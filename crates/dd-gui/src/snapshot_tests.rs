@@ -858,3 +858,152 @@ fn fluent_icon_preview() {
         println!("wrote {}", path.display());
     });
 }
+
+/// 输入模态（2026-12-11 真机反馈）：键盘按键后 hover 视觉必须让位，指针一动立刻还回。
+/// 用 kittest 真事件驱动，断言落在 `window.keyboard_leading`（行渲染直接消费它）。
+#[test]
+fn keyboard_input_suppresses_hover_until_pointer_moves() {
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(650.0, 560.0))
+        .with_theme(egui::Theme::Light)
+        .with_pixels_per_point(1.0)
+        .wgpu()
+        .build_eframe(|cc| {
+            crate::platform::install_test_fonts(&cc.egui_ctx, true);
+            snapshot_app_with(ThemePref::Light, fixture_results(), |_| {})
+        });
+    harness.run();
+
+    // 指针进入列表行：hover 可用
+    harness.hover_at(egui::pos2(400.0, 200.0));
+    harness.run();
+    assert!(
+        !harness.state().window.keyboard_leading,
+        "指针活动后应回到鼠标主导（hover 可用）"
+    );
+
+    // 键盘 ↓：选中移动，hover 视觉让位
+    harness.key_press(egui::Key::ArrowDown);
+    harness.run();
+    assert!(
+        harness.state().window.keyboard_leading,
+        "按键后应进入键盘主导（hover 填充/tooltip 关闭）"
+    );
+
+    // 没有任何输入：保持键盘主导（不逐帧抖回）
+    harness.run();
+    assert!(
+        harness.state().window.keyboard_leading,
+        "无输入应保持上一帧状态"
+    );
+
+    // 指针移动 1px：立即交还鼠标
+    harness.hover_at(egui::pos2(401.0, 200.0));
+    harness.run();
+    assert!(
+        !harness.state().window.keyboard_leading,
+        "指针真实移动应交还鼠标主导"
+    );
+
+    // 输入法/键盘提交文字（没有 Key 事件、只出 Text）：同样算键盘输入
+    harness.event(egui::Event::Text("t".into()));
+    harness.run();
+    assert!(
+        harness.state().window.keyboard_leading,
+        "打字（含输入法 Text）也应进入键盘主导"
+    );
+}
+
+/// 出图（非金图）：键盘主导前后各出一张，用于肉眼核对「不会两行同时亮」。
+/// 跑法：`cargo test -p dd-gui --lib hover_modal_preview -- --ignored --nocapture`
+/// 产物：`target/fluent-trial/hover-{pointer,after-key,after-move}.png`
+#[test]
+#[ignore = "手动出图（不比对金图）"]
+fn hover_modal_preview() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/fluent-trial");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(650.0, 560.0))
+        .with_theme(egui::Theme::Light)
+        .with_pixels_per_point(1.0)
+        .wgpu()
+        .build_eframe(|cc| {
+            crate::platform::install_test_fonts(&cc.egui_ctx, true);
+            snapshot_app_with(ThemePref::Light, fixture_results(), |_| {})
+        });
+    harness.run();
+
+    let shoot = |harness: &mut egui_kittest::Harness<'static, crate::app::PaletteApp>,
+                 name: &str| {
+        let img = harness.render().expect("渲染应成功");
+        let path = dir.join(format!("hover-{name}.png"));
+        img.save(&path).expect("写 PNG");
+        println!("wrote {}", path.display());
+    };
+
+    harness.hover_at(egui::pos2(400.0, 200.0));
+    harness.run();
+    shoot(&mut harness, "pointer");
+
+    harness.key_press(egui::Key::ArrowDown);
+    harness.run();
+    shoot(&mut harness, "after-key");
+
+    harness.hover_at(egui::pos2(401.0, 200.0));
+    harness.run();
+    shoot(&mut harness, "after-move");
+}
+
+/// `IconKind::Path` 解析层：真实 PNG → `IconView::Texture`；不存在的路径 →
+/// 占位 glyph + 负缓存（窗口行图标就是这条链路，不能只靠应用行的真机现状）。
+#[test]
+fn path_icon_resolves_to_texture_and_missing_file_falls_back() {
+    use crate::ui::icons::IconView;
+    use dd_protocol::model::{Icon, IconKind};
+
+    let dir = std::env::temp_dir().join(format!("dd-run-path-icon-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let png = dir.join("win-test.png");
+    image::RgbaImage::from_pixel(32, 32, image::Rgba([0x2b, 0x8c, 0xff, 0xff]))
+        .save(&png)
+        .expect("写测试 PNG");
+
+    let ctx = egui::Context::default();
+    let mut app = snapshot_app_with(ThemePref::Dark, Vec::new(), |_| {});
+    let make = |id: &str, value: String| {
+        let mut it = PanelItem::new("x");
+        it.id = id.to_string();
+        it.icon = Some(Icon {
+            kind: IconKind::Path,
+            value,
+        });
+        it
+    };
+    let items = [
+        make("ok", png.to_string_lossy().to_string()),
+        make(
+            "missing",
+            dir.join("nope.png").to_string_lossy().to_string(),
+        ),
+    ];
+    let refs: Vec<(usize, &PanelItem)> = items.iter().enumerate().collect();
+    let (views, writes) = app.resolve_icons_readonly(&ctx, &refs);
+    assert!(
+        matches!(views.get(&0), Some(IconView::Texture { .. })),
+        "存在的 PNG 应解析成纹理（窗口行图标走的就是这条）"
+    );
+    assert!(
+        matches!(views.get(&1), Some(IconView::Glyph { .. })),
+        "缺失文件应回落占位 glyph"
+    );
+
+    // 落盘后第二次解析：存在项命中缓存、缺失项命中负缓存（都不再读盘）
+    app.ingest_icon_writes(writes);
+    let (views2, writes2) = app.resolve_icons_readonly(&ctx, &refs);
+    assert!(matches!(views2.get(&0), Some(IconView::Texture { .. })));
+    assert!(matches!(views2.get(&1), Some(IconView::Glyph { .. })));
+    assert_eq!(writes2.path_writes_created(), (0, 0));
+
+    std::fs::remove_dir_all(&dir).ok();
+}

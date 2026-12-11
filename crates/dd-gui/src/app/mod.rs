@@ -652,6 +652,13 @@ pub(crate) struct WindowState {
     /// 清零；驱动列表选中行的焦点环绘制。**不 request_focus**——根页搜索框
     /// 必须持续持有输入焦点，否则按一次 `↓` 后无法继续键入过滤。
     pub(crate) keyboard_nav_visible: bool,
+    /// 键盘是否「主导」当前交互（2026-12-11 真机反馈：键盘 ↓ 移走后，静止指针
+    /// 所在行仍带 hover 高亮，看起来像两行同时选中）。
+    ///
+    /// 规则：指针本帧真实移动 → false（交还鼠标）；否则有按键按下 → true。
+    /// 为 true 时列表行**不画 hover 填充与 hover tooltip**，只保留选中行的高亮
+    /// 与焦点环；鼠标一动立刻恢复常驻 hover。
+    pub(crate) keyboard_leading: bool,
     /// 设置页首次绘制时把焦点交给当前栏目导航项（A-5/A-02）。`open_settings`
     /// 置位、`draw_settings` 首帧取走——避免每帧重复抢焦点。
     pub(crate) settings_focus_pending: bool,
@@ -972,6 +979,7 @@ impl PaletteApp {
                 last_pointer_pos: None,
                 scroll_follow: true, // 键盘是主输入：初始允许滚动跟随
                 keyboard_nav_visible: false,
+                keyboard_leading: false,
                 settings_focus_pending: false,
                 scroll_reset_instant: false,
                 reset_on_show: true,
