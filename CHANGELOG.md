@@ -4,7 +4,15 @@
 
 ## [Unreleased]
 
-### 明细
+## [0.4.2] - 2026-12-11
+
+> **状态：已发布**（tag `v0.4.2`，2026-12-11；release run 待回填）。版本 0.4.1 → 0.4.2。Windows 包先由维护者在本机 `bash tools/package.sh` 重出（本地无签名密钥，`.sig` 跳过；装后宿主升级分支自动静默重钉 sidecar）并覆盖安装验证——面板尺寸 650×532、六扩展全 warm、无 Pending；随后经 tag 触发 release 工作流出三平台产物与 `SHA256SUMS.txt`。本机出包 `dist/dd-run-0.4.2.exe` **9,793,024 B**（`5307d973b8ea…`）、`dist/extensions.d/dd-ext-search.exe` **1,026,048 B**（`1b3da36a8e44…`）、`dist/dd-run-0.4.2-portable.zip` **4,938,043 B**（`d493d77cb7ef…`）。
+
+### 发布摘要（自 0.4.1 起的变更）
+
+- **面板尺寸**：修复「设置页几何被当成用户拉伸写进 `panel_size`」——真机症状是新版本启动后面板按设置页基准 780×700 打开（本机应为 650×532），且写入后 root = 记忆值 = 设置页尺寸、`max(基准, 根页)` 恒等，尺寸差消失而永久固化。根因是隐藏路径不经 `ui()` 的 settings_sized 帧间 diff：在设置页隐藏时页面栈已复位回 Root、窗口却停在设置页尺寸且 `MinInnerSize` 未回落，`persist_panel_size` 的「栈顶是否设置页」守卫因此失效。修法把三处口径收成单一 `apply_panel_geometry`（`MinInnerSize` 先于 `InnerSize`、同步 `settings_sized`/`shown_size`/快速路径快照），`hide()` 复位时当场收回根页几何，落盘决策抽为纯函数 `size_memory_write`（设置页几何一律不记）。顺带堵住「从设置页隐藏后经快速路径按设置页尺寸揭示」与「返回根页的收缩被上一页最小尺寸顶住」两条同源路径。
+
+### 明细（归段前 `[Unreleased]` 条目，按原序保留）
 
 - **修「面板开成设置页尺寸 780×700」（2026-12-10 真机反馈：新版本启动后面板宽高与原来不一样）**：现象是根页（首屏）按 780×700 打开——恰好等于设置页基准 `SETTINGS_W/H`，而本机（工作区 1920×1032、标准密度档）根页按 B8 应为 650×532。定位沿三条证据收拢：① 运行中窗口实测 780×700 @96dpi，`config.json` 的 `panel_size = [780, 700]`；② 日志里 `20:30:21 托盘菜单：退出` 后 10 ms 就有一条 `设置已保存`，正是退出路径的 `persist_panel_size`；③ `SETTINGS_W/H` 与污染值逐像素相等（手拖不可能凑整）。机理：**隐藏路径不经 `ui()` 的 settings_sized 帧间 diff**（隐藏期 `ui()` 早返回）——在设置页隐藏时，`apply_ready_appearance()` 已把页面栈 `go_home()` 回 Root，但窗口仍停在设置页尺寸、`MinInnerSize` 还锁在 780×700；此时 `persist_panel_size` 的守卫只看「栈顶是否设置页」，栈顶已成 Root → 780×700 被当成用户 8 向拉伸写进 `panel_size`。写入后 root = 记忆值 = 780×700，而设置页取 `max(基准, 根页)` 也是 780×700，尺寸差消失 → 永久固化。另有两条同源风险：`fast_show()` 不走 `show()`，会把 780×700 的就绪帧直接揭开；`ui()` 的 diff 先发 `InnerSize` 后发 `MinInnerSize`，缩小会被上一页的最小尺寸顶住。修法（单一收口点）：新增纯函数 `panel_min_size`（设置页 = 本页有效尺寸 / 根页 = 460×400）与 `size_memory_write`（落盘决策：`settings_sized` 或尺寸恰等于设置页有效尺寸一律不落盘，其余沿用「偏离 `shown_size` 才算用户拉伸」），新增 `apply_panel_geometry()` 统一「先 `MinInnerSize` 后 `InnerSize` + 同步 `settings_sized` / `shown_size` / 快速路径尺寸快照」，并由 `show()`、`ui()` 的 settings_sized diff、`hide()` 的复位路径三处共用；`hide()` 复位回 Root 时若窗口仍处于设置页几何则当场收回根页尺寸（cloak 之下改尺寸不可见），并跳过按 stale 内框发布尺寸快照。用例：`size_memory_write` 六态（设置页尺寸 / 设置页几何 / 未偏离 / 真拉伸 / 缩回基准清除 / 参照缺失）、`panel_min_size` 两态、`hide_from_settings_restores_root_geometry`（设置页隐藏后 `settings_sized=false`、`shown_size` 回到 650×532、`panel_size` 不落盘、命令序列 `MinInnerSize` 先于 `InnerSize` 且目标为根页尺寸）。门禁：`dd-gui --lib` **520 passed / 0 failed / 18 ignored**、`clippy -p dd-gui --all-targets -D warnings` 零告警、`fmt --check` 干净。**仅源码，未出包**。已受影响的机器需手工把 `config.json` 的 `panel_size` 置 `null`（或删键）后重启面板，尺寸即回落到 650×532。
 
