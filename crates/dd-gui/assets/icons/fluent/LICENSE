@@ -27,12 +27,22 @@ SOFTWARE.
 
 | PNG | 上游 SVG（microsoft/fluentui-system-icons） |
 |---|---|
+| app_generic.png | `assets/App Generic/SVG/ic_fluent_app_generic_24_regular.svg` |
+| book_open.png | `assets/Book Open/SVG/ic_fluent_book_open_24_regular.svg` |
 | calculator.png | `assets/Calculator/SVG/ic_fluent_calculator_24_regular.svg` |
 | code.png | `assets/Code/SVG/ic_fluent_code_24_regular.svg` |
-| app_generic.png | `assets/App Generic/SVG/ic_fluent_app_generic_24_regular.svg` |
+| document.png | `assets/Document/SVG/ic_fluent_document_24_regular.svg` |
+| folder.png | `assets/Folder/SVG/ic_fluent_folder_24_regular.svg` |
+| folder_zip.png | `assets/Folder Zip/SVG/ic_fluent_folder_zip_24_regular.svg` |
+| image.png | `assets/Image/SVG/ic_fluent_image_24_regular.svg` |
+| music_note.png | `assets/Music Note 2/SVG/ic_fluent_music_note_2_24_regular.svg` |
 | search.png | `assets/Search/SVG/ic_fluent_search_24_regular.svg` |
+| settings.png | `assets/Settings/SVG/ic_fluent_settings_24_regular.svg` |
+| text_font.png | `assets/Text Font/SVG/ic_fluent_text_font_24_regular.svg` |
+| video.png | `assets/Video/SVG/ic_fluent_video_24_regular.svg` |
 | window.png | `assets/Window/SVG/ic_fluent_window_24_regular.svg` |
 
-光栅化方式：SVG 的 `fill="#212121"` 改为 `#FFFFFF`、`width/height` 由 24 改 64，
-再用 Chrome headless（`--default-background-color=00000000`）按 64×64 截图。
+光栅化方式：`tools/fluent_icons/fetch.ps1` 可整套复现——`gh api` 取 SVG 的 base64
+内容，`fill="#212121"` 改为 `#FFFFFF`、`width/height` 由 24 改 64，再用 Chrome
+headless（`--default-background-color=00000000`）按 64×64 截图。
 换图时保持「64×64、单色白、透明底」三条不变量（`ui::fluent` 的单测会校验尺寸）。

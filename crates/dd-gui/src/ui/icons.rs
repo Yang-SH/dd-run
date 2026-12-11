@@ -146,7 +146,8 @@ impl PaletteApp {
             let view = match icon.kind {
                 IconKind::Glyph => {
                     // 默认图标档：单码位且命中 Fluent 表 → 画官方图标位图；
-                    // 未命中（含多码位串、占位 Page）仍走字形，行为与旧版一致。
+                    // 未命中（多码位串等）仍走字形，行为与旧版一致。占位 glyph
+                    // 在这里不会出现——它在下面 path 分支直接构造成 `Glyph`。
                     let mapped = {
                         let mut it = icon.value.chars();
                         match (it.next(), it.next()) {
