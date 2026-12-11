@@ -235,7 +235,7 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   assert.match(readmeZh, /版本\*\*：v0\.4\.2/);
   assert.match(readme, /published \*\*2026-12-01\*\*/);
   assert.match(readmeZh, /已于 \*\*2026-12-01\*\* 发布/);
-  assert.match(readme, /9,793,024 B/);
+  assert.match(readme, /9,788,928 B/);
   assert.match(checklist, /46587096238/);
   assert.match(implementation, /46587096238/);
   for (const pkg of ["dd-ext", "dd-ext-sample", "dd-gui", "dd-host", "dd-run-cli"]) {

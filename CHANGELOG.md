@@ -6,7 +6,7 @@
 
 ## [0.4.2] - 2026-12-11
 
-> **状态：已发布**（tag `v0.4.2`，2026-12-11；release run 待回填）。版本 0.4.1 → 0.4.2。Windows 包先由维护者在本机 `bash tools/package.sh` 重出（本地无签名密钥，`.sig` 跳过；装后宿主升级分支自动静默重钉 sidecar）并覆盖安装验证——面板尺寸 650×532、六扩展全 warm、无 Pending；随后经 tag 触发 release 工作流出三平台产物与 `SHA256SUMS.txt`。本机出包 `dist/dd-run-0.4.2.exe` **9,793,024 B**（`5307d973b8ea…`）、`dist/extensions.d/dd-ext-search.exe` **1,026,048 B**（`1b3da36a8e44…`）、`dist/dd-run-0.4.2-portable.zip` **4,938,043 B**（`d493d77cb7ef…`）。
+> **状态：已发布**（tag `v0.4.2`，2026-12-11；release run `48699190235`）。版本 0.4.1 → 0.4.2。Windows 包先由维护者在本机 `bash tools/package.sh` 重出（本地无签名密钥，`.sig` 跳过；装后宿主升级分支自动静默重钉 sidecar）并覆盖安装验证——面板尺寸 650×532、六扩展全 warm、无 Pending；随后经 tag 触发 release 工作流出三平台产物与 `SHA256SUMS.txt`——CI 构建 `dd-run-0.4.2.exe` **9,788,928 B** / sidecar **1,020,416 B**（本机出包 9,793,024 B / 1,026,048 B，差异为构建调用面与服务端重编译量级）、`dd-run-0.4.2-portable.zip` **4,936,052 B**、Linux x86_64 tar.gz 6,419,541 B、macOS aarch64 tar.gz 3,845,354 B，Release 已发布（非 draft / 非 prerelease）。
 
 ### 发布摘要（自 0.4.1 起的变更）
 
