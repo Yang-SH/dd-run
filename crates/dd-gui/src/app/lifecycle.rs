@@ -2,7 +2,8 @@
 
 use crate::app::PaletteApp;
 use crate::app::{
-    root_panel_size, settings_panel_size, APP_H, APP_W, PANEL_MIN_H, PANEL_MIN_W, SIZE_EPSILON,
+    panel_min_size, root_panel_size, settings_panel_size, size_memory_write, PANEL_MIN_H,
+    PANEL_MIN_W,
 };
 use crate::hotkey::HotkeyEvent;
 use crate::tray::TrayEvent;
@@ -83,34 +84,16 @@ impl PaletteApp {
         // v4.12 D37（推翻 v4.10 D36④「唤起即回默认尺寸」半条）：唤起尺寸 =
         // 基准 650×420 或记忆值（`settings.panel_size`，拉伸落盘）按目标屏
         // 工作区 clamp；设置页打开态隐藏后再唤起（Hide 保留状态）仍按
-        // 设置页有效尺寸。与 `ui()` 的 settings_sized diff 收口同口径：
-        // 先同步旗标防重复发送。
+        // 设置页有效尺寸。与 `ui()` 的 settings_sized diff 收口同口径：尺寸、
+        // 最小尺寸、`shown_size` 参照、快速路径快照统一由
+        // [`Self::apply_panel_geometry`] 下发（先同步旗标防重复发送）。
         let want_settings = self.view.stack.current().is_settings;
-        self.window.settings_sized = want_settings;
-        let row_h = crate::theme::ListMetrics::of(self.draft.settings.density).row_h;
-        let (w, h) = if want_settings {
-            settings_panel_size(
-                self.window.last_work_area,
-                self.draft.settings.panel_size,
-                row_h,
-            )
-        } else {
-            root_panel_size(
-                self.window.last_work_area,
-                self.draft.settings.panel_size,
-                row_h,
-            )
-        };
-        self.window.shown_size = Some((w, h));
-        // 快速路径（P1）：公布「下一次唤起的目标逻辑尺寸」，热键线程据此
-        // 判断目标物理尺寸是否与就绪帧一致（D3 第二条）。
-        self.window.fast.publish_size_snapshot((w, h));
+        let (w, h) = self.apply_panel_geometry(ctx, want_settings);
         // 按**目标尺寸**居中（不再读 stale `inner_rect`）：重开设置页后回到根页
         // 时，用根页尺寸定位而非残留的设置页大尺寸，消除位置跳动（issue：
         // 「切换设置项后关闭重开面板位置变化」）。位置记忆已移除：每次用户
         // 唤起一律按目标尺寸在光标所在屏重新居中。
         self.center_on_cursor(ctx, (w, h));
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
         // 面板「应用态打开」：热键线程判断当前是否已显示的唯一真相（方案 D1，
         // 看门狗也以它为口径）。修复旧实现从不在此写入、看门狗从未工作的问题。
         self.window.panel_open.store(true, Ordering::Relaxed);
@@ -138,6 +121,53 @@ impl PaletteApp {
         ctx.request_repaint();
         // v4.17a 真机修复：唤起时重置指针基准 + hover 基准。
         self.reset_pointer_baseline();
+    }
+
+    /// v4.12 D37 尺寸**唯一收口点**（2026-12-10 收编）：按页面语义算出目标尺寸，
+    /// 下发 `MinInnerSize` + `InnerSize`，并同步三样状态——`settings_sized`
+    /// （窗口是否处于设置页几何）/ `shown_size`（程序设定值参照，`persist_panel_size`
+    /// 与漂移判定都用它）/ 快速路径尺寸快照（热键线程的准入基准）。
+    ///
+    /// 调用点：`show()`（唤起）、`ui()` 的 settings_sized 帧间 diff（可见期进/出
+    /// 设置页）、`hide()`（复位回根页时把几何收回，见其内注释）。三处共用一份
+    /// 逻辑，避免再出现「某条路径漏发命令/漏同步参照」——2026-12-10 真机的
+    /// 780×700 记忆污染就是这么来的。
+    ///
+    /// **顺序**：先 `MinInnerSize` 再 `InnerSize`。反过来时，「返回根页」的收缩
+    /// 会被上一页的最小尺寸顶住（程序性 resize 是否套用 `WM_GETMINMAXINFO`
+    /// 依平台实现而定，这里不依赖它）。
+    ///
+    /// 返回目标逻辑尺寸（调用方据此居中）。
+    pub(crate) fn apply_panel_geometry(
+        &mut self,
+        ctx: &egui::Context,
+        want_settings: bool,
+    ) -> (f32, f32) {
+        let row_h = crate::theme::ListMetrics::of(self.draft.settings.density).row_h;
+        let target = if want_settings {
+            settings_panel_size(
+                self.window.last_work_area,
+                self.draft.settings.panel_size,
+                row_h,
+            )
+        } else {
+            root_panel_size(
+                self.window.last_work_area,
+                self.draft.settings.panel_size,
+                row_h,
+            )
+        };
+        let (mw, mh) = panel_min_size(want_settings, target);
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(mw, mh)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+            target.0, target.1,
+        )));
+        self.window.settings_sized = want_settings;
+        self.window.shown_size = Some(target);
+        // 快速路径（P1）：公布「下一次唤起的目标逻辑尺寸」，热键线程据此
+        // 判断目标物理尺寸是否与就绪帧一致（D3 第二条）。
+        self.window.fast.publish_size_snapshot(target);
+        target
     }
 
     /// v4.17a 真机修复：唤起时重置指针与 hover 基准 + 重新接管鼠标隐藏。
@@ -228,9 +258,24 @@ impl PaletteApp {
         self.window.want_focus = false;
         // 外观复位前置到 hide（方案 D4）：就绪帧必须是「下次唤起第一眼该看到
         // 的样子」。扩展 `Hide` 保留查询与页面栈，原样绘制就绪帧。
-        if !keep_state {
+        let restored_geometry = if keep_state {
+            false
+        } else {
             self.apply_ready_appearance();
-        }
+            // 2026-12-10 真机修复（面板开成 780×700）：复位回 Root 之后，窗口
+            // 必须同步收回**根页几何**。隐藏路径不经 `ui()` 的 settings_sized
+            // 帧间 diff（隐藏期 ui() 早返回），设置页尺寸与它的 `MinInnerSize`
+            // 会原样留到下次唤起——就绪帧/快速路径按设置页尺寸揭示，托盘「退出」
+            // 还会把该尺寸当用户拉伸写进 `panel_size`（守卫只看栈顶，而栈顶已被
+            // 复位成 Root）。此处 cloak 之下改尺寸用户不可见；`MinInnerSize`
+            // 由 `apply_panel_geometry` 先发，收缩不会被旧 min 顶住。
+            if self.window.settings_sized {
+                self.apply_panel_geometry(ctx, false);
+                true
+            } else {
+                false
+            }
+        };
         // 与今天一致的语义：用户主动隐藏后，下次唤起复位；扩展 Hide 保留。
         self.window.reset_on_show = !keep_state;
         // 右键菜单随窗口隐藏一并关闭（浮层不跨隐藏周期存活）
@@ -249,11 +294,16 @@ impl PaletteApp {
         // 快速路径：公布隐藏后「下一次唤起的目标尺寸」。优先取**当前实际
         // 内框**（用户可能刚拖拽缩放过，`shown_size` 是程序设定值），这样
         // 尺寸快照与紧接着绘制的就绪帧一致，下一次唤起才能命中快速路径。
-        let target = ctx
-            .input(|i| i.viewport().inner_rect.map(|r| (r.width(), r.height())))
-            .or(self.window.shown_size)
-            .unwrap_or((PANEL_MIN_W, PANEL_MIN_H));
-        self.window.fast.publish_size_snapshot(target);
+        // 例外：上面刚把几何收回根页时，实际内框仍是设置页尺寸（resize 帧末
+        // 才落地），此时必须以程序目标为准——`apply_panel_geometry` 已发布，
+        // 这里不能再按 stale 内框覆盖回去。
+        if !restored_geometry {
+            let target = ctx
+                .input(|i| i.viewport().inner_rect.map(|r| (r.width(), r.height())))
+                .or(self.window.shown_size)
+                .unwrap_or((PANEL_MIN_W, PANEL_MIN_H));
+            self.window.fast.publish_size_snapshot(target);
+        }
         ctx.request_repaint();
     }
 
@@ -385,35 +435,31 @@ impl PaletteApp {
 
     /// v4.12 D37 ②：把当前窗口尺寸落盘为记忆值（`settings.panel_size`）。
     ///
-    /// 判定口径：仅当当前尺寸**偏离 `show()` 时程序设定的 `shown_size`**
-    /// （> [`SIZE_EPSILON`]）才落盘——该偏离只可能来自用户 8 向缩放（D36），
-    /// 小屏 clamp 的程序尺寸不会被误存为用户记忆。当前尺寸等于基准
-    /// `APP_W/APP_H` 时存 `None`（「从未拉伸」语义：用户缩回基准后，日后
-    /// 基准调整不残留旧记录）。
+    /// 判定口径全部收在纯函数 [`crate::app::size_memory_write`]：仅当当前尺寸
+    /// **偏离程序设定的 `shown_size`** 才落盘（该偏离只可能来自用户 8 向缩放
+    /// D36），且窗口处于设置页几何（`settings_sized`）或尺寸**恰等于设置页
+    /// 有效尺寸**时一律跳过——设置页尺寸不属于根页记忆（2026-12-10 真机：
+    /// 780×700 曾因此被写成记忆，根页此后永久按设置页尺寸打开）。当前尺寸
+    /// 等于基准 `APP_W/APP_H` 时存 `None`（「从未拉伸」语义）。
     ///
-    /// 仅根页/子页态落盘；设置页态的窗口尺寸属设置页，不入根页记忆。
     /// 落盘时机 = `hide()` / 托盘退出——拖拽缩放期间不逐帧写盘（防高频
     /// IO；取舍记档 D37：进程被强杀时丢最后一次拉伸）。
     pub(crate) fn persist_panel_size(&mut self, ctx: &egui::Context) {
-        if self.view.stack.current().is_settings {
-            return;
-        }
-        let Some(shown) = self.window.shown_size else {
-            return; // 本进程尚未 show() 过：无参照，不落盘
-        };
+        let row_h = crate::theme::ListMetrics::of(self.draft.settings.density).row_h;
+        // 设置页几何按**基准口径**算（`remembered = None`）：不随记忆值漂移，
+        // 否则一旦用户把根页拖到 ≥ 设置页基准，护栏会把「恰好等于某个用户
+        // 尺寸」误判成设置页几何而漏记。
+        let settings_size = Some(settings_panel_size(self.window.last_work_area, None, row_h));
         let cur = ctx.input(|i| i.viewport().inner_rect.map(|r| (r.width(), r.height())));
-        let Some((w, h)) = cur else {
-            return; // inner_rect 不可得（无头/早期帧）：跳过
+        // `settings_sized` = 窗口处于设置页几何；栈顶判定兜住 `Hide` 保留态
+        // （窗口与栈顶都在设置页）。
+        let at_settings = self.window.settings_sized || self.view.stack.current().is_settings;
+        let Some(next) = size_memory_write(self.window.shown_size, cur, settings_size, at_settings)
+        else {
+            return; // 未拉伸 / 设置页几何 / 参照缺失：均不落盘
         };
-        if (w - shown.0).abs() <= SIZE_EPSILON && (h - shown.1).abs() <= SIZE_EPSILON {
-            return; // 未偏离程序设定值 = 用户未拉伸
-        }
-        let rounded = (w.round().max(1.0) as u32, h.round().max(1.0) as u32);
-        let baseline = (APP_W.round() as u32, APP_H.round() as u32);
-        let next = if rounded == baseline {
-            None
-        } else {
-            Some(rounded)
+        let Some((w, h)) = cur else {
+            return; // 纯函数已保证 cur 存在，此处仅为取日志字段
         };
         if next != self.draft.settings.panel_size {
             log::debug!(
@@ -815,7 +861,7 @@ impl PaletteApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{ctx, make_app, make_app_with};
+    use crate::test_support::{ctx, make_app, make_app_with, make_app_with_settings};
     use std::sync::mpsc;
     use std::time::Instant;
 
@@ -828,6 +874,73 @@ mod tests {
             "扩展 Hide 保留态 → 不刷新"
         );
         assert!(!should_refresh_on_show(false, true));
+    }
+
+    /// 2026-12-10 真机回归（780×700 面板）：在设置页隐藏时，隐藏路径不经
+    /// `ui()` 的 settings_sized 帧间 diff（隐藏期 ui() 早返回），必须由
+    /// `hide()` 自己把窗口收回根页几何；否则隐藏期就绪帧/快速路径按设置页
+    /// 尺寸揭示，托盘「退出」还会把该尺寸当成用户拉伸写进 `panel_size`。
+    #[test]
+    fn hide_from_settings_restores_root_geometry() {
+        // 不落搜索历史（`hide()` 会记账；避免单测触碰真实 history.json）
+        let settings = crate::settings::Settings {
+            record_search_history: false,
+            ..Default::default()
+        };
+        let mut app = make_app_with_settings(settings);
+        app.window.last_work_area = Some((1920.0, 1032.0));
+        app.window.visible = true;
+        app.open_settings();
+        assert!(app.view.stack.current().is_settings);
+        // 模拟「已按设置页尺寸调整」的窗口态
+        app.window.settings_sized = true;
+        app.window.shown_size = Some((650.0, 532.0));
+
+        let ctx = ctx();
+        app.hide(&ctx);
+
+        assert!(!app.view.stack.current().is_settings, "复位应回 Root");
+        assert!(!app.window.settings_sized, "几何应收回根页语义");
+        assert_eq!(
+            app.window.shown_size,
+            Some((650.0, 532.0)),
+            "参照必须是根页目标尺寸（1080p 11 行 532）"
+        );
+        assert_eq!(app.draft.settings.panel_size, None, "设置页几何不得落盘");
+
+        // 命令顺序：MinInnerSize 必须先于 InnerSize（否则收缩被旧 min 顶住）
+        let mut out = ctx.run_ui(egui::RawInput::default(), |_| {});
+        out.textures_delta.clear(); // 无后端消费纹理增量：丢弃前必须显式清空
+        let cmds: Vec<egui::ViewportCommand> = out
+            .viewport_output
+            .values()
+            .flat_map(|v| v.commands.iter().cloned())
+            .collect();
+        let min_at = cmds
+            .iter()
+            .position(|c| matches!(c, egui::ViewportCommand::MinInnerSize(_)));
+        let size_at = cmds
+            .iter()
+            .position(|c| matches!(c, egui::ViewportCommand::InnerSize(_)));
+        let (min_at, size_at) = (
+            min_at.expect("应下发 MinInnerSize"),
+            size_at.expect("应下发 InnerSize"),
+        );
+        assert!(min_at < size_at, "MinInnerSize 必须先发：{cmds:?}");
+        assert!(
+            matches!(
+                cmds[size_at],
+                egui::ViewportCommand::InnerSize(v) if (v.x - 650.0).abs() < 0.01 && (v.y - 532.0).abs() < 0.01
+            ),
+            "收缩目标应为根页尺寸：{cmds:?}"
+        );
+        assert!(
+            matches!(
+                cmds[min_at],
+                egui::ViewportCommand::MinInnerSize(v) if (v.x - PANEL_MIN_W).abs() < 0.01 && (v.y - PANEL_MIN_H).abs() < 0.01
+            ),
+            "根页最小尺寸应回落全局下限：{cmds:?}"
+        );
     }
 
     #[cfg(windows)]
