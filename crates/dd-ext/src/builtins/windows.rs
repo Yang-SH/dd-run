@@ -48,7 +48,9 @@ pub(crate) struct WindowEntry {
     pub hwnd: isize,
     /// 窗口标题（条目标题；宿主管线生成拼音索引——中文标题天然可拼音搜）。
     pub title: String,
-    /// 进程名（去扩展名，如 `notepad`；副标题展示 + 自身排除的兼容判定）。
+    /// 副标题：进程名（去扩展名，如 `notepad`）；UWP 框架窗口填影子应用显示名
+    /// （如「设置」，见 [`shadow_display_name`]）。自身排除判定用枚举期的原始
+    /// 进程名，与本字段无关。
     pub process: String,
     /// 进程可执行文件全路径（图标来源；`None` = 取不到 → 图标回落窗口 glyph）。
     /// UWP 框架窗口填**影子窗口**的真实应用 exe（见 [`resolved_exe`]）。
@@ -146,6 +148,15 @@ fn resolved_exe(
         Some(path) if is_uwp_host(path) => ghosts.get(title).cloned(),
         other => other.map(Path::to_path_buf),
     }
+}
+
+/// UWP 框架窗口的副标题来源：影子应用 exe 的显示名（版本资源 `FileDescription`，
+/// 随系统语言本地化；实测 `SystemSettings.exe` → 「设置」）。取不到回落文件主干
+/// 名（`SystemSettings`），再取不到由调用方沿用进程名。
+#[cfg(windows)]
+fn shadow_display_name(exe: &Path) -> Option<String> {
+    crate::builtins::apps::exe_display_name(exe)
+        .or_else(|| exe.file_stem().map(|s| s.to_string_lossy().into_owned()))
 }
 
 /// 窗口行图标：进程 exe 的真实图标，任一环节失败回落窗口 glyph。
@@ -455,11 +466,22 @@ mod imp {
                     r.cloaked,
                 )
             })
-            .map(|r| WindowEntry {
-                hwnd: r.hwnd,
-                exe: super::resolved_exe(r.exe.as_deref(), &r.title, &ghosts),
-                title: r.title,
-                process: r.process,
+            .map(|r| {
+                let exe = super::resolved_exe(r.exe.as_deref(), &r.title, &ghosts);
+                // 副标题：UWP 框架窗口显示真实应用名（如「设置」）而不是通用宿主
+                // 进程名；取不到名字仍回落进程名，副标题永不为空。
+                let process = match (r.exe.as_deref(), exe.as_deref()) {
+                    (Some(original), Some(real)) if super::is_uwp_host(original) => {
+                        super::shadow_display_name(real).unwrap_or_else(|| r.process.clone())
+                    }
+                    _ => r.process.clone(),
+                };
+                WindowEntry {
+                    hwnd: r.hwnd,
+                    title: r.title,
+                    process,
+                    exe,
+                }
             })
             .collect()
     }
@@ -766,7 +788,13 @@ mod tests {
                 }
                 _ => format!("Glyph {:?}", icon.value),
             };
-            println!("{} | {:?} | {}", item.title, icon.kind, source);
+            println!(
+                "{} | {} | {:?} | {}",
+                item.title,
+                item.subtitle.as_deref().unwrap_or(""),
+                icon.kind,
+                source
+            );
         }
         println!("窗口行 {} 个，其中真实图标 {real} 个", items.len());
         assert!(real > 0, "当前桌面至少应有一行拿到进程图标");

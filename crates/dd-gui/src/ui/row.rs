@@ -101,9 +101,9 @@ pub(crate) fn draw_item_row(
                 // 右列口径统一在 `trail_full_for` 里：失效直达 → 提示行副标题 →
                 // 文件项所在文件夹 → 类别标签。
                 let trail_full: Option<String> = trail_full_for(item);
-                // 右列宽：路径 / 提示副标题上限 = 可用宽 × 45%（下限 120px，窄面板下
-                // 不退化 成空串）；类别标签沿用 90px 截断。
-                let trail_cap = if file_item || hint_item {
+                // 右列宽：路径 / 提示副标题 / 窗口应用名上限 = 可用宽 × 45%（下限
+                // 120px，窄面板下不退化 成空串）；类别标签沿用 90px 截断。
+                let trail_cap = if file_item || hint_item || is_window_item(item) {
                     (ui.available_width() * FILE_PATH_W_FRACTION).max(FILE_PATH_MIN_W)
                 } else {
                     CAT_LABEL_MAX_W
@@ -270,8 +270,14 @@ fn is_hint_item(item: &PanelItem) -> bool {
     item.tags.iter().any(|t| t == "hint")
 }
 
+/// 是否窗口切换器的行（`com.ddrun.windows`）：这类行的副标题是所属应用/进程名，
+/// 右列改显它——类别标签「窗口」在本段本就恒为同一个词，零信息量。
+fn is_window_item(item: &PanelItem) -> bool {
+    item.ext_id == "com.ddrun.windows"
+}
+
 /// 行内右列文本口径（纯函数，可单测）：失效直达 → 提示行副标题 →
-/// 文件项所在文件夹 → 类别标签；全都不适用 → None（右列为空）。
+/// 文件项所在文件夹 → 窗口行应用名 → 类别标签；全都不适用 → None（右列为空）。
 fn trail_full_for(item: &PanelItem) -> Option<String> {
     if let Some(prefix) = invalid_direct_trail(item) {
         // 失效直达行：只给本地化前缀（「路径不存在」），完整原因留在 tooltip。
@@ -284,6 +290,11 @@ fn trail_full_for(item: &PanelItem) -> Option<String> {
         // 只显示父目录——文件名已在标题，右列重复无意义；中段省略后首段保留
         // 盘符、尾段保留最靠近文件的父目录，定位信息最大化。
         return Some(file_location(&item.subtitle).to_string());
+    }
+    if is_window_item(item) {
+        // 窗口行：显示所属应用/进程名（UWP 框架窗口为影子应用显示名，如
+        // 「设置」）。原先此处恒为「窗口」，与段头重复。
+        return (!item.subtitle.is_empty()).then(|| item.subtitle.clone());
     }
     item.result_category.clone()
 }
@@ -531,6 +542,31 @@ mod tests {
             trail_full_for(&hit).as_deref(),
             Some("C:\\Users\\me\\Documents")
         );
+    }
+
+    #[test]
+    fn window_row_puts_process_name_in_trail_column() {
+        // 窗口行：右列 = 所属应用/进程名（UWP 框架窗口 = 影子应用显示名，如
+        // 「设置」），不再是恒为「窗口」的类别标签。
+        let mut win = PanelItem::new("设置");
+        win.ext_id = "com.ddrun.windows".into();
+        win.subtitle = "设置".into();
+        win.result_category = Some("窗口".into());
+        assert!(is_window_item(&win));
+        assert_eq!(trail_full_for(&win).as_deref(), Some("设置"));
+
+        // 普通命令行即使同标题也不按窗口行处理
+        let mut cmd = PanelItem::new("设置");
+        cmd.subtitle = "设置".into();
+        cmd.result_category = Some("命令".into());
+        assert!(!is_window_item(&cmd));
+        assert_eq!(trail_full_for(&cmd).as_deref(), Some("命令"));
+
+        // 窗口行副标题异常为空 → 右列留空，不回退成「窗口」
+        let mut bare = PanelItem::new("未命名窗口");
+        bare.ext_id = "com.ddrun.windows".into();
+        bare.result_category = Some("窗口".into());
+        assert_eq!(trail_full_for(&bare), None);
     }
 
     #[test]
