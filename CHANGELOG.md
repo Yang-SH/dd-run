@@ -4,7 +4,7 @@
 
 ## [Unreleased]
 
-- **UWP 窗口行借影子窗口的图标（2026-12-11 真机反馈：系统设置的图标没显示）**：窗口由 `ApplicationFrameHost.exe` 承载的 UWP 应用（设置、计算器等）此前整行回落 Fluent 窗口图标——框架宿主自身是「通用宿主」图，抽出来是错的。真图标其实就在同标题的**影子窗口**里：UWP 应用的顶层窗口以 `DWMWA_CLOAKED` 形态存在，进程是真实应用（实测「设置」= `SystemSettings.exe`，图标正是齿轮）。改为在 `enumerate_windows` 里用已收集的 cloaked 行建一张「标题 → 非框架宿主 exe」表，仅当该行 exe 确为框架宿主时借图标；`enum_proc` 本来就对每个顶层窗口取过全路径，**零新增系统调用**。只按标题找任意窗口会把同名可见假窗口配进来（实测有个 `wetype_update.exe` 的窗口也叫「设置」），故限定「cloaked + 非框架宿主」。借用失败仍回落窗口图标（宁可中性、不给错图），普通窗口行为与行数/顺序/激活句柄零变化。用例：`resolved_exe_borrows_uwp_shadow_window_and_keeps_others`（命中 / 标题对不上 / 普通 exe 原样 / 无 exe）；真机探针 `window_rows_real_machine_icon_probe` 由 6/7 真图标变为 7/7。
+- **UWP 窗口行借影子窗口的图标（2026-12-11 真机反馈：系统设置的图标没显示）**：窗口由 `ApplicationFrameHost.exe` 承载的 UWP 应用（设置、计算器等）此前整行回落 Fluent 窗口图标——框架宿主自身是「通用宿主」图，抽出来是错的。真图标其实就在同标题的**影子窗口**里：UWP 应用的顶层窗口以 `DWMWA_CLOAKED` 形态存在，进程是真实应用（实测「设置」= `SystemSettings.exe`，图标正是齿轮）。改为在 `enumerate_windows` 里用已收集的 cloaked 行建一张「标题 → 非框架宿主 exe」表，仅当该行 exe 确为框架宿主时借图标；`enum_proc` 本来就对每个顶层窗口取过全路径，**零新增系统调用**。只按标题找任意窗口会把同名可见假窗口配进来（实测有个 `wetype_update.exe` 的窗口也叫「设置」），故限定「cloaked + 非框架宿主」。借用失败仍回落窗口图标（宁可中性、不给错图），普通窗口行为与行数/顺序/激活句柄零变化。用例：`resolved_exe_borrows_uwp_shadow_window_and_keeps_others`（命中 / 标题对不上 / 普通 exe 原样 / 无 exe）；真机探针 `window_rows_real_machine_icon_probe` 由 6/7 真图标变为 7/7。同批把这类行的**副标题**也从通用宿主进程名换成了影子的本地化显示名——取版本资源 `FileDescription`（实测 `SystemSettings.exe` → 「设置」，随系统语言变化），取不到回落文件主干名、再回落进程名；只对「exe 确为框架宿主」的行生效，其余行副标题仍是进程名。窗口行的行内**右列**也一并改成这个应用名（原先该列恒为「窗口」，与段头重复、零信息量；文件行/提示行/失效直达行的右列口径不变）。
 
 ## [0.4.3] - 2026-12-11
 

@@ -1352,6 +1352,78 @@ mod sys {
         shell_icon::store_png(&out_dir, cache_prefix, &key, ICON_SIZE, &png)
     }
 
+    /// 版本资源的 `FileDescription`（本地化显示名）；`None` = 无版本资源 / 该
+    /// 项为空 / 调用失败。多语言资源按 `\VarFileInfo\Translation` 逐条试，
+    /// 系统 UI 语言优先（见 [`super::pick_translation`]）。
+    pub(super) unsafe fn version_file_description(path: &Path) -> Option<String> {
+        use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+        };
+
+        let wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut handle: u32 = 0;
+        let size = GetFileVersionInfoSizeW(wide.as_ptr(), &mut handle);
+        if size == 0 {
+            return None;
+        }
+        let mut block = vec![0u8; size as usize];
+        if GetFileVersionInfoW(wide.as_ptr(), 0, size, block.as_mut_ptr().cast()) == 0 {
+            return None;
+        }
+
+        let mut pairs: Vec<(u16, u16)> = Vec::new();
+        let sub: Vec<u16> = "\\VarFileInfo\\Translation\0".encode_utf16().collect();
+        let mut ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut len: u32 = 0;
+        if VerQueryValueW(block.as_ptr().cast(), sub.as_ptr(), &mut ptr, &mut len) != 0
+            && !ptr.is_null()
+            && len >= 4
+        {
+            // 每项 4 字节 = (语言 id, 代码页)
+            let words = std::slice::from_raw_parts(ptr as *const u16, (len as usize) / 2);
+            let (pairs_slice, _) = words.as_chunks::<2>();
+            pairs = pairs_slice.iter().map(|p| (p[0], p[1])).collect();
+        }
+
+        let preferred = super::pick_translation(&pairs, unsafe { GetUserDefaultUILanguage() });
+        let mut ordered: Vec<(u16, u16)> = preferred.into_iter().collect();
+        ordered.extend(pairs.iter().copied().filter(|p| Some(*p) != preferred));
+        for (lang, codepage) in ordered {
+            let query: Vec<u16> =
+                format!("\\StringFileInfo\\{lang:04x}{codepage:04x}\\FileDescription\0")
+                    .encode_utf16()
+                    .collect();
+            let mut value: *mut core::ffi::c_void = std::ptr::null_mut();
+            let mut value_len: u32 = 0;
+            if VerQueryValueW(
+                block.as_ptr().cast(),
+                query.as_ptr(),
+                &mut value,
+                &mut value_len,
+            ) == 0
+                || value.is_null()
+                || value_len <= 1
+            {
+                continue;
+            }
+            let text = std::slice::from_raw_parts(value as *const u16, value_len as usize);
+            // `value_len` 含结尾 NUL；顺带吃掉资源里偶发的首尾空白
+            let text = String::from_utf16_lossy(text);
+            let text = text
+                .trim_matches(|c: char| c == '\0' || c.is_whitespace())
+                .to_string();
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+        None
+    }
+
     /// 从活动 IShellItem（QI `IShellItemImageFactory`）抽 48px 图标 PNG。
     unsafe fn shell_item_icon_png(
         item: *mut core::ffi::c_void,
@@ -1526,6 +1598,28 @@ mod sys {
     mod tests {
         use super::*;
         use dd_protocol::model::Sender;
+
+        /// 显示名的翻译项选择：系统 UI 语言优先（含中文「设置」这类本地化资源）、
+        /// 其余按资源顺序、空表回落 None（调用方直接走文件主干名）。
+        #[test]
+        fn pick_translation_prefers_ui_language_then_first() {
+            let pairs = [(0x0409, 1200u16), (0x0804, 1200)];
+            assert_eq!(
+                crate::builtins::apps::pick_translation(&pairs, 0x0804),
+                Some((0x0804, 1200)),
+                "中文 UI 应选中文资源"
+            );
+            assert_eq!(
+                crate::builtins::apps::pick_translation(&pairs, 0x040c),
+                Some((0x0409, 1200)),
+                "无匹配语言回落资源首条"
+            );
+            assert_eq!(
+                crate::builtins::apps::pick_translation(&[], 0x0804),
+                None,
+                "空表不得瞎猜"
+            );
+        }
 
         /// N15：门控纯函数——无缓存必枚举；窗口内复用；窗口期满重枚举。
         #[test]
@@ -2427,6 +2521,32 @@ pub(crate) fn exe_icon_png(path: &std::path::Path) -> Option<std::path::PathBuf>
     const WINDOW_ICON_CACHE_SUB: &str = "window-icons";
     const WINDOW_ICON_CACHE_PREFIX: &str = "win";
     unsafe { sys::file_icon_png_into(path, WINDOW_ICON_CACHE_SUB, WINDOW_ICON_CACHE_PREFIX) }
+}
+
+/// exe 的本地化显示名（版本资源 `FileDescription`；实测 `SystemSettings.exe`
+/// → 「设置」，`ApplicationFrameHost.exe` → 「Application Frame Host」）。
+///
+/// 窗口切换器用它给 UWP 框架窗口行做副标题——这类窗口的进程名是通用宿主，
+/// 显示出来没有信息量。`None` = 无版本资源 / 该项为空，调用方回落文件主干名。
+/// 阻塞调用（读磁盘 + 解析版本资源），与图标同上在聚合后台线程执行。
+#[cfg(windows)]
+pub(crate) fn exe_display_name(path: &std::path::Path) -> Option<String> {
+    unsafe { sys::version_file_description(path) }
+}
+
+/// 版本资源翻译项选择（纯函数，可单测）：**系统 UI 语言优先**，其次资源里
+/// 的第一条；空表 → `None`（调用方据此直接回落）。
+///
+/// 只有 Windows 分支调用（Unix 上无版本资源可读），故仅 `cfg(windows)`——
+/// 加 `cfg(test)` 会让 Unix 测试构建出现 dead_code。
+#[cfg(windows)]
+fn pick_translation(pairs: &[(u16, u16)], ui_lang: u16) -> Option<(u16, u16)> {
+    let want = ui_lang & 0x03ff;
+    pairs
+        .iter()
+        .copied()
+        .find(|(lang, _)| lang & 0x03ff == want)
+        .or_else(|| pairs.first().copied())
 }
 
 /// 非 Windows 实现（S3，2026-10-31）：macOS 扫描 `/Applications`（与
