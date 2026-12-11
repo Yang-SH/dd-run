@@ -6,7 +6,7 @@
 
 ## [0.4.3] - 2026-12-11
 
-> **状态：已发布**（tag `v0.4.3`，2026-12-11；release run 待回填）。版本 0.4.2 → 0.4.3。本批三项全部来自真机反馈：默认结果图标 Fluent 2 化（17 码位 / 14 张图，分两批合入）、键盘导航后不再残留鼠标 hover、窗口行显示所属进程的真实图标。Windows 包先由维护者在本机 `bash tools/package.sh` 重出（本地无签名密钥，`.sig` 跳过）并覆盖安装验证；本机出包 `dist/dd-run-0.4.3.exe` **9,820,672 B**（`c0e4c58bc609…`）、`dist/extensions.d/dd-ext-search.exe` **1,026,048 B**（`f42b13d2e6f7…`）、`dist/dd-run-0.4.3-portable.zip` **4,960,084 B**（`37413b388929…`）。
+> **状态：已发布**（tag `v0.4.3`，2026-12-11；release run `48742959695`）。版本 0.4.2 → 0.4.3。Windows 包先由维护者在本机 `bash tools/package.sh` 重出（本地无签名密钥，`.sig` 跳过；装后宿主升级分支自动静默重钉 sidecar）并覆盖安装验证——面板 650×532、六扩展全 warm、无 Pending、自启动项同步指向新 exe；随后经 tag 触发 release 工作流出三平台产物与 `SHA256SUMS.txt`——CI 构建 `dd-run-0.4.3.exe` **9,817,088 B** / sidecar **1,020,416 B**（本机出包 9,820,672 B / 1,026,048 B，差异为构建调用面与服务端重编译量级）、`dd-run-0.4.3-portable.zip` **4,957,883 B**（`17c5030ab080…`）、Linux x86_64 tar.gz **6,441,545 B**（`89c4ca47d557…`）、macOS aarch64 tar.gz **3,866,256 B**（`d049ee150e5b…`），Release 已发布（非 draft / 非 prerelease）。发布期 GitHub 透明日志（Sigstore tlog）间歇 500，linux / macOS 的 attest 步骤重跑一次后全部 success。
 
 ### 发布摘要（自 0.4.2 起的变更）
 
