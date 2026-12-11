@@ -6,13 +6,17 @@
 //! 强制切换不做）。
 //!
 //! 平台：仅 Windows 实实现；非 Windows 构建 → 空表（窗口切换为 Windows
-//! 固有语义，非目标平台记档）。图标 v1 glyph 占位（图标抽取属后续档，方案
-//! 边界）；窗口内容预览不做。
+//! 固有语义，非目标平台记档）。图标 = 该窗口所属进程的**真实图标**（2026-12-11
+//! 真机反馈：整列同一个 Windows 徽标太单调）：复用「应用」列表的 Shell 抽取
+//! 管线（48px 优先，线程无 STA 时回落 32px），落盘缓存 `window-icons/`；抽不到
+//! （无 exe 路径、UWP 壳 `ApplicationFrameHost.exe`、非 UTF-8 路径、Shell 失败）
+//! 回落 Fluent 窗口图标 `E7F4`。窗口内容预览不做。
 
 use crate::Effect;
 use crate::ExtensionSpec;
 use dd_protocol::messages::InvokeParams;
 use dd_protocol::model::{CommandItem, CommandRef, CommandResult, Icon, IconKind};
+use std::path::{Path, PathBuf};
 
 pub fn spec() -> ExtensionSpec {
     ExtensionSpec {
@@ -46,6 +50,8 @@ pub(crate) struct WindowEntry {
     pub title: String,
     /// 进程名（去扩展名，如 `notepad`；副标题展示 + 自身排除的兼容判定）。
     pub process: String,
+    /// 进程可执行文件全路径（图标来源；`None` = 取不到 → 图标回落窗口 glyph）。
+    pub exe: Option<PathBuf>,
 }
 
 /// 过滤谓词（纯函数，HWND/字段注入 fixture 可单测）——`visible` /
@@ -77,16 +83,13 @@ fn keep_with_pid(
 const WINDOW_CAP: usize = 50;
 
 /// 条目组装（纯函数可单测）：id = `windows.activate.<hwnd>`（句柄内嵌，无
-/// 注册表竞态面）；副标题 = 进程名；图标 = glyph 占位（图标抽取属后续档）。
-fn window_item(w: &WindowEntry) -> CommandItem {
+/// 注册表竞态面）；副标题 = 进程名；图标由调用方给出（见 [`window_icon`]）。
+fn window_item(w: &WindowEntry, icon: Icon) -> CommandItem {
     CommandItem {
         id: format!("windows.activate.{}", w.hwnd),
         title: w.title.clone(),
         subtitle: Some(w.process.clone()),
-        icon: Some(Icon {
-            kind: IconKind::Glyph,
-            value: "\u{E7F4}".to_string(), // Windows 徽标 glyph（覆盖以机检为准）
-        }),
+        icon: Some(icon),
         section: Some(tr("窗口", "Windows").to_string()),
         tags: None,
         details: None,
@@ -96,13 +99,63 @@ fn window_item(w: &WindowEntry) -> CommandItem {
     }
 }
 
+/// 图标兜底 glyph：Fluent 2 窗口图标（`ui::fluent` 已登记 `E7F4`）。
+const WINDOW_GLYPH: char = '\u{E7F4}';
+
+/// PNG 路径 → 图标（纯函数，可单测）。路径不是合法 UTF-8 / 抽取失败 → 兜底
+/// glyph：`IconKind::Path` 只接受 UTF-8 串，给不了就只能回落。
+fn icon_from_png(png: Option<PathBuf>) -> Icon {
+    match png.and_then(|p| p.to_str().map(|s| s.to_string())) {
+        Some(value) => Icon {
+            kind: IconKind::Path,
+            value,
+        },
+        None => Icon {
+            kind: IconKind::Glyph,
+            value: WINDOW_GLYPH.to_string(),
+        },
+    }
+}
+
+/// UWP 壳进程：`ApplicationFrameHost.exe` 继承的是 UWP 应用的界面，自身图标是
+/// 「通用宿主」图（实测该类窗口连 `WM_GETICON` 都为空）——抽出来是**错的图**，
+/// 按「无 exe」处理回落窗口 glyph。UWP 正解（AUMID → `shell:AppsFolder\…`）
+/// 不在本批范围。
+#[cfg(any(windows, test))]
+fn is_uwp_host(exe: &Path) -> bool {
+    exe.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("ApplicationFrameHost.exe"))
+}
+
+/// 窗口行图标：进程 exe 的真实图标，任一环节失败回落窗口 glyph。
+///
+/// 抽取是阻塞调用（磁盘 / 注册表 / Shell），但发生在**首屏聚合的后台线程**上
+/// （每扩展一个线程，C2 流式回传），不占 UI 帧；同一 exe 第二次起命中磁盘缓存。
+#[cfg(windows)]
+fn window_icon(exe: Option<&Path>) -> Icon {
+    let png = exe
+        .filter(|path| !is_uwp_host(path) && path.is_file())
+        .and_then(crate::builtins::apps::exe_icon_png);
+    icon_from_png(png)
+}
+
+/// 非 Windows：窗口切换本为空表（见 `imp`），图标恒回落 glyph（行为与旧版一致）。
+#[cfg(not(windows))]
+fn window_icon(_exe: Option<&Path>) -> Icon {
+    icon_from_png(None)
+}
+
 /// 顶层命令：枚举 → 过滤 → cap 50 → 条目（z-order 顺序 = EnumWindows 遍历
 /// 序，方案口径）。
 fn top_level_commands() -> Vec<CommandItem> {
     enumerate_windows()
         .into_iter()
         .take(WINDOW_CAP)
-        .map(|w| window_item(&w))
+        .map(|w| {
+            let icon = window_icon(w.exe.as_deref());
+            window_item(&w, icon)
+        })
         .collect()
 }
 
@@ -241,6 +294,7 @@ fn rollback_activation(
 #[cfg(windows)]
 mod imp {
     use super::{activate_window_with, WindowActivationOps, WindowEntry};
+    use std::path::PathBuf;
     use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM};
     use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows_sys::Win32::System::Threading::{
@@ -258,6 +312,7 @@ mod imp {
         pub hwnd: isize,
         pub title: String,
         pub process: String,
+        pub exe: Option<std::path::PathBuf>,
         pub pid: u32,
         pub visible: bool,
         pub toolwindow: bool,
@@ -298,6 +353,9 @@ mod imp {
         };
         let mut pid: u32 = 0;
         unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        // 进程名与 exe 全路径同源（一次 QueryFullProcessImageNameW 两用）：
+        // 名字供副标题/自身排除，路径供图标抽取——不额外增加系统调用。
+        let mut exe: Option<PathBuf> = None;
         let process = if pid == 0 {
             String::new()
         } else {
@@ -314,10 +372,13 @@ mod imp {
                         );
                         CloseHandle(h);
                         if ok != 0 && l > 0 {
-                            std::path::Path::new(&String::from_utf16_lossy(&buf[..l as usize]))
+                            let path = PathBuf::from(String::from_utf16_lossy(&buf[..l as usize]));
+                            let name = path
                                 .file_stem()
                                 .map(|s| s.to_string_lossy().into_owned())
-                                .unwrap_or_default()
+                                .unwrap_or_default();
+                            exe = Some(path);
+                            name
                         } else {
                             String::new()
                         }
@@ -330,6 +391,7 @@ mod imp {
             hwnd: hwnd as isize,
             title,
             process,
+            exe,
             pid,
             visible,
             toolwindow,
@@ -362,6 +424,7 @@ mod imp {
                 hwnd: r.hwnd,
                 title: r.title,
                 process: r.process,
+                exe: r.exe,
             })
             .collect()
     }
@@ -444,6 +507,7 @@ mod tests {
             hwnd: 42,
             title: title.to_string(),
             process: process.to_string(),
+            exe: None,
         }
     }
 
@@ -520,7 +584,7 @@ mod tests {
     #[test]
     fn n16_window_item_shape_and_cap() {
         let w = entry("记事本 - 无标题", "notepad");
-        let item = window_item(&w);
+        let item = window_item(&w, icon_from_png(None));
         assert_eq!(item.id, "windows.activate.42");
         assert_eq!(item.title, "记事本 - 无标题");
         assert_eq!(item.subtitle.as_deref(), Some("notepad"));
@@ -532,14 +596,116 @@ mod tests {
                 hwnd: i,
                 title: format!("w{i}"),
                 process: "app".into(),
+                exe: None,
             })
             .collect();
         let items: Vec<CommandItem> = many
             .into_iter()
             .take(WINDOW_CAP)
-            .map(|w| window_item(&w))
+            .map(|w| window_item(&w, icon_from_png(None)))
             .collect();
         assert_eq!(items.len(), 50, "cap 50");
+    }
+
+    /// 图标链路（2026-12-11 真机反馈：整列同一个窗口徽标）：
+    /// 抽出 PNG → `Path` 图标；其余全部回落 Fluent 窗口 glyph `E7F4`。
+    #[test]
+    fn window_icon_uses_process_png_and_falls_back_to_window_glyph() {
+        let png =
+            PathBuf::from(r"C:\Users\u\AppData\Roaming\dd-run\cache\window-icons\win-0123-48.png");
+        let icon = icon_from_png(Some(png.clone()));
+        assert_eq!(icon.kind, IconKind::Path, "抽到 PNG 应走真实图标");
+        assert_eq!(icon.value, png.to_string_lossy().to_string());
+
+        for (case, icon) in [
+            ("抽取失败", icon_from_png(None)),
+            (
+                "UWP 壳窗口",
+                window_icon(Some(Path::new(
+                    r"C:\Windows\System32\ApplicationFrameHost.exe",
+                ))),
+            ),
+            (
+                "exe 不存在",
+                window_icon(Some(Path::new(r"C:\nope\missing.exe"))),
+            ),
+            ("无 exe 路径", window_icon(None)),
+        ] {
+            assert_eq!(icon.kind, IconKind::Glyph, "{case} 应回落字形");
+            assert_eq!(
+                icon.value, "\u{E7F4}",
+                "{case} 应回落 Fluent 窗口图标（不是占位页）"
+            );
+        }
+    }
+
+    #[test]
+    fn uwp_host_detection_is_case_insensitive_on_file_name_only() {
+        // 用 Path::join 拼路径：字面量里的 `\` 在 Unix 上不是分隔符，`file_name()`
+        // 会拿整串去比，用例就得跟着平台变形（CI 的 linux/macos 门禁会红）。
+        // 被测的是「只认文件名、且大小写不敏感」，与分隔符形态无关。
+        let dir = Path::new("Windows").join("System32");
+        assert!(is_uwp_host(&dir.join("applicationframehost.exe")));
+        assert!(
+            !is_uwp_host(&dir.join("DoubaoWork.exe")),
+            "普通应用不算 UWP 壳"
+        );
+        assert!(
+            !is_uwp_host(&dir.join("ApplicationFrameHost.exe.bak")),
+            "只认文件名，不做子串匹配"
+        );
+    }
+
+    /// 真实抽取链路（Windows）：exe → PNG 落在**独立** `window-icons/` 缓存目录，
+    /// 且是合法 PNG；再调一次命中缓存返回同一路径（不重复抽取）。
+    #[cfg(windows)]
+    #[test]
+    fn exe_icon_png_extracts_into_window_icon_cache() {
+        let exe =
+            std::env::var("ComSpec").unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".to_string());
+        let path = PathBuf::from(&exe);
+        if !path.is_file() {
+            eprintln!("[exe_icon_png_extracts_into_window_icon_cache] skip: {exe:?} 不存在");
+            return;
+        }
+        let out = crate::builtins::apps::exe_icon_png(&path)
+            .unwrap_or_else(|| panic!("抽 {exe:?} 图标应成功"));
+        assert!(out.is_file(), "落盘 PNG 应存在：{}", out.display());
+        assert!(
+            out.to_string_lossy().contains("window-icons"),
+            "必须写独立 window-icons 目录（与应用图标缓存分开，避免并行写撞车）：{}",
+            out.display()
+        );
+        let head = std::fs::read(&out).expect("读 PNG");
+        assert_eq!(&head[..8], b"\x89PNG\r\n\x1a\n", "合法 PNG 魔数");
+        assert_eq!(
+            crate::builtins::apps::exe_icon_png(&path).as_deref(),
+            Some(out.as_path()),
+            "第二次命中缓存、返回同一路径"
+        );
+    }
+
+    /// 真机探针（`cargo test -p dd-ext --lib window_rows_real_machine -- --ignored --nocapture`）：
+    /// 打印当前桌面每个窗口行的图标来源，并断言至少一行拿到真实图标。
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "真机探针：读当前桌面窗口，CI 无交互会话"]
+    fn window_rows_real_machine_icon_probe() {
+        let items = top_level_commands();
+        let mut real = 0;
+        for item in &items {
+            let icon = item.icon.as_ref().expect("窗口行必带图标");
+            let source = match icon.kind {
+                IconKind::Path => {
+                    real += 1;
+                    format!("Path {}", icon.value)
+                }
+                _ => format!("Glyph {:?}", icon.value),
+            };
+            println!("{} | {:?} | {}", item.title, icon.kind, source);
+        }
+        println!("窗口行 {} 个，其中真实图标 {real} 个", items.len());
+        assert!(real > 0, "当前桌面至少应有一行拿到进程图标");
     }
 
     struct FakeWindowOps {

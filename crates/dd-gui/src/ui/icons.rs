@@ -267,6 +267,12 @@ impl IconCacheWrites {
     pub(crate) fn fluent_textures_created(&self) -> usize {
         self.fluent.len()
     }
+
+    /// 本帧待落盘的 path 图标写数（正缓存, 负缓存）——用例核对「二次解析不再读盘」。
+    #[cfg(test)]
+    pub(crate) fn path_writes_created(&self) -> (usize, usize) {
+        (self.cache.len(), self.failed.len())
+    }
 }
 
 /// 渲染列表行图标单元格（边长 `m.icon_cell`，行首固定列，垂直居中）。
