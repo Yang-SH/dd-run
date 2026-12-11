@@ -687,16 +687,28 @@ fn snapshot_high_contrast_settings() {
 }
 
 /// 默认图标夹具（预览出图与解析层用例共用）：当前产品实际启用的内置扩展在真机
-/// 会发出的 5 个默认/兜底字形码位（calc / shell / apps 兜底 / 文件与网络搜索 /
-/// 窗口行），标题与分组取真机首屏的形态。
+/// 会发出的全部默认/兜底字形码位——首屏 5 条（calc / shell / apps 兜底 / 文件与
+/// 网络搜索 / 窗口行）+ 文件搜索回落档的 12 类文件类型，标题取真机形态。
 fn fluent_fixture_items() -> Vec<PanelItem> {
     use dd_protocol::model::{CommandRef, Icon, IconKind};
-    let rows: [(char, &str, &str); 5] = [
+    let rows: [(char, &str, &str); 17] = [
         ('\u{E8EF}', "Calculator", "计算"),
         ('\u{E756}', "打开终端", "Shell"),
         ('\u{E7C4}', "Notepad", "应用"),
         ('\u{E721}', "文件搜索", "文件"),
         ('\u{E7F4}', "新版本启动面板宽高变化", "窗口"),
+        ('\u{E8B7}', "Downloads", "文件夹"),
+        ('\u{E8B8}', "dd-run-0.4.2-portable.zip", "压缩包"),
+        ('\u{E8A5}', "报价单-2026-Q3-最终版-已审核.xlsx", "文档"),
+        ('\u{E7C3}', "settings.bak", "文件"),
+        ('\u{E943}', "search.rs", "代码"),
+        ('\u{E71D}', "dd-run-0.4.2.exe", "可执行"),
+        ('\u{E8B9}', "壁纸_项目发布_final_v2.png", "图片"),
+        ('\u{EC4F}', "meeting-2026-12-11.m4a", "音频"),
+        ('\u{E714}', "demo-fluent-icons.mp4", "视频"),
+        ('\u{E713}', "config.json", "配置"),
+        ('\u{E8D2}', "Inter-Variable.ttf", "字体"),
+        ('\u{E736}', "Fluent 2 设计指南.epub", "电子书"),
     ];
     rows.iter()
         .enumerate()
@@ -716,9 +728,9 @@ fn fluent_fixture_items() -> Vec<PanelItem> {
         .collect()
 }
 
-/// 解析层用例（不需要 GPU、不进金图）：默认码位必须解析成 `IconView::Fluent`，
-/// 未登记码位必须回落 `IconView::Glyph`——金图只证明「画出来是什么样」，这一条
-/// 证明「映射本身对、且缓存只建一次」。
+/// 解析层用例（不需要 GPU、不进金图）：`ui::fluent` 登记的每个码位都必须解析成
+/// `IconView::Fluent`，未登记码位与多码位串必须回落 `IconView::Glyph`——金图只
+/// 证明「画出来是什么样」，这一条证明「映射本身对、且每个码位只建一次纹理」。
 #[test]
 fn default_glyphs_resolve_to_fluent_textures() {
     use crate::ui::icons::IconView;
@@ -727,16 +739,15 @@ fn default_glyphs_resolve_to_fluent_textures() {
     let ctx = egui::Context::default();
     let mut app = snapshot_app_with(ThemePref::Dark, Vec::new(), |_| {});
 
-    // 5 个已登记码位 + 1 个占位符 + 1 个多码位串（都必须回落字形）
-    let values = [
-        "\u{E8EF}",
-        "\u{E756}",
-        "\u{E7C4}",
-        "\u{E721}",
-        "\u{E7F4}",
-        "\u{E7C3}",
-        "\u{E721}\u{E8EF}",
-    ];
+    // 全部登记码位（直接从表里取，避免用例与映射表各写一份清单）
+    let mapped: Vec<char> = crate::ui::fluent::mapped_codepoints().collect();
+    assert!(mapped.len() >= 17, "映射表至少覆盖默认 5 + 文件类型 12");
+    let mut values: Vec<String> = mapped.iter().map(|ch| ch.to_string()).collect();
+    // 追加两条必须回落字形的：未登记码位（菜单专用字形）、多码位串
+    values.push("\u{E8E5}".to_string());
+    values.push("\u{E721}\u{E8EF}".to_string());
+    let fallback_start = mapped.len();
+
     let items: Vec<PanelItem> = values
         .iter()
         .enumerate()
@@ -745,7 +756,7 @@ fn default_glyphs_resolve_to_fluent_textures() {
             it.id = format!("case-{i}");
             it.icon = Some(Icon {
                 kind: IconKind::Glyph,
-                value: (*v).to_string(),
+                value: v.clone(),
             });
             it
         })
@@ -753,20 +764,24 @@ fn default_glyphs_resolve_to_fluent_textures() {
     let refs: Vec<(usize, &PanelItem)> = items.iter().enumerate().collect();
 
     let (views, writes) = app.resolve_icons_readonly(&ctx, &refs);
-    for (idx, value) in values.iter().enumerate().take(5) {
+    for (idx, ch) in mapped.iter().enumerate() {
         assert!(
             matches!(views.get(&idx), Some(IconView::Fluent { .. })),
-            "码位 {value} 应走 Fluent 位图"
+            "码位 U+{:04X} 应走 Fluent 位图",
+            *ch as u32
         );
     }
-    for idx in [5usize, 6] {
+    for (idx, value) in values.iter().enumerate().skip(fallback_start) {
         assert!(
             matches!(views.get(&idx), Some(IconView::Glyph { .. })),
-            "未登记/多码位 {} 必须回落字形",
-            values[idx]
+            "未登记/多码位 {value} 必须回落字形"
         );
     }
-    assert_eq!(writes.fluent_textures_created(), 5, "五个码位各建一次纹理");
+    assert_eq!(
+        writes.fluent_textures_created(),
+        fallback_start,
+        "每个登记码位各建一次纹理"
+    );
 
     // 落盘后再解析：必须命中缓存、不再新建纹理（否则每帧都会重传 GPU 纹理）
     app.ingest_icon_writes(writes);
@@ -795,7 +810,7 @@ fn fluent_icon_preview() {
     std::fs::create_dir_all(&dir).unwrap();
     for (theme, name) in [(egui::Theme::Dark, "dark"), (egui::Theme::Light, "light")] {
         let mut harness = egui_kittest::Harness::builder()
-            .with_size(egui::vec2(650.0, 560.0))
+            .with_size(egui::vec2(650.0, 1560.0))
             .with_theme(theme)
             .with_pixels_per_point(1.0)
             .wgpu()
@@ -825,7 +840,7 @@ fn fluent_icon_preview() {
     let hc = hc_black();
     crate::theme::with_test_high_contrast(Some(hc), || {
         let mut harness = egui_kittest::Harness::builder()
-            .with_size(egui::vec2(650.0, 560.0))
+            .with_size(egui::vec2(650.0, 1560.0))
             .with_theme(egui::Theme::Dark)
             .with_pixels_per_point(1.0)
             .wgpu()
