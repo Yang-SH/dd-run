@@ -1307,11 +1307,23 @@ mod sys {
     /// 抽 .lnk / .exe 的真实应用图标，写为 PNG 到 cache 目录，返回 PNG 路径。
     ///
     /// 优先 `SHCreateItemFromParsingName` → `IShellItemImageFactory::GetImage`
-    /// （.lnk 自动解析到目标应用图标，48px）；失败回退 `SHGetFileInfoW` 32px 老链路。
-    unsafe fn file_icon_png(path: &Path) -> Option<PathBuf> {
+    /// （.lnk 自动解析到目标应用图标，48px；调用线程没做 STA 初始化时会静默回落
+    /// 到下面 32px 老链路）；失败回退 `SHGetFileInfoW` 32px。
+    pub(super) unsafe fn file_icon_png(path: &Path) -> Option<PathBuf> {
+        file_icon_png_into(path, ICON_CACHE_SUB, ICON_CACHE_PREFIX)
+    }
+
+    /// 同上，缓存目录/文件名前缀由调用方指定（窗口行用独立 `window-icons`：
+    /// 聚合阶段每扩展一个线程并行跑，两个模块若写同一缓存文件，`store_png` 的
+    /// 非原子 `fs::write` 会留下截断 PNG，宿主侧一旦读到就负缓存整个会话）。
+    pub(super) unsafe fn file_icon_png_into(
+        path: &Path,
+        cache_sub: &str,
+        cache_prefix: &str,
+    ) -> Option<PathBuf> {
         let key = path.to_string_lossy();
-        let out_dir = shell_icon::cache_dir(ICON_CACHE_SUB)?;
-        if let Some(p) = shell_icon::cached_png(&out_dir, ICON_CACHE_PREFIX, &key, ICON_SIZE) {
+        let out_dir = shell_icon::cache_dir(cache_sub)?;
+        if let Some(p) = shell_icon::cached_png(&out_dir, cache_prefix, &key, ICON_SIZE) {
             return Some(p);
         }
         std::fs::create_dir_all(&out_dir).ok()?;
@@ -1337,7 +1349,7 @@ mod sys {
         };
         // 回退：SHGetFileInfoW 32px（系统缓存图标，老链路保底）
         let png = png.or_else(|| shell_icon::shfileinfo_png(path))?;
-        shell_icon::store_png(&out_dir, ICON_CACHE_PREFIX, &key, ICON_SIZE, &png)
+        shell_icon::store_png(&out_dir, cache_prefix, &key, ICON_SIZE, &png)
     }
 
     /// 从活动 IShellItem（QI `IShellItemImageFactory`）抽 48px 图标 PNG。
@@ -2392,6 +2404,29 @@ mod sys {
             std::fs::remove_dir_all(&dir).ok();
         }
     }
+}
+
+/// 抽取任意 exe 的真实图标并落盘为 PNG（窗口切换器用：窗口行显示所属进程图标）。
+///
+/// 与「应用」列表共用同一条抽取管线（`SHCreateItemFromParsingName` 48px →
+/// `SHGetFileInfoW` 32px 回落 → 掩码 alpha → 零依赖 PNG），但**缓存目录独立**
+/// （`window-icons` / 前缀 `win`）：聚合阶段是每扩展一个线程并行拉取，两个模块
+/// 若写同一缓存文件，`store_png` 的非原子写会留下截断 PNG（宿主读到即负缓存
+/// 整个会话）。独立目录的代价只是同一程序在「应用」「窗口」各存一份（各几 KB）。
+///
+/// # Safety
+///
+/// 内部只调 Shell / GDI，句柄在 `file_icon_png_into` 内释放；不接收裸句柄，
+/// 故对外是安全函数。调用会做磁盘/注册表查询，属**阻塞**调用。
+///
+/// 注意文件名里的 `-48` 是**目标档位**，实际像素可能只有 32×32：聚合线程没有
+/// STA 初始化时 `SHCreateItemFromParsingName` 会失败并回落到 `SHGetFileInfoW`
+/// 32px 老链路（实测首次抽取产物即 32×32）。24 逻辑点图标格足够，宿主按格缩放。
+#[cfg(windows)]
+pub(crate) fn exe_icon_png(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    const WINDOW_ICON_CACHE_SUB: &str = "window-icons";
+    const WINDOW_ICON_CACHE_PREFIX: &str = "win";
+    unsafe { sys::file_icon_png_into(path, WINDOW_ICON_CACHE_SUB, WINDOW_ICON_CACHE_PREFIX) }
 }
 
 /// 非 Windows 实现（S3，2026-10-31）：macOS 扫描 `/Applications`（与
