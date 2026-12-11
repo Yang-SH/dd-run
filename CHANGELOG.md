@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- **UWP 窗口行借影子窗口的图标（2026-12-11 真机反馈：系统设置的图标没显示）**：窗口由 `ApplicationFrameHost.exe` 承载的 UWP 应用（设置、计算器等）此前整行回落 Fluent 窗口图标——框架宿主自身是「通用宿主」图，抽出来是错的。真图标其实就在同标题的**影子窗口**里：UWP 应用的顶层窗口以 `DWMWA_CLOAKED` 形态存在，进程是真实应用（实测「设置」= `SystemSettings.exe`，图标正是齿轮）。改为在 `enumerate_windows` 里用已收集的 cloaked 行建一张「标题 → 非框架宿主 exe」表，仅当该行 exe 确为框架宿主时借图标；`enum_proc` 本来就对每个顶层窗口取过全路径，**零新增系统调用**。只按标题找任意窗口会把同名可见假窗口配进来（实测有个 `wetype_update.exe` 的窗口也叫「设置」），故限定「cloaked + 非框架宿主」。借用失败仍回落窗口图标（宁可中性、不给错图），普通窗口行为与行数/顺序/激活句柄零变化。用例：`resolved_exe_borrows_uwp_shadow_window_and_keeps_others`（命中 / 标题对不上 / 普通 exe 原样 / 无 exe）；真机探针 `window_rows_real_machine_icon_probe` 由 6/7 真图标变为 7/7。
+
 ## [0.4.3] - 2026-12-11
 
 > **状态：已发布**（tag `v0.4.3`，2026-12-11；release run `48742959695`）。版本 0.4.2 → 0.4.3。Windows 包先由维护者在本机 `bash tools/package.sh` 重出（本地无签名密钥，`.sig` 跳过；装后宿主升级分支自动静默重钉 sidecar）并覆盖安装验证——面板 650×532、六扩展全 warm、无 Pending、自启动项同步指向新 exe；随后经 tag 触发 release 工作流出三平台产物与 `SHA256SUMS.txt`——CI 构建 `dd-run-0.4.3.exe` **9,817,088 B** / sidecar **1,020,416 B**（本机出包 9,820,672 B / 1,026,048 B，差异为构建调用面与服务端重编译量级）、`dd-run-0.4.3-portable.zip` **4,957,883 B**（`17c5030ab080…`）、Linux x86_64 tar.gz **6,441,545 B**（`89c4ca47d557…`）、macOS aarch64 tar.gz **3,866,256 B**（`d049ee150e5b…`），Release 已发布（非 draft / 非 prerelease）。发布期 GitHub 透明日志（Sigstore tlog）间歇 500，linux / macOS 的 attest 步骤重跑一次后全部 success。

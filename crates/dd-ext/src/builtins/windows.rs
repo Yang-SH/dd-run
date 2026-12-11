@@ -51,6 +51,7 @@ pub(crate) struct WindowEntry {
     /// 进程名（去扩展名，如 `notepad`；副标题展示 + 自身排除的兼容判定）。
     pub process: String,
     /// 进程可执行文件全路径（图标来源；`None` = 取不到 → 图标回落窗口 glyph）。
+    /// UWP 框架窗口填**影子窗口**的真实应用 exe（见 [`resolved_exe`]）。
     pub exe: Option<PathBuf>,
 }
 
@@ -118,14 +119,33 @@ fn icon_from_png(png: Option<PathBuf>) -> Icon {
 }
 
 /// UWP 壳进程：`ApplicationFrameHost.exe` 继承的是 UWP 应用的界面，自身图标是
-/// 「通用宿主」图（实测该类窗口连 `WM_GETICON` 都为空）——抽出来是**错的图**，
-/// 按「无 exe」处理回落窗口 glyph。UWP 正解（AUMID → `shell:AppsFolder\…`）
-/// 不在本批范围。
+/// 「通用宿主」图（实测该类窗口连 `WM_GETICON` 都为空）——抽出来是**错的图**。
+/// 真图标改由同标题的**影子窗口**借（见 [`resolved_exe`]）；借不到再回落窗口
+/// glyph（宁可中性、不给错图）。
 #[cfg(any(windows, test))]
 fn is_uwp_host(exe: &Path) -> bool {
     exe.file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.eq_ignore_ascii_case("ApplicationFrameHost.exe"))
+}
+
+/// 图标来源 exe：UWP 框架窗口 → 同标题影子窗口的真实应用 exe。
+///
+/// UWP 应用的顶层窗口由 `ApplicationFrameHost.exe` 承载，应用自身的窗口退化成
+/// `DWMWA_CLOAKED` 的影子窗口、与框架窗口**同标题**（2026-12-11 真机实测：
+/// 「设置」= 框架窗口 + `SystemSettings.exe` 影子窗口，后者图标才是齿轮）。
+/// 因此只在「exe 确为框架宿主」时替换，其余 exe 原样返回；匹配不上返回 `None`，
+/// 由 [`window_icon`] 回落窗口 glyph——不会给错图，也不会把同名普通窗口带偏。
+#[cfg(any(windows, test))]
+fn resolved_exe(
+    exe: Option<&Path>,
+    title: &str,
+    ghosts: &std::collections::HashMap<String, PathBuf>,
+) -> Option<PathBuf> {
+    match exe {
+        Some(path) if is_uwp_host(path) => ghosts.get(title).cloned(),
+        other => other.map(Path::to_path_buf),
+    }
 }
 
 /// 窗口行图标：进程 exe 的真实图标，任一环节失败回落窗口 glyph。
@@ -407,6 +427,21 @@ mod imp {
         unsafe {
             EnumWindows(Some(enum_proc), &mut raw as *mut _ as LPARAM);
         }
+        // UWP 影子窗口表（2026-12-11 真机反馈：系统设置的图标没显示）：框架窗口
+        // 自身是通用宿主图，真实应用窗口以 cloak 形态挂在同一标题下——只收这类
+        // 行（`enum_proc` 已对每个窗口取过 exe，**零新增系统调用**），给框架窗口
+        // 行借图标。必须限定 cloak + 非框架宿主：只按标题找任意窗口会把同名可见
+        // 假窗口配进来（实测有个 `wetype_update.exe` 的窗口也叫「设置」）。
+        let mut ghosts: std::collections::HashMap<String, PathBuf> =
+            std::collections::HashMap::new();
+        for r in &raw {
+            if !r.cloaked || r.title.trim().is_empty() {
+                continue;
+            }
+            if let Some(exe) = r.exe.as_ref().filter(|e| !super::is_uwp_host(e)) {
+                ghosts.entry(r.title.clone()).or_insert_with(|| exe.clone());
+            }
+        }
         let current_pid = std::process::id();
         raw.into_iter()
             .filter(|r| {
@@ -422,9 +457,9 @@ mod imp {
             })
             .map(|r| WindowEntry {
                 hwnd: r.hwnd,
+                exe: super::resolved_exe(r.exe.as_deref(), &r.title, &ghosts),
                 title: r.title,
                 process: r.process,
-                exe: r.exe,
             })
             .collect()
     }
@@ -637,6 +672,35 @@ mod tests {
                 "{case} 应回落 Fluent 窗口图标（不是占位页）"
             );
         }
+    }
+
+    /// 2026-12-11 真机反馈（系统设置的图标没显示）：框架窗口借同标题影子窗口的
+    /// 真实应用 exe；借不到就交给 glyph 兜底，普通窗口一律不受影响。
+    #[test]
+    fn resolved_exe_borrows_uwp_shadow_window_and_keeps_others() {
+        use std::collections::HashMap;
+        let frame_host = Path::new("System32").join("ApplicationFrameHost.exe");
+        let settings = Path::new("ImmersiveControlPanel").join("SystemSettings.exe");
+        let trae = Path::new("Trae CN").join("Trae CN.exe");
+        let mut ghosts: HashMap<String, PathBuf> = HashMap::new();
+        ghosts.insert("设置".to_string(), settings.clone());
+
+        assert_eq!(
+            resolved_exe(Some(&frame_host), "设置", &ghosts),
+            Some(settings.clone()),
+            "框架窗口应借到影子窗口的真实应用 exe"
+        );
+        assert_eq!(
+            resolved_exe(Some(&frame_host), "未收录的标题", &ghosts),
+            None,
+            "标题对不上不得乱猜（由 glyph 兜底）"
+        );
+        assert_eq!(
+            resolved_exe(Some(&trae), "设置", &ghosts),
+            Some(trae.clone()),
+            "普通应用原样通过，不受同名影子窗口影响"
+        );
+        assert_eq!(resolved_exe(None, "设置", &ghosts), None, "无 exe 恒 None");
     }
 
     #[test]
