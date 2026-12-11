@@ -221,27 +221,27 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   const cargoLock = readFileSync(join(root, "Cargo.lock"), "utf8");
   const readme = readFileSync(join(root, "README.md"), "utf8");
   const readmeZh = readFileSync(join(root, "README.zh-CN.md"), "utf8");
-  assert.match(cargoToml, /^version = "0\.4\.2"$/m);
+  assert.match(cargoToml, /^version = "0\.4\.3"$/m);
   assert.match(changelog, /## \[0\.4\.0\] - 2026-12-01/);
   const firstRelease = changelog.match(/^## \[(\d+\.\d+\.\d+)\] - /m);
-  assert.equal(firstRelease?.[1], "0.4.2", "0.4.2 必须是最新发布段");
+  assert.equal(firstRelease?.[1], "0.4.3", "0.4.3 必须是最新发布段");
   assert.match(
     changelog,
-    /## \[0\.4\.2\] - 2026-12-11[\s\S]{0,200}?状态：已发布[\s\S]{0,40}?tag `v0\.4\.2`/,
-    "0.4.2 段必须显式标注已发布与 tag，避免与候选状态混淆",
+    /## \[0\.4\.3\] - 2026-12-11[\s\S]{0,200}?状态：已发布[\s\S]{0,40}?tag `v0\.4\.3`/,
+    "0.4.3 段必须显式标注已发布与 tag，避免与候选状态混淆",
   );
   assert.doesNotMatch(changelog, /本地候选（未发布）/, "发布后不应残留候选状态标注");
-  assert.match(readme, /版本\*\*：v0\.4\.2/);
-  assert.match(readmeZh, /版本\*\*：v0\.4\.2/);
+  assert.match(readme, /版本\*\*：v0\.4\.3/);
+  assert.match(readmeZh, /版本\*\*：v0\.4\.3/);
   assert.match(readme, /published \*\*2026-12-01\*\*/);
   assert.match(readmeZh, /已于 \*\*2026-12-01\*\* 发布/);
-  assert.match(readme, /9,788,928 B/);
+  assert.match(readme, /9,820,672 B/);
   assert.match(checklist, /46587096238/);
   assert.match(implementation, /46587096238/);
   for (const pkg of ["dd-ext", "dd-ext-sample", "dd-gui", "dd-host", "dd-run-cli"]) {
-    assert.match(cargoLock, new RegExp(`name = "${pkg}"\\r?\\nversion = "0\\.4\\.2"`));
+    assert.match(cargoLock, new RegExp(`name = "${pkg}"\\r?\\nversion = "0\\.4\\.3"`));
   }
-  assert.doesNotMatch(cargoLock, /name = "dd-protocol"\r?\nversion = "0\.4\.2"/);
+  assert.doesNotMatch(cargoLock, /name = "dd-protocol"\r?\nversion = "0\.4\.3"/);
 
   const v137 = roadmap.slice(roadmap.indexOf("| v1.37"), roadmap.indexOf("| v1.38"));
   assert.match(v137, /P2-2 观测中断待重启/);
