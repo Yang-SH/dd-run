@@ -2536,7 +2536,10 @@ pub(crate) fn exe_display_name(path: &std::path::Path) -> Option<String> {
 
 /// 版本资源翻译项选择（纯函数，可单测）：**系统 UI 语言优先**，其次资源里
 /// 的第一条；空表 → `None`（调用方据此直接回落）。
-#[cfg(any(windows, test))]
+///
+/// 只有 Windows 分支调用（Unix 上无版本资源可读），故仅 `cfg(windows)`——
+/// 加 `cfg(test)` 会让 Unix 测试构建出现 dead_code。
+#[cfg(windows)]
 fn pick_translation(pairs: &[(u16, u16)], ui_lang: u16) -> Option<(u16, u16)> {
     let want = ui_lang & 0x03ff;
     pairs
