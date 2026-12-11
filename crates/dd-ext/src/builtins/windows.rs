@@ -641,15 +641,17 @@ mod tests {
 
     #[test]
     fn uwp_host_detection_is_case_insensitive_on_file_name_only() {
-        assert!(is_uwp_host(Path::new(
-            r"C:\Windows\System32\applicationframehost.exe"
-        )));
+        // 用 Path::join 拼路径：字面量里的 `\` 在 Unix 上不是分隔符，`file_name()`
+        // 会拿整串去比，用例就得跟着平台变形（CI 的 linux/macos 门禁会红）。
+        // 被测的是「只认文件名、且大小写不敏感」，与分隔符形态无关。
+        let dir = Path::new("Windows").join("System32");
+        assert!(is_uwp_host(&dir.join("applicationframehost.exe")));
         assert!(
-            !is_uwp_host(Path::new(r"C:\Program Files\Doubao\DoubaoWork.exe")),
+            !is_uwp_host(&dir.join("DoubaoWork.exe")),
             "普通应用不算 UWP 壳"
         );
         assert!(
-            !is_uwp_host(Path::new(r"C:\Tools\ApplicationFrameHost.exe.bak")),
+            !is_uwp_host(&dir.join("ApplicationFrameHost.exe.bak")),
             "只认文件名，不做子串匹配"
         );
     }
