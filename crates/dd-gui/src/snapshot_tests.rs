@@ -861,15 +861,20 @@ fn fluent_icon_preview() {
 
 /// 输入模态（2026-12-11 真机反馈）：键盘按键后 hover 视觉必须让位，指针一动立刻还回。
 /// 用 kittest 真事件驱动，断言落在 `window.keyboard_leading`（行渲染直接消费它）。
+///
+/// **不挂 wgpu**：断言只看输入状态机，不需要像素——CI 的 linux/macos runner 没有
+/// GPU adapter，挂了就会在 `Harness::wgpu()` 处 panic（run `48737740995` 实测）。
+/// **`ready = false`**：`install_test_fonts(..., true)` 会置进程级 `SEMIBOLD_READY`，
+/// 别的单测随后用裸 `egui::Context`（没绑命名族）调 `semibold()` 就会 panic
+/// （同一 run 的 macos `fluent_button_width_has_fluent_minimum` 即此）。
 #[test]
 fn keyboard_input_suppresses_hover_until_pointer_moves() {
     let mut harness = egui_kittest::Harness::builder()
         .with_size(egui::vec2(650.0, 560.0))
         .with_theme(egui::Theme::Light)
         .with_pixels_per_point(1.0)
-        .wgpu()
         .build_eframe(|cc| {
-            crate::platform::install_test_fonts(&cc.egui_ctx, true);
+            crate::platform::install_test_fonts(&cc.egui_ctx, false);
             snapshot_app_with(ThemePref::Light, fixture_results(), |_| {})
         });
     harness.run();
