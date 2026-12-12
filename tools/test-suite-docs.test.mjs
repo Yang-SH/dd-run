@@ -203,10 +203,10 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   const index = readFileSync(join(root, "docs/INDEX.md"), "utf8");
   const walkthrough = readFileSync(join(root, "docs/user-session-walkthrough-checklist.md"), "utf8");
   const implementationPlan = readFileSync(join(root, "docs/实施计划-2026-10-28.md"), "utf8");
-  assert.match(checklist, /v0\.4\.3 已发布/);
-  assert.match(checklist, /release run `48742959695`/);
-  assert.match(implementation, /发布基线 = \*\*v0\.4\.3\*\*/);
-  assert.match(implementation, /release run `48742959695`/);
+  assert.match(checklist, /v0\.4\.4 已发布/);
+  assert.match(checklist, /release run `48938819992`/);
+  assert.match(implementation, /发布基线 = \*\*v0\.4\.4\*\*/);
+  assert.match(implementation, /release run `48938819992`/);
   assert.match(roadmap, /Node \*\*124 passed \/ 5 skipped\*\*/);
   assert.match(roadmap, /run `46586291393`/);
   assert.doesNotMatch(
@@ -225,8 +225,8 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   assert.equal(firstRelease?.[1], "0.4.4", "0.4.4 必须是最新段落");
   assert.match(
     changelog,
-    /## \[0\.4\.4\] - 2026-12-12[\s\S]{0,200}?状态：(待发布|已发布)/,
-    "最新段必须显式标注待发布或已发布，避免候选与发布状态混淆",
+    /## \[0\.4\.4\] - 2026-12-12[\s\S]{0,200}?状态：已发布[\s\S]{0,80}?tag `v0\.4\.4`[\s\S]{0,80}?48938819992/,
+    "最新段必须标注已发布、tag 与 release run，避免候选与发布状态混淆",
   );
   assert.match(
     changelog,
@@ -234,11 +234,12 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
     "0.4.3 段必须显式标注已发布与 tag，避免与候选状态混淆",
   );
   assert.doesNotMatch(changelog, /本地候选（未发布）/, "发布后不应残留候选状态标注");
-  assert.match(readme, /版本\*\*：v0\.4\.3/);
-  assert.match(readmeZh, /版本\*\*：v0\.4\.3/);
-  assert.match(readme, /published \*\*2026-12-01\*\*/);
-  assert.match(readmeZh, /已于 \*\*2026-12-01\*\* 发布/);
-  assert.match(readme, /9,817,088 B/);
+  assert.match(readme, /版本\*\*：v0\.4\.4/);
+  assert.match(readmeZh, /版本\*\*：v0\.4\.4/);
+  assert.match(readme, /published \*\*2026-12-12\*\*/);
+  assert.match(readmeZh, /已于 \*\*2026-12-12\*\* 发布/);
+  assert.match(readme, /9,826,816 B/);
+  assert.match(readme, /4,962,271 B/);
   assert.match(checklist, /46587096238/);
   assert.match(implementation, /46587096238/);
   for (const pkg of ["dd-ext", "dd-ext-sample", "dd-gui", "dd-host", "dd-run-cli"]) {
