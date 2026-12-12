@@ -1,6 +1,6 @@
 # 宿主 exe 代码签名信任链评估（O16）
 
-> **状态**：生效中（v1.1，2026-12-09 已拍板：首选 SignPath OSS；接入已登记为清单 P2-13） ｜ **版本**：v1.1 ｜ **最后更新**：2026-12-12
+> **状态**：生效中（v1.2，2026-12-09 已拍板：首选 SignPath OSS；接入登记为清单 P2-13，§5 前置包已就绪） ｜ **版本**：v1.2 ｜ **最后更新**：2026-12-12
 > **关联**：[altrun-对照优化方案-2026-11-21.md](./altrun-对照优化方案-2026-11-21.md)（§5.2 提案） · [altrun-对照优化实施计划-2026-11-22.md](./altrun-对照优化实施计划-2026-11-22.md)（批次 D-4） · [extension-signing-plan.md](./extension-signing-plan.md)（扩展 `.sig` 链路——与本文并行不悖） · [INDEX.md](./INDEX.md)
 
 ---
@@ -52,11 +52,62 @@
 - **签名产物口径：仅发版链 `dist/dd-run-<ver>.exe`**；zip 与其它资产不签，本地构建不签（与现行「本地构建不出 `.sig`」同口径）。
 - **本次只入档决策，不产生代码/流程改动**：账号申请、证书与私钥保管、`release.yml` 插入点、双钥过渡期、吊销与发布链回滚，均另立任务执行；在签名真正上线前，现有 `.sig` + attestation 链路不变，信任面与分发方式零变化。
 - 遗留待明确（接入时逐项定）：校验者信任锚（SignPath 证书链 + 时间戳要求）、私钥零落地路径（签名在 SignPath 侧完成，本机与 CI 均不持有私钥）、吊销/密钥轮换的发布链回滚步骤。
-- **接入待办登记（2026-12-12）**：上述 6 项已补登为 [未完善事项清单](./未完善事项清单-2026-10-25.md) **P2-13**（申请、`release.yml` 插入点、私钥零落地、时间戳/信任锚、双钥过渡、吊销/轮换/回滚），不再只记本文正文。
+- **接入待办登记（2026-12-12）**：上述 6 项已补登为 [未完善事项清单](./未完善事项清单-2026-10-25.md) **P2-13**（申请、`release.yml` 插入点、私钥零落地、时间戳/信任锚、双钥过渡、吊销/轮换/回滚），不再只记本文正文；**执行方案见 §5**（申请材料、插入点、验签门、双钥过渡、吊销/回滚、验收判据），申请通过即可照单执行。
 
-## 5. 版本演进
+## 5. P2-13 接入执行方案（前置包，2026-12-12）
+
+> 状态：**方案就绪，等待 SignPath OSS 申请结果**；未通过前零代码、零流程改动。以下 6 小节与清单 P2-13 的 6 个子项一一对应，申请通过即可照单执行。
+
+### 5.1 申请材料（提交时逐项填）
+
+| 项 | 取值 |
+| --- | --- |
+| 仓库 | `Yang-SH/dd-run`（公开，MIT） |
+| 项目类型 | Windows 桌面启动器（Rust/egui），无遥测、无账号体系、无捆绑安装 |
+| 发布证据 | tag `v0.4.0`–`v0.4.4` 四次连续 Release，三平台产物 + `SHA256SUMS` + build provenance 全 success（release run `48938819992`） |
+| 构建可复现性 | 构建全流程在 GitHub Actions 公开可查；`tools/package.sh` 与 `tools/portable_zip.ps1` 为产物单一来源 |
+| 待签产物 | 仅 `dist/dd-run-<ver>.exe`；zip、sidecar 与其它资产不签 |
+| GitHub App 范围 | 仅安装到本仓库（least privilege），不授予组织级权限 |
+
+### 5.2 接入步骤（通过后按序执行）
+
+1. **SignPath 侧建配置**：organization / project / signing policy（artifact 类型 = exe），token 走仓库 secret；沿用 `release.yml` 现有「secret 内容 → `RUNNER_TEMP` 临时文件 → 环境变量重指」的 materialize 模式，不新增明文通道。
+2. **插入点**：Windows job 的 `bash tools/package.sh` 之后、`pwsh tools/portable_zip.ps1` 之前——**先签 exe 再打包**，zip 原样携带 Authenticode 签名。
+3. **失败即失败**：签名步失败则 job 失败，禁止继续产出正式资产；无 tag 的候选构建走同一逻辑，只出候选、不发布。
+4. **验签门**：签名后 `Get-AuthenticodeSignature` 断言 `Status=Valid` 且签名主体与 policy 一致，再打包、生成 `SHA256SUMS`、attestation——顺序不变，哈希随产物自动一致。
+5. **发布说明**：正式 Release 标注「Windows exe 已 Authenticode 签名（SignPath OSS）」；验签门的任一断言失败不得发布。
+
+### 5.3 私钥零落地与信任锚
+
+- 私钥只在 SignPath 侧：本机与 CI 均不持有，仓库新增 secret 仅 API token 一类。
+- 校验者信任锚 = SignPath Foundation 证书链 + RFC3161 时间戳；**时间戳失败视为签名失败**（否则证书过期后签名不可判有效）。
+- 现有扩展 ed25519 `.sig`（清单旁挂）与 Authenticode（宿主 exe）职责分离，不构成双钥冲突，互不改动。
+
+### 5.4 双钥过渡
+
+- 宿主签名只对新版本生效，**不追溯重签历史 Release**；旧版本保留原哈希与 attestation 记录。
+- 首个签名版本发布后的 2 个版本内，release notes 同时给出「已签名 / 未签名」标记，避免用户与下游包管理器误判。
+
+### 5.5 吊销 / 密钥轮换 / 发布链回滚
+
+| 场景 | 动作 |
+| --- | --- |
+| 证书吊销 | SignPath 侧撤销后，发布页标注受影响版本与替代版本；因时间戳存在，已分发副本仍可判定签名时刻有效 |
+| 密钥或证书轮换 | 更新 signing policy，下一版本起用新证书；旧版本不重签，各版本 `SHA256SUMS` 独立 |
+| 发布链回滚 | `release.yml` 增 `SIGNING_ENABLED` 开关；**缺 secret 时 fail-closed**（不静默跳过），回滚 = 关开关只出候选、不公开 |
+
+### 5.6 验收（P2-13 完成判据）
+
+1. 一次正式 Release 的 Windows exe：`Get-AuthenticodeSignature` = Valid，主体与 policy 一致；
+2. zip 内 exe 与独立 exe 签名一致；`SHA256SUMS` 与实际产物逐件一致；
+3. `gh attestation verify` 通过；
+4. 未签名的候选不出现在 Release 资产中；
+5. 上述证据（run id、验签输出、产物哈希）入档。
+
+## 6. 版本演进
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
 | v1.0 | 2026-11-22 | 首版：O16 评估记档（方案 §5.2 / 实施计划批次 D-4）——SignPath OSS vs Azure Trusted Signing 对照（成本/门槛/集成点/声誉/维护面/风险）+ 集成草案 + 决策清单；建议 = 优先 SignPath OSS（**不替维护者拍板**）；现有 `.sig`/attestation 链路零改动 |
 | v1.1 | 2026-12-09 | §4 三项决策由维护者拍板并入档（§4.1）：首选 SignPath OSS、备选顺序 Azure → 现状重评、产物口径仅发版链 exe；本次不产生代码改动，接入与密钥/吊销/回滚另立任务 |
+| v1.2 | 2026-12-12 | 新增 §5 `P2-13 接入执行方案（前置包）`：申请材料表、按 release 链真实顺序的插入点（`package.sh` → 签名 → `portable_zip.ps1` → `SHA256SUMS`/attestation）、私钥零落地与时间戳信任锚、双钥过渡、吊销/轮换/回滚（`SIGNING_ENABLED` fail-closed）与 5 条验收判据；§5 版本演进顺延为 §6。零代码改动 |
