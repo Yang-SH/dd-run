@@ -355,15 +355,16 @@ jobs:
   # §4.5（dd-run-改进分析.md）：性能趋势回归——PR base 与 head 各跑一遍
   # criterion bench（fast 参数压时长），共享 CARGO_TARGET_DIR 后用
   # tools/bench_compare.mjs 比中位数，退化 >20% 才红（runner 裸机噪音大，
-  # 高阈值防误报）。**continue-on-error 观察模式维持**：已有 PR 成功样本
-  # （run 41268706535，2026-11-01；perf job 全绿），原“零 PR 数据”依据失效；
-  # 继续观察仅因转阻塞待维护者复评。仅 PR 触发（push 全量跑双份 bench 纯烧时间，
+  # 高阈值防误报）。**2026-12-12 转阻塞（清单 P2-1）**：7 个 PR / 35 组中位数
+  # 复核为 p50 0.7%、p90 3.3%、p95 5.2%、最大 6.6%（最大正向退化 +5.2%，0 组超 +20%）；
+  # 分支保护 ruleset 已于 2026-12-09 开启，PR #31（2026-12-11）上本 job 首次在 PR 内
+  # 全绿 → 摘 continue-on-error 并纳入 ruleset 必需检查。回滚方式 = revert 本提交，
+  # 20% 阈值不动（禁止调宽阈值掩盖回归）。仅 PR 触发（push 全量跑双份 bench 纯烧时间，
   # main 上的性能回归由 PR 阶段拦下）。
   bench:
     name: perf trend (linux, base vs head)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true
     if: github.event_name == 'pull_request'
     env:
       # 显式钉宿主三元组（§5.7 去 pin 后与宿主默认一致）+ 覆盖 rust-toolchain.toml。
