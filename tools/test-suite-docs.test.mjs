@@ -250,7 +250,10 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   assert.match(index, /当前开放项以清单 v1\.74 §1\.1 为准/);
   assert.match(index, /P2-5\/P2-6\/P2-8\/P2-11\/P2-12 已闭环/);
   assert.doesNotMatch(roadmap, /v1\.73 §1\.1/);
-  assert.match(roadmap, /v1\.74 §1\.1/);
+  assert.match(roadmap, /v1\.80 §1\.1/);
+  assert.match(roadmap, /12 条执行任务登记（P0 0 \/ P1 9 \/ P2 3）/);
+  assert.doesNotMatch(roadmap, /14 条执行任务登记/);
+  assert.match(implementation, /清单 v1\.80/);
   assert.doesNotMatch(roadmap, /发布说明签名复验/);
   assert.match(walkthrough, /当前未闭环项以清单 v1\.74 §1\.1 为准/);
   assert.match(implementationPlan, /当前未闭环口径以清单 v1\.74 §1\.1 为准/);
@@ -284,8 +287,9 @@ test("P2-1 documentation records bench sample and blocking closure", () => {
   assert.match(checklist, /p90 3\.3%/);
   assert.match(checklist, /46366280026/);
   assert.match(checklist, /### 3\.19 P2-1 bench 转阻塞 ✅ 已销项/);
-  assert.match(checklist, /perf trend/);
-  assert.match(checklist, /全绿/);
+  assert.match(checklist, /c0fa57d/);
+  assert.match(checklist, /6 项必需状态检查|必需检查由 5 项增至 \*\*6 项\*\*/);
+  assert.match(checklist, /revert/);
   assert.doesNotMatch(checklist, /\| \*\*P2-1 bench 转阻塞复评\*\*/);
   assert.match(implementation, /7 个 PR \/ 35 组/);
   assert.match(implementation, /p2-1-bench-summary-20261130\.json/);
