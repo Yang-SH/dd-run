@@ -97,7 +97,7 @@ jobs:
           Write-Host "RUSTFLAGS routed via GITHUB_ENV"
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Require signing key for tagged release
         if: github.event_name == 'push'
@@ -197,7 +197,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # package.sh 非 Windows 分支：显式 --target 宿主三元组（§5.7 去 pin 后
       # 与宿主默认一致，保留为显式声明；与 ci.yml 门禁 CARGO_BUILD_TARGET 同语义），
@@ -248,7 +248,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Build & package (macOS tar.gz)
         run: bash tools/package.sh
@@ -371,7 +371,7 @@ jobs:
           subject-path: dist/SHA256SUMS.txt
 
       - name: Install git-cliff (prebuilt)
-        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: git-cliff
 
@@ -398,7 +398,7 @@ jobs:
           } >> release_body.md
 
       - name: Create draft release with verified assets
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           draft: true
           body_path: release_body.md
