@@ -242,7 +242,7 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   assert.match(readme, /4,962,271 B/);
   assert.match(checklist, /46587096238/);
   assert.match(implementation, /46587096238/);
-  for (const pkg of ["dd-ext", "dd-ext-sample", "dd-gui", "dd-host", "dd-run-cli"]) {
+  for (const pkg of ["dd-dev", "dd-ext", "dd-ext-sample", "dd-gui", "dd-host", "dd-run-cli"]) {
     assert.match(cargoLock, new RegExp(`name = "${pkg}"\\r?\\nversion = "0\\.4\\.4"`));
   }
   assert.doesNotMatch(cargoLock, /name = "dd-protocol"\r?\nversion = "0\.4\.4"/);
