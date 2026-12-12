@@ -146,7 +146,7 @@ jobs:
         run: pwsh -NoProfile -File tools/portable_zip.ps1
 
       - name: Attest Windows candidate artifact
-        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/dd-run-*-portable.zip
 
@@ -206,7 +206,7 @@ jobs:
         run: bash tools/package.sh
 
       - name: Attest Linux candidate artifact
-        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/dd-run-*-linux-*.tar.gz
 
@@ -254,7 +254,7 @@ jobs:
         run: bash tools/package.sh
 
       - name: Attest macOS candidate artifact
-        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/dd-run-*-macos-*.tar.gz
 
@@ -279,7 +279,7 @@ jobs:
       attestations: write
     steps:
       - name: Download candidate artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: dd-run-candidate-*
           path: dist
@@ -303,7 +303,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Attest candidate SHA256SUMS.txt
-        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/SHA256SUMS.txt
 
@@ -342,7 +342,7 @@ jobs:
           fi
 
       - name: Download candidate artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: dd-run-candidate-*
           path: dist
@@ -366,7 +366,7 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Attest SHA256SUMS.txt
-        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/SHA256SUMS.txt
 
