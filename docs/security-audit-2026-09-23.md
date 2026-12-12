@@ -1,6 +1,6 @@
 # dd-run 安全审计与修复方案（2026-09-23）
 
-> **状态**：生效中 ｜ **版本**：v1.12 ｜ **最后更新**：2026-11-24
+> **状态**：生效中 ｜ **版本**：v1.13 ｜ **最后更新**：2026-12-12
 > **关联**：[protocol.md](./protocol.md) · [manifest-schema.md](./manifest-schema.md) · [implementation.md](./implementation.md) · [extensions.md](./extensions.md)
 
 ---
@@ -323,6 +323,7 @@ pub fn reset(&mut self) { self.poisoned = false; self.buf.clear(); }
 
 - 以 `file://` 开头 → `resolve_file_url_to_path` 解析成本地/UNC 路径 → **`ShellExecuteW(verb="open")`**（`platform.rs` :613）：目录开 Explorer，**文件交给关联程序 —— 也就是"双击"**，`file:///C:/…/x.exe`、`x.bat`、`x.lnk` 会**被直接执行**。这是本项的真实风险面。
 - 其它 scheme → `webbrowser::open`。**此处需修正一个常见直觉**：`webbrowser` 1.2.4 在 Windows 上**既不用 `cmd`、也不用 `ShellExecuteW`**——它经 `AssocQueryStringW` 取注册表里默认浏览器的命令行，token 化后把 URL 作为**独立 argv** 传给浏览器可执行文件（`webbrowser-1.2.4/src/windows.rs` :120–139）。因此本分支**不存在命令注入，也不存在"交给系统协议处理器"**：`ms-msdt:` 之类只是被当作参数塞给浏览器（`TargetType` 只做 `url::Url::parse`，不限制 scheme）。
+  > **版本复核（2026-12-12）**：当前锁定 **1.2.8**。按 1.2.8 源码复核，上述结论不变——仍是 `AssocQueryStringW` → `for_each_windows_token` 切分 → URL 作为独立 `argv`（`std::process::Command`，不拼 shell 字符串）；1.2.8 新增的 `ensure_cmd_quotes` 只修「注册表命令未给 exe 路径加引号」与 `--flag="带空格的值"` 被拆开（issue #130），不改变注入面。但 1.2.4→1.2.8 之间有两个必须跟的条目：**1.2.6 为 GHSA-j2mc-vg6q-w75p（High，影响 ≤1.2.5）**——WSL 分支 `try_wsl()` 只转义 `^`/`&`，`|`/`%`/`(`/`)` 会进入 `cmd.exe`/`powershell.exe` 命令行造成注入，本仓 Linux 预览包若在 WSL2 内运行即受影响，故锁定版本必须 ≥1.2.6；1.2.5 的 raw-dylib 修复顺带解掉 mingw 下需补 `libshlwapi.a` 的链接前提。该 GHSA 当时未被 RustSec/OSV 收录（`api.osv.dev` 查询 1.2.5 无命中），所以 `cargo-audit` 门禁不会报——版本下限只能靠人跟。
 
 协议语义是「在浏览器中打开 URL」，实现却让 `host/open_url` **同时拥有"执行任意本地文件"的能力**。当前无法直接提权（扩展本身已是同用户代码），但这是一个**能力语义与能力实现不一致**的授权缺陷，且在引入「受限/签名扩展」信任模型后立刻成为真实边界（S-05 正朝此方向走）。
 
@@ -823,3 +824,4 @@ verdict     = bounded — 上限生效
 | v1.10 | 2026-10-29 | **真机回归验收行回写（纯文档，零代码）**：§7 验收草案唯一未勾项「真机回归：Apps 启动 / WebSearch / 文件搜索打开（S-03）/ Shell 危险命令确认弹窗 / 图标显示 / Calc 剪贴板提示（S-07）/ 显示所在目录定位（S-08）」改勾并注记——S 系列真机走查已于 **2026-10-07 用户批量确认收口**（walkthrough checklist §3 五行全勾有档 + implementation.md §7 当日「用户真机走查批量收口」行），属验收行回写遗漏、无实质缺口（[未完善事项清单](./未完善事项清单-2026-10-25.md) §6.1 口径）。**顺带修正**：头部版本自 v1.9 起漏更（仍写 v1.8 / 2026-09-24，S-12 入账时未同步），本次一并改为 v1.10。至此全文档未勾选验收行归零（量化验收：`grep -c` 未勾选 checkbox 模式输出 0）。**核对轮补记（同日）**：① 七个子项中「图标显示」不在 walkthrough §3 行集，其归档 = 同日 F2/I1 密度与占位复验截图（implementation.md §7 10-07 行「真实图标/glyph 弱色占位层级清晰」），注记已补明；② 初稿曾沿清单 §6.1 原文引「INDEX §5.2 有档」，实测 INDEX §5.2 十行无批量确认专行（批量确认一手档案在 implementation.md §7 10-07 三行），引用已改 |
 | v1.11 | 2026-11-24 | 摘要状态校正：真机回归与体积实测已闭环，删除顶部“余真机/体积”的陈旧待办口径 |
 | v1.12 | 2026-11-24 | 详细段状态同步：真机待办逐项回写为已收口；D2 非 Windows 门禁与 S-12 签名的后续状态补齐 |
+| v1.13 | 2026-12-12 | **依赖版本复核**：`webbrowser` 锁定 1.2.8（≥1.2.6 安全下限），按 1.2.8 源码复核「AssocQueryStringW → token 化 → URL 独立 argv」结论不变；补记 GHSA-j2mc-vg6q-w75p（High，≤1.2.5，WSL 分支注入）与 1.2.5 raw-dylib/1.2.8 引号修复；注明该 GHSA 未进 RustSec/OSV，`cargo-audit` 不报 |

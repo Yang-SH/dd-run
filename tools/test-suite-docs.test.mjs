@@ -246,6 +246,13 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
     assert.match(cargoLock, new RegExp(`name = "${pkg}"\\r?\\nversion = "0\\.4\\.4"`));
   }
   assert.doesNotMatch(cargoLock, /name = "dd-protocol"\r?\nversion = "0\.4\.4"/);
+  const webbrowser = cargoLock.match(/name = "webbrowser"\r?\nversion = "(\d+)\.(\d+)\.(\d+)"/);
+  assert.ok(webbrowser, "Cargo.lock 必须能解析出 webbrowser 版本");
+  const [wbMajor, wbMinor, wbPatch] = webbrowser.slice(1, 4).map(Number);
+  assert.ok(
+    wbMajor === 1 && (wbMinor > 2 || (wbMinor === 2 && wbPatch >= 6)),
+    `webbrowser 必须 ≥ 1.2.6（GHSA-j2mc-vg6q-w75p，High，影响 ≤1.2.5），实际 ${webbrowser[1]}`,
+  );
 
   const v137 = roadmap.slice(roadmap.indexOf("| v1.37"), roadmap.indexOf("| v1.38"));
   assert.match(v137, /P2-2 观测中断待重启/);
