@@ -1,6 +1,6 @@
 # dd-run 实施方案
 
-> **状态**：生效中 ｜ **版本**：v0.1.107 ｜ **最后更新**：2026-12-12
+> **状态**：生效中 ｜ **版本**：v0.1.108 ｜ **最后更新**：2026-12-12
 > **关联**：[protocol.md](./protocol.md) · [manifest-schema.md](./manifest-schema.md) · [extensions.md](./extensions.md) · [../cmdpal-platform-agnostic-design.md](../cmdpal-platform-agnostic-design.md)
 
 ---
@@ -1023,6 +1023,9 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 
 > 由来：`doc-audit-2026-09-13.md` §6.1 #6 —— 各文档的测试数快照跨度大（40 → 433），回归时难以判断「是否变少」。**口径统一为 `cargo test --workspace` 的 passed 总数**（本机 windows-gnu），**每次落地一批后追加一行**；任何下降即视为回归缺陷。
 
+> **已知 flaky（不视为回归，重跑通过即放过）**：
+> - `dd-gui --bin dd-run` 的 `tests::p1_15_concurrent_acquirers_allow_exactly_one`（`crates/dd-gui/src/main.rs` 内，并发获取互斥体的窗口期抖动，Linux 上偶发 panic）：2026-12-12 PR #34 的 run `48925066924` 首跑 Linux 红、单 job 重跑绿。**未修**，仅登记；连续复现（同提交两次以上）则按真缺陷处理。
+
 | 时点 | passed | 变化来源 |
 |---|---|---|
 | 2026-09-14 | 402 | 基线（含当日清理批：fmt + 4 处既有告警） |
@@ -1411,4 +1414,5 @@ K-T1~K-T4 任务清单与 V-1~V-7 校验标准见 [`settings-keys-typography-pla
 | 2026-12-06 | **macOS 门禁偶发（登记，未修；node 侧已于同日定位修复）**：`fix(gui)` 提交 `1cdbd98` 的 run `47617517614` 中，`dd-gui --bin dd-run` 的 `tests::p1_15_stale_socket_is_reclaimed` 在 macOS 失败（`12 passed / 1 failed`，耗时 10.04 s），同 run `--failed` 重跑即全绿，其余 5 个 job 首跑通过。该用例源码（`crates/dd-gui/src/main.rs`）为 bind → drop → `acquire_unix_socket` 回收陈旧 socket，与本次 `chrome.rs` 改动无依赖。失败段 stdout 为空、日志随重跑被替换，未能定位具体断言 → 按 12-05 先例登记为环境级偶发，待下次复现时抓完整日志再按有界重试修复（不盲改断言）。 | ✅ 工作副本 |
 | 2026-12-12 | **0.4.4 发布闭环**：`Cargo.toml` 0.4.3 → 0.4.4（#36 `64de64f`，5 个产品 crate 单一来源 + `Cargo.lock` 同步，`dd-protocol` 仍 1.0.0），tag `v0.4.4` @ `64de64f` 触发 release run `48938819992`：三平台构建与 verify + draft + publish 全 success；Release 资产 4 项（Linux 6,441,804 B / macOS 3,866,280 B / portable zip 4,962,271 B / SHA256SUMS），exe 9,826,816 B、sidecar 1,020,416 B；CHANGELOG 段回写为已发布 |
 
+| 2026-12-12 | **依赖治理与门禁加固**：补丁级依赖批量升级（#38 `2c394cb`：rust-cache v2.9.3 / install-action 2.90.17 / action-gh-release v3.0.5 / memmap2 0.9.12；`dd-dev` 锁文件版本补正 0.4.4）；`webbrowser` 1.2.5 → **1.2.8**（#39 `f2450e6`，跨过 GHSA-j2mc-vg6q-w75p 安全下限）并加文档测试守卫；§3.1 登记 flaky `p1_15_concurrent_acquirers_allow_exactly_one`；`.github/dependabot.yml` 增补丁/次版本分组（cargo + github-actions），避免逐条 PR 各跑全量门禁 |
 > 构建环境记档：本机 windows-gnu 链接需补 `as.exe`（与 dlltool 同目录）与 `libshlwapi.a`（2026-09-03 修复）；跑测试前须 `export APPDATA`（否则 apps 图标抽取测试必失败，见 CHANGELOG）。

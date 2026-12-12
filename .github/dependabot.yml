@@ -8,7 +8,20 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # 补丁/次版本合并成一个 PR：这类升级互相独立、几乎不需要代码改动，
+    # 分开开会各跑一遍全量 CI（含 20 分钟 perf trend），且分支久放必漂。
+    # 大版本（major）不进组，仍各自开 PR 以便单独验证。
+    groups:
+      cargo-patch-minor:
+        patterns: ["*"]
+        update-types: ["patch", "minor"]
+    open-pull-requests-limit: 5
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    groups:
+      actions-patch-minor:
+        patterns: ["*"]
+        update-types: ["patch", "minor"]
+    open-pull-requests-limit: 5
