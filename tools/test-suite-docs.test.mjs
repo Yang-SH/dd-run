@@ -219,10 +219,15 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   const cargoLock = readFileSync(join(root, "Cargo.lock"), "utf8");
   const readme = readFileSync(join(root, "README.md"), "utf8");
   const readmeZh = readFileSync(join(root, "README.zh-CN.md"), "utf8");
-  assert.match(cargoToml, /^version = "0\.4\.3"$/m);
+  assert.match(cargoToml, /^version = "0\.4\.4"$/m);
   assert.match(changelog, /## \[0\.4\.0\] - 2026-12-01/);
   const firstRelease = changelog.match(/^## \[(\d+\.\d+\.\d+)\] - /m);
-  assert.equal(firstRelease?.[1], "0.4.3", "0.4.3 必须是最新发布段");
+  assert.equal(firstRelease?.[1], "0.4.4", "0.4.4 必须是最新段落");
+  assert.match(
+    changelog,
+    /## \[0\.4\.4\] - 2026-12-12[\s\S]{0,200}?状态：(待发布|已发布)/,
+    "最新段必须显式标注待发布或已发布，避免候选与发布状态混淆",
+  );
   assert.match(
     changelog,
     /## \[0\.4\.3\] - 2026-12-11[\s\S]{0,200}?状态：已发布[\s\S]{0,40}?tag `v0\.4\.3`/,
@@ -237,9 +242,9 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   assert.match(checklist, /46587096238/);
   assert.match(implementation, /46587096238/);
   for (const pkg of ["dd-ext", "dd-ext-sample", "dd-gui", "dd-host", "dd-run-cli"]) {
-    assert.match(cargoLock, new RegExp(`name = "${pkg}"\\r?\\nversion = "0\\.4\\.3"`));
+    assert.match(cargoLock, new RegExp(`name = "${pkg}"\\r?\\nversion = "0\\.4\\.4"`));
   }
-  assert.doesNotMatch(cargoLock, /name = "dd-protocol"\r?\nversion = "0\.4\.3"/);
+  assert.doesNotMatch(cargoLock, /name = "dd-protocol"\r?\nversion = "0\.4\.4"/);
 
   const v137 = roadmap.slice(roadmap.indexOf("| v1.37"), roadmap.indexOf("| v1.38"));
   assert.match(v137, /P2-2 观测中断待重启/);
