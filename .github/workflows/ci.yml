@@ -110,7 +110,7 @@ jobs:
           Write-Host "RUSTFLAGS routed via GITHUB_ENV"
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # 崩溃取证前置（2026-12-08，保留为兜底）：`dd-ext-search` 测试进程曾在
       # runner 上稳定 0xc0000005。八轮实测该开关**从未产出 dump**（Rust std 的
@@ -176,7 +176,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install cargo-audit & cargo-deny & cargo-machete (prebuilt)
-        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-audit,cargo-deny,cargo-machete
 
@@ -204,7 +204,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Quality gates (unified runner)
         run: node tools/test-suite.mjs run quality --platform linux
@@ -303,7 +303,7 @@ jobs:
           Write-Host "RUSTFLAGS routed via GITHUB_ENV"
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       # 金图正典 = CI runner（2026-10-31 迁移记档）：GH Windows 镜像轮换后
       # WARP 文字光栅化会漂移，本机 opt-in 比对失配属已知环境差异，护栏职责
@@ -379,7 +379,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Checkout PR base as sibling worktree
         run: git worktree add ../dd-run-base "${{ github.event.pull_request.base.sha }}"
@@ -417,7 +417,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Quality gates (unified runner)
         run: node tools/test-suite.mjs run quality --platform macos
