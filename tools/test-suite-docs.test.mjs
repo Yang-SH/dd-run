@@ -148,7 +148,7 @@ test("disabled System/Bookmarks and N15 are removed from current acceptance debt
   assert.doesNotMatch(currentTasks, /\*\*P2-3/);
   const conclusion = checklist.slice(0, checklist.indexOf("### 1.1 当前剩余任务总表"));
   assert.doesNotMatch(conclusion, /N3 Chrome[^\n]*条件保留/);
-  assert.match(conclusion, /13 条执行任务登记：P0 0 条、P1 9 条、P2 4 条/);
+  assert.match(conclusion, /12 条执行任务登记：P0 0 条、P1 9 条、P2 3 条/);
   assert.match(conclusion, /P2-3[^\n]*N15[^\n]*闭环/);
   const version = checklist.match(/\*\*版本\*\*：(v[\d.]+)/)?.[1];
   assert.ok(version, "清单必须声明版本");
@@ -277,14 +277,16 @@ test("closed P1-8 and P2-6 are not retained as current debt", () => {
   assert.match(search, /P2-6“IPC 探活真但查询失败且 es 失败”特殊分支已于 2026-11-27 闭环/);
 });
 
-test("P2-1 documentation records the latest bench sample and branch-protection status", () => {
+test("P2-1 documentation records bench sample and blocking closure", () => {
   const checklist = readFileSync(join(root, "docs/未完善事项清单-2026-10-25.md"), "utf8");
   const implementation = readFileSync(join(root, "docs/implementation.md"), "utf8");
   assert.match(checklist, /7 个 PR \/ 35 组/);
   assert.match(checklist, /p90 3\.3%/);
   assert.match(checklist, /46366280026/);
-  assert.match(checklist, /ruleset `main-protection`/);
-  assert.match(checklist, /perf trend[^\n]*首绿/);
+  assert.match(checklist, /### 3\.19 P2-1 bench 转阻塞 ✅ 已销项/);
+  assert.match(checklist, /perf trend/);
+  assert.match(checklist, /全绿/);
+  assert.doesNotMatch(checklist, /\| \*\*P2-1 bench 转阻塞复评\*\*/);
   assert.match(implementation, /7 个 PR \/ 35 组/);
   assert.match(implementation, /p2-1-bench-summary-20261130\.json/);
 });
