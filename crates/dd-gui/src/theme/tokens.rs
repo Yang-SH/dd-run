@@ -97,13 +97,22 @@ pub const SEMIBOLD_FAMILY: &str = "semibold";
 /// 小字号语义族名：拉丁仍用真 600（`seguisb`），**CJK 回到 regular**。
 ///
 /// 2026-12-06 真机反馈「设置页加粗字体看不清」的修法：Windows 没有雅黑 Semibold，
-/// CJK 的「600」只能落到 `msyhbd`（**Bold 700**）；700 在 12–14px、1x 灰度抗锯齿
-/// 下笔画粘连（「质」「框」的内框会被填死）。16px 以上 700 仍清晰，故按字号分族：
-/// `< 16` 走本族（中文 regular、拉丁 600），`>= 16` 才用 [`SEMIBOLD_FAMILY`]。
+/// CJK 的「600」只能落到 `msyhbd`（**Bold 700**）；700 在小字号、1x 灰度抗锯齿
+/// 下笔画粘连（「质」「框」的内框会被填死）。故按字号分族：低于
+/// [`SEMIBOLD_CJK_MIN_PT`] 走本族（中文 regular、拉丁 600），达到阈值才用
+/// [`SEMIBOLD_FAMILY`]（CJK bold）。
+///
+/// **2026-12-13 阈值 16 → 21**：设置页标题「设置」（subtitle1 20px）用 700 时
+/// 「置」的多横并笔，用户复报「还是有点看不清楚」；20px 语义加粗全仓仅此一处，
+/// 上调阈值即只作用于它——subtitle1（20）及以下保留 regular，title2（24）以上
+/// 仍 bold。
 pub const SEMIBOLD_TEXT_FAMILY: &str = "semibold-text";
 
-/// 小字号语义族的字号上限（不含）：低于此值 CJK 不加粗。
-pub const SEMIBOLD_CJK_MIN_PT: f32 = 16.0;
+/// 语义加粗转 regular 的字号上限（不含）：低于此值 CJK 不加粗。
+///
+/// 取 21 = subtitle1（20px）之上、title2（24px）之下：只切割真实存在的 ramp
+/// 档位，不用 21–23 这类不存在的字号制造歧义。
+pub const SEMIBOLD_CJK_MIN_PT: f32 = 21.0;
 
 /// 真实 600 字体是否已就绪（后台字体热替换成功后置 true）。
 ///
@@ -135,9 +144,9 @@ pub(crate) fn mark_semibold_ready() {
 /// 标题字重 `FontId`：分组标题 / 行名 / 空态标题 / 设置卡头等。
 /// 字体未就绪时回落 regular（首帧安全）；就绪后使用真实 600 族。
 ///
-/// **按字号分族**：`< 16px` 走 [`SEMIBOLD_TEXT_FAMILY`]——拉丁仍 600，CJK 回落
-/// regular（Windows 无雅黑 Semibold，700 在小字号会糊）；`>= 16px` 才用
-/// [`SEMIBOLD_FAMILY`]（CJK = YaHei UI Bold）。
+/// **按字号分族**：低于 [`SEMIBOLD_CJK_MIN_PT`]（21px）走 [`SEMIBOLD_TEXT_FAMILY`]
+/// ——拉丁仍 600，CJK 回落 regular（Windows 无雅黑 Semibold，700 在小字号会糊）；
+/// 达到阈值才用 [`SEMIBOLD_FAMILY`]（CJK = YaHei UI Bold）。
 pub fn semibold(size: f32) -> eframe::egui::FontId {
     if SEMIBOLD_READY.load(Ordering::Acquire) {
         eframe::egui::FontId::new(
@@ -149,7 +158,7 @@ pub fn semibold(size: f32) -> eframe::egui::FontId {
     }
 }
 
-/// 语义字重该用哪个族：`< 16px` → 小字号族（中文 regular），否则 CJK bold 族。
+/// 语义字重该用哪个族：低于阈值 → 小字号族（中文 regular），否则 CJK bold 族。
 /// 纯函数，便于单测钉住阈值而不触碰全局 ready 标志。
 pub fn semibold_family_for(size: f32) -> &'static str {
     if size < SEMIBOLD_CJK_MIN_PT {
