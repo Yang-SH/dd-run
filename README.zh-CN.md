@@ -64,6 +64,7 @@
 | 非 Windows 包（O6） | `dist/dd-run-<ver>-linux-<arch>.tar.gz` / `dist/dd-run-<ver>-macos-<arch>.tar.gz`：单二进制 `dd-run` + `README-dist.txt`（运行时系统库清单 / 数据目录 / 使用说明）。文件搜索 sidecar 为 Windows 专属不随包；这些包无签名面。运行需系统字体（中文需 CJK 字体，如 `fonts-noto-cjk`） |
 | 打包方式（M9） | 5 个已启用内置扩展进程内化编译：宿主直接驱动 `dd_ext::serve_line`，不再内嵌任何扩展 exe；`dd-gui/build.rs` 内嵌空表，`assets/embed/` 为遗留临时目录，已 gitignore |
 | Sidecar | 文件搜索扩展（`dd-ext-search.exe` + `com.ddrun.filesearch.json`）随 `dist/extensions.d/` 携带；宿主扫描可执行文件同目录的 `extensions.d/`（批次 7.5），zip 解压即用——优先级：用户数据目录 > sidecar > 内置 |
+| 宿主签名 | **未做 Authenticode 签名**（2026-12-13 核对 SignPath Foundation 的 OSS 资助计划：其申请必填「使用度/受信任」证据，本仓尚无，故不申请；见 [code-signing-evaluation §5.7](./docs/code-signing-evaluation-2026-11-22.md)）。首次运行 Windows 会显示 UAC「未知发布者」，被 SmartScreen 拦截时点「更多信息 → 仍要运行」即可；产物哈希 + `SHA256SUMS` + build provenance + 扩展 `.sig` 均不受影响 |
 | 入口命名 | `dd-run-<ver>.exe` = 分发宿主（构建产物为 `dd-run.exe`，归集时复制为版本化文件名；crate 名仍 `dd-gui`）；M0 CLI 改名 `dd-run-cli.exe`（保留自检能力、让出产物名） |
 | 一键出包 | `bash tools/package.sh`——按平台分支：Windows 使用 `+stable-x86_64-pc-windows-gnu` 工具链（先 build `dd-ext` → build `dd-gui --bin dd-run` → 单文件产物与 sidecar 归集到 `dist/`；裸 `cargo` 在 MSVC 下会找不到 `std`）；Linux/macOS 以显式 `--target` 宿主三元组构建（§5.7 去 pin 后与宿主默认一致，保留为显式声明）并打 `tar.gz` |
 | 发版自动化 | tag 推送 → `.github/workflows/release.yml`：三平台 job 构建、attest 并上传候选；publish job 校验产物、生成 SHA256SUMS，先以 draft 上传全部资产，待所有平台成功后统一发布 |
