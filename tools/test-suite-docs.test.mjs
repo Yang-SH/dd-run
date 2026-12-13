@@ -110,23 +110,29 @@ test("P2-4 documentation records canonical goldens and the all-green fourth CI r
   );
 });
 
-test("P2-2 documentation records interrupted history and persistent restart", () => {
+test("P2-2 closure records insufficient data and keeps diagnostics", () => {
   const checklist = readFileSync(join(root, "docs/未完善事项清单-2026-10-25.md"), "utf8");
   const implementation = readFileSync(join(root, "docs/implementation.md"), "utf8");
   const currentTasks = checklist.slice(
     checklist.indexOf("### 1.1 当前剩余任务总表"),
     checklist.indexOf("### 1.2 安全执行约束"),
   );
-  assert.match(currentTasks, /PID `15932`/);
-  assert.match(checklist, /dd-run-P2-2-frecency-20261130/);
-  assert.match(currentTasks, /无法采样|采样已中断|七天窗口未积累/);
-  assert.match(currentTasks, /observation-summary-20261209\.json/);
-  assert.match(implementation, /\| P2-2 frecency 一周观测 \| 🟨 采样中断待重启 \|/);
+  assert.doesNotMatch(currentTasks, /P2-2/);
+  const section43 = checklist.slice(
+    checklist.indexOf("### 4.3 P2-5.1 frecency"),
+    checklist.indexOf("## 5. 四、"),
+  );
+  assert.match(section43, /2026-12-13 结项/);
+  assert.match(section43, /数据不足、不启用 recency/);
+  assert.match(section43, /12-12、12-13 均 0 条/);
+  assert.match(section43, /usage\.json/);
+  assert.match(section43, /保留为诊断能力/);
+  assert.match(checklist, /observation-summary-20261209\.json/);
+  assert.match(
+    implementation,
+    /\| P2-2 frecency 一周观测 \| ✅ 已结项（2026-12-13：数据不足、不启用 recency） \|/,
+  );
   assert.match(implementation, /PID `15932`/);
-  assert.match(implementation, /process-check-20261130-2126\.json/);
-  assert.match(implementation, /observation-summary-20261130\.json/);
-  assert.match(implementation, /observation-summary-20261209\.json/);
-  assert.match(implementation, /PID `8176` 已被 `WorkBuddy\.exe` 复用/);
   assert.match(implementation, /连续七日时钟中断/);
 });
 
@@ -148,7 +154,7 @@ test("disabled System/Bookmarks and N15 are removed from current acceptance debt
   assert.doesNotMatch(currentTasks, /\*\*P2-3/);
   const conclusion = checklist.slice(0, checklist.indexOf("### 1.1 当前剩余任务总表"));
   assert.doesNotMatch(conclusion, /N3 Chrome[^\n]*条件保留/);
-  assert.match(conclusion, /2 条执行任务登记：P0 0 条、P1 0 条、P2 2 条/);
+  assert.match(conclusion, /1 条执行任务登记：P0 0 条、P1 0 条、P2 1 条/);
   assert.match(conclusion, /P2-13（SignPath 宿主签名接入）已于 2026-12-12 从 §3\.18 的另立待办补登入表/);
   assert.match(conclusion, /P2-3[^\n]*N15[^\n]*闭环/);
   const version = checklist.match(/\*\*版本\*\*：(v[\d.]+)/)?.[1];
@@ -264,11 +270,11 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   assert.match(index, /当前开放项以清单 v1\.74 §1\.1 为准/);
   assert.match(index, /P2-5\/P2-6\/P2-8\/P2-11\/P2-12 已闭环/);
   assert.doesNotMatch(roadmap, /v1\.73 §1\.1/);
-  assert.match(roadmap, /v1\.87 §1\.1/);
-  assert.match(roadmap, /2 条执行任务登记（P0 0 \/ P1 0 \/ P2 2）/);
-  assert.match(roadmap, /P2-13 SignPath 接入待申请与授权/);
+  assert.match(roadmap, /v1\.88 §1\.1/);
+  assert.match(roadmap, /1 条执行任务登记（P0 0 \/ P1 0 \/ P2 1/);
+  assert.match(roadmap, /P2-13 SignPath 接入为唯一剩余项/);
   assert.doesNotMatch(roadmap, /14 条执行任务登记/);
-  assert.match(implementation, /清单 v1\.87/);
+  assert.match(implementation, /清单 v1\.88/);
   assert.doesNotMatch(roadmap, /发布说明签名复验/);
   assert.match(walkthrough, /当前未闭环项以清单 v1\.74 §1\.1 为准/);
   assert.match(implementationPlan, /当前未闭环口径以清单 v1\.74 §1\.1 为准/);
