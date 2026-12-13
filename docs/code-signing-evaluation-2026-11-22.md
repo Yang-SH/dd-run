@@ -1,6 +1,6 @@
 # 宿主 exe 代码签名信任链评估（O16）
 
-> **状态**：生效中（v1.2，2026-12-09 已拍板：首选 SignPath OSS；接入登记为清单 P2-13，§5 前置包已就绪） ｜ **版本**：v1.2 ｜ **最后更新**：2026-12-12
+> **状态**：生效中（v1.3，2026-12-09 已拍板：首选 SignPath OSS；接入登记为清单 P2-13，§5 前置包与 §5.7 申请正文/登记表就绪，提交截止 2026-12-31） ｜ **版本**：v1.3 ｜ **最后更新**：2026-12-13
 > **关联**：[altrun-对照优化方案-2026-11-21.md](./altrun-对照优化方案-2026-11-21.md)（§5.2 提案） · [altrun-对照优化实施计划-2026-11-22.md](./altrun-对照优化实施计划-2026-11-22.md)（批次 D-4） · [extension-signing-plan.md](./extension-signing-plan.md)（扩展 `.sig` 链路——与本文并行不悖） · [INDEX.md](./INDEX.md)
 
 ---
@@ -104,6 +104,42 @@
 4. 未签名的候选不出现在 Release 资产中；
 5. 上述证据（run id、验签输出、产物哈希）入档。
 
+### 5.7 申请提交与正文草稿（2026-12-13）
+
+> **提交截止 2026-12-31**：逾期未提交即按「不接入、维持现状」结项（清单 P2-13），不再挂账。提交入口为 SignPath Foundation 的 OSS 计划申请页（需维护者本人账号与邮箱，助手不代为注册/提交）。
+
+**申请正文草稿（英文，逐字段照填；提交前按当期表单措辞微调）**：
+
+```text
+Project name: dd-run
+Repository: https://github.com/Yang-SH/dd-run
+License: MIT (OSI-approved)
+Project type: open-source Windows command palette / launcher, built with Rust + egui.
+Telemetry: none. No accounts, no bundled installers, no ads, no paid tier.
+Artifacts to sign: dist/dd-run-<version>.exe (the application host executable).
+Not signed: portable zip container, the Everything search sidecar (dd-ext-search.exe),
+and the extension manifest signatures (already covered by an ed25519 scheme).
+Build: fully reproducible from public source via GitHub Actions; packaging is produced
+only by tools/package.sh and tools/portable_zip.ps1.
+Release evidence: v0.4.0-v0.4.4 (four consecutive releases) with three-platform artifacts,
+SHA256SUMS and build provenance, e.g. release run 48938819992.
+Why signing: Windows SmartScreen currently shows "unknown publisher" for the downloaded exe.
+We understand Authenticode removes the unknown-publisher warning, while SmartScreen
+reputation still depends on download history/volume.
+Signing model: key never leaves SignPath; CI only holds an API token. Timestamping (RFC3161)
+is required; a timestamp failure must fail the build.
+```
+
+**提交登记（提交后逐行回填，作为 P2-13 的结论证据）**：
+
+| 日期 | 动作 | 结果 / 单号 | 证据 |
+| --- | --- | --- | --- |
+| 2026-12-13 | 正文草稿与材料表就绪（本节） | 待提交 | 本节 + §5.1 |
+| 待填 | 提交 OSS 计划申请 | 待填 | 申请回执截图 / 邮件 |
+| 待填 | 审批结论入档（通过 / 拒绝 / 补件） | 待填 | 结论邮件 |
+
+**被拒时的动作**（按 §4.1 决策顺序，不在本节另立选项）：转 Azure Trusted Signing 评估成本；再拒则维持现状（`.sig` + attestation 不变），并把「宿主 exe 无 Authenticode」作为已知限制写入 README 的下载说明。
+
 ## 6. 版本演进
 
 | 版本 | 日期 | 变更 |
@@ -111,3 +147,4 @@
 | v1.0 | 2026-11-22 | 首版：O16 评估记档（方案 §5.2 / 实施计划批次 D-4）——SignPath OSS vs Azure Trusted Signing 对照（成本/门槛/集成点/声誉/维护面/风险）+ 集成草案 + 决策清单；建议 = 优先 SignPath OSS（**不替维护者拍板**）；现有 `.sig`/attestation 链路零改动 |
 | v1.1 | 2026-12-09 | §4 三项决策由维护者拍板并入档（§4.1）：首选 SignPath OSS、备选顺序 Azure → 现状重评、产物口径仅发版链 exe；本次不产生代码改动，接入与密钥/吊销/回滚另立任务 |
 | v1.2 | 2026-12-12 | 新增 §5 `P2-13 接入执行方案（前置包）`：申请材料表、按 release 链真实顺序的插入点（`package.sh` → 签名 → `portable_zip.ps1` → `SHA256SUMS`/attestation）、私钥零落地与时间戳信任锚、双钥过渡、吊销/轮换/回滚（`SIGNING_ENABLED` fail-closed）与 5 条验收判据；§5 版本演进顺延为 §6。零代码改动 |
+| v1.3 | 2026-12-13 | 新增 §5.7「申请提交与正文草稿」：可直接粘贴的英文申请正文（项目/许可证/待签产物边界/构建可复现/发布证据/签名模型）、提交登记表（截止 2026-12-31，逾期按不接入结项）与被拒后的既定动作；零代码、零流程改动 |
