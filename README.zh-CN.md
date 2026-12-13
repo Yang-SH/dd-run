@@ -4,7 +4,7 @@
 
 > **状态**：生效中 ｜ **版本**：v0.4.4 ｜ **最后更新**：2026-12-12
 
-**用 Rust 从零构建的命令面板 / 启动器，核心与平台无关。** **Windows** 为主力支持平台；macOS / Linux 提供免安装绿色包（三平台阻塞 CI 门禁同源构建的预览版，真机验收进行中）。设计参考自 [PowerToys Command Palette（CmdPal）](https://github.com/microsoft/PowerToys/tree/main/src/modules/cmdpal) 模块。
+**用 Rust 从零构建的命令面板 / 启动器，核心与平台无关。** **Windows** 为主力支持平台；macOS / Linux 提供免安装绿色包（三平台阻塞 CI 门禁同源构建、构建与测试全绿的预览版；未做真机验收）。设计参考自 [PowerToys Command Palette（CmdPal）](https://github.com/microsoft/PowerToys/tree/main/src/modules/cmdpal) 模块。
 
 > **当前状态**：MVP 里程碑 **M0–M9 已全部关闭**并通过真机验收（M0–M6 核心面板与设置；M7 发布工程；M8 扩展生态验证；M9 内置扩展进程内化）；**v0.3.0** 已于 **2026-11-23** 发布（上一版 v0.2.1，2026-10-11）——自 0.2.1 起的累计变更（质量门禁 / 结构重构 / 功能增量）见 `[0.3.0]` 段。**v0.4.0** 已于 **2026-12-01** 发布（上一版 v0.3.0，2026-11-23），自 0.3.0 起的变更见 `[0.4.0]` 段；**v0.4.1** 已于 **2026-12-10** 发布（上一版 v0.4.0，2026-12-01），变更见 `[0.4.1]` 段（面板唤起选中/刷新修复 + Toast 几何修复）；**v0.4.2** 已于 **2026-12-11** 发布（上一版 v0.4.1，2026-12-10），变更见 `[0.4.2]` 段（面板尺寸记忆修复）；**v0.4.3** 已于 **2026-12-11** 发布（上一版 v0.4.2，2026-12-11），变更见 `[0.4.3]` 段（默认图标 Fluent 2 化 + 键盘导航与鼠标悬停解耦 + 窗口行显示所属进程图标）。**v0.4.4** 已于 **2026-12-12** 发布（上一版 v0.4.3，2026-12-11），变更见 `[0.4.4]` 段（设置页滚动时开关开合闪动修复——动画键由屏幕坐标改为控件身份；UWP 窗口行借用影子窗口的真实图标与本地化显示名）。里程碑进度见 [`docs/implementation.md`](./docs/implementation.md) §5，遗留项台账见其 §6.1。
 
@@ -82,7 +82,7 @@
 | [`docs/protocol.md`](./docs/protocol.md) | **dd-run Extension Protocol v1.0**：NDJSON 成帧、JSON-RPC 信封、方法、错误码、生命周期状态机、超时与崩溃恢复 | 写宿主或写扩展 |
 | [`docs/manifest-schema.md`](./docs/manifest-schema.md) | **扩展清单 schema**：字段表、三平台配置目录、最小可拷贝示例 | 写扩展 |
 | [`docs/extensions.md`](./docs/extensions.md) | **写一个扩展**：10 分钟上手、三条铁律、三个 Windows 陷阱、`host/*` 反向请求、自检（`dd-run-cli --conformance`）、调试手册 | 写扩展 —— **从这里开始** |
-| [`docs/search-file.md`](./docs/search-file.md) | **文件搜索扩展方案**（v3.18）：双通道传输（IPC 主 + `es.exe` 回落）、无 Everything 时的本地索引回落、`Ctrl+F` 直达、目录导航、Shell 真实图标；E1/E2 已闭环，仅余 A-33-08 跨环境矩阵 | 写扩展 |
+| [`docs/search-file.md`](./docs/search-file.md) | **文件搜索扩展方案**（v3.18）：双通道传输（IPC 主 + `es.exe` 回落）、无 Everything 时的本地索引回落、`Ctrl+F` 直达、目录导航、Shell 真实图标；E1/E2 已闭环，A-33-08 矩阵已结项为单点实测（Win11 × Everything 1.4 × 非提升），其余环境改由 `es.exe` 回落承接 | 写扩展 |
 | [`docs/search.md`](./docs/search.md) | **文件搜索用户指南**（v1.5）：Everything 配置（`es.exe` 为可选回落）、本地索引回落的范围与截断提示、语法速查、故障排查 | 最终用户 |
 
 **阅读顺序建议**：设计文档 §1–§7（理解模型）→ [`docs/implementation.md`](./docs/implementation.md)（知道先做什么）→ [`docs/protocol.md`](./docs/protocol.md) + [`docs/manifest-schema.md`](./docs/manifest-schema.md)（照着实现）。
@@ -115,4 +115,4 @@
 - **M7 已关闭**（发布工程，2026-09-10）：GitHub Actions CI（windows-gnu 上 build / test / clippy `-D warnings` / fmt 四关绿灯）、`assets/app.ico` 增 256px 档。分发定案：**仅免安装单文件绿色版**（曾探索 Inno Setup 安装器后按决策放弃，不留安装器代码）；文件搜索扩展以 sidecar 形态随 `dist/extensions.d/` 携带，宿主会扫描**可执行文件同目录的** `extensions.d/`，绿色 zip **解压即用**。tag → GitHub Release 演练已完成（**v0.1.1** 已于 2026-09-10 发布）。
 - **M8 已关闭**（扩展生态验证，2026-09-10）：非 Rust（Python）扩展走通协议全链路（`--conformance` 10 项全 ✓）；扩展开发指南 + 一致性自检随指南发布。
 - **M9 已关闭**（内置扩展进程内化，2026-09-11）：5 个内置扩展改为**宿主进程内**调用（不再 spawn / 内嵌扩展 exe）——单文件分发；第三方 / sidecar 扩展保留进程隔离。协议 v1.0 零改动。
-- **跨平台（O6，进行中）**：三平台阻塞 CI 门禁（build / test / conformance / roundtrip）全绿运行；全局热键、单实例互斥、信任哈希与签名已跨平台实现；macOS/Linux 发布产物随 Windows zip 同发。托盘、DWM 材质、IME 捕获钩子与 Everything sidecar 仍为 Windows 专属（优雅降级）。剩余为真机验收腿。A2 冷启动 GUI 瓶颈已由异步 CJK 字体修复收口（implementation.md L10，2026-09-05——数据就绪 < 200 ms 达标；仅回归再现时再剖析）。完整进度与遗留项台账见 [`docs/implementation.md`](./docs/implementation.md) §5 / §6.1。
+- **跨平台（O6，CI 门禁已闭环）**：三平台阻塞 CI 门禁（build / test / conformance / roundtrip）全绿运行；全局热键、单实例互斥、信任哈希与签名已跨平台实现；macOS/Linux 发布产物随 Windows zip 同发。托盘、DWM 材质、IME 捕获钩子与 Everything sidecar 仍为 Windows 专属（优雅降级）。三平台门禁以 CI 构建与测试通过为准，**未做真机验收**，不承诺非 Windows 桌面交互可用。A2 冷启动 GUI 瓶颈已由异步 CJK 字体修复收口（implementation.md L10，2026-09-05——数据就绪 < 200 ms 达标；仅回归再现时再剖析）。完整进度与遗留项台账见 [`docs/implementation.md`](./docs/implementation.md) §5 / §6.1。
