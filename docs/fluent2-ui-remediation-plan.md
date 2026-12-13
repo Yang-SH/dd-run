@@ -1,6 +1,6 @@
 # dd-run Fluent 2 界面整改实施方案
 
-> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成；真机 7 腿全部有结论——6 腿通过、窄宽部分通过、DPI 200% 本机 1080p 不可选，见 §7.3） ｜ **版本**：v1.28 ｜ **最后更新**：2026-12-13
+> **状态**：已落地（A / B / C 三批 + A-06 高对比度主题全部完成；真机 7 腿全部有结论——6 腿通过、窄宽部分通过、DPI 200% 本机 1080p 不可选，见 §7.3） ｜ **版本**：v1.29 ｜ **最后更新**：2026-12-13
 > **依据**：[`fluent2-ui-audit-2026-12-05.md`](./fluent2-ui-audit-2026-12-05.md)（审计基线 v1.2 / v0.4.0）
 > **关联**：[`settings-keys-typography-plan.md`](./settings-keys-typography-plan.md) · [`icons-typography-plan.md`](./icons-typography-plan.md) · [`implementation.md`](./implementation.md) · [`INDEX.md`](./INDEX.md)
 
@@ -107,8 +107,11 @@
 
 - **helper 在生产代码里无调用者**：绘制层逐点手写 `.size() + .line_height()`（这些站点要与 painter 直绘、宽度预算同源）。helper 保留为 ramp 参考实现（`type_ramp_line_heights` 钉住输出），防回退靠门禁 `no_off_ramp_font_sizes_in_ui_sources`：`src` 里任何字面量字号不在 10/12/14/16/20/24/28/32/40 上即测试失败。该门禁补上了一个真实漏网——主题单选卡副标题曾写死 11 号（已改 12/16）。
 - **CJK 的「600」在本机实际是 700**：Windows 无 YaHei Semibold，`semibold` 族对 CJK 绑 `msyhbd.ttc`（**Microsoft YaHei UI Bold**）；拉丁侧是 `seguisb.ttf`（真 600）。视觉上中文标题比规范略重一档。
-- **小字号中文不走 700（v1.24 修正，v1.28 上调阈值）**：`msyhbd` 在 12–14px、1x 灰度抗锯齿、无 hinting 下笔画会粘连——设置页卡头「主题外观」「窗口材质与边框」与字段标签在 4x 放大下内框糊死（用户即以此报「加粗字体会导致字看不清」）。CJK 没有 Semibold，700 是唯一「加粗」选项，故改为**按字号分族**：低于阈值的 CJK 落 regular（拉丁仍 600，保住英文与数字的层级感），达到阈值才保留 bold。代价是小字号中文不再有字重层级，改由**字号差 + 颜色差**承担（卡头 14/`text` vs 副标题 12/`text3`）。
-- **阈值 16 → 21（v1.28，2026-12-13）**：设置页标题「设置」（subtitle1 20px）用 700 时「置」的多横并笔，用户复报「还是有点看不清楚」。20px 语义加粗全仓仅此一处（`settings_view.rs` 页标题），故把 `SEMIBOLD_CJK_MIN_PT` 上调到 **21.0**（subtitle1 20 及以下走 regular、title2 24 以上仍 bold），只作用于该标题；实测笔画由 2px 降到 1px、字腔打开。空态/Dialog 标题不在 20px 档，未受影响。回归由 `small_semibold_keeps_cjk_regular` 的 14/20/24 三点断言钉住。
+- **小字号中文不走 700（v1.24 修正，v1.29 上调阈值）**：`msyhbd` 在 12–14px、1x 灰度抗锯齿、无 hinting 下笔画会粘连——设置页卡头「主题外观」「窗口材质与边框」与字段标签在 4x 放大下内框糊死（用户即以此报「加粗字体会导致字看不清」）。CJK 没有 Semibold，700 是唯一「加粗」选项，故改为**按字号分族**：低于阈值的 CJK 落 regular（拉丁仍 600，保住英文与数字的层级感），达到阈值才保留 bold。代价是小字号中文不再有字重层级，改由**字号差 + 颜色差**承担（卡头 14/`text` vs 副标题 12/`text3`）。
+- **阈值 16 → 21（v1.29，2026-12-13）**：设置页标题「设置」（subtitle1 20px）用 700 时「置」的多横并笔（内横间隙被灰度抗锯齿填实），用户复报「还是有点看不清楚」。把 `SEMIBOLD_CJK_MIN_PT` 上调到 **21.0**：subtitle1（20px）及以下 CJK 全部回落 regular，title2（24px）以上仍 bold。实测同位置截图笔画由 2px 降到 1px、字腔打开，几何 / 基线 / 边距未动。回归由 `small_semibold_keeps_cjk_regular` 的 14/16/20/24 四点断言钉住。
+
+  同轮复核更正了两处口径：① **20px 档不止一处**——除设置页标题，`confirm.rs` 的对话框标题同为 20px（v1.28 记「仅一处」有误），一并回落；② **16px 空态标题也随之回落**——阈值是单调的（`< T` 即 regular），救 20px 就不可能把 16px 留在 bold；v1.24 的「16px 以上 700 仍清晰」假设被 20px 的复报推翻，CJK bold 自此只留给 24px 以上。曾试把阈值收到 17.0 以保住 16px，单测立刻证伪（16 < 17 仍落 regular），回到 21.0。
+
 - **CJK 族取 `Microsoft YaHei UI`（v1.23 修正）**：`msyh.ttc` / `msyhbd.ttc` 各含两面——face 0 = `Microsoft YaHei`、face 1 = `Microsoft YaHei UI`，而 epaint 的 `FontData` 默认 `index = 0`。现已由 `cjk_face_index` 改取 face 1（集合只有一面时回落 0），与 Fluent 2 zh-CN 首选族一致；`cjk_text_lays_out_through_the_ui_face` 做端到端排版断言。
 - **无 optical size**：Segoe UI Variable 的 Text / Display 两档光学尺寸取不到（epaint 0.36 不暴露 `opsz` 轴），20px 以上标题用的是默认实例；Fluent Windows ramp 对 20px+ 标注「semibold display」。
 - **Subtitle 1 行高口径**：实现取 28（Fluent token `lineHeightBase500`）；Fluent 2 设计站 web 表格写 20/26。以 token 为准，差异 2px 已登记。
@@ -775,4 +778,5 @@ cargo test -p dd-gui --lib snapshot -- --ignored   # 金图环境
 | v1.25 | 2026-12-06 | 金图判据边界登记：v1.22–v1.24 后本机跑 `snapshot -- --ignored` 18 张全挂，但 `*.new.png` 里中文全为豆腐块（`install_test_fonts` 无 CJK 夹具 + 夹具语言 zh-CN），与 runner 正典（真字形）逐字失配——差异像素数不可解读（主面板 361–1156 px、设置页 1.0–9.6 万 px，皆非布局回归信号）。故字体/排版类改动的金图判定一律交 CI `update_snapshots`，本机只保留真机截图 + Windows 单测作为字体验收。**正典轮实测（run `47649495916`）**：18 张里只有 `confirm_critical` / `settings_appearance` 逐字节变化，其余 16 张完全相同——证实金图对 CJK 字体改动**零敏感**，只对字号与布局敏感。同轮还打红一处跨平台回归：v1.23 引入的 `ttc_face_count` / `cjk_face_index` 只有 Windows 调用者，非 Windows 构建在 `clippy -D warnings` 下报 dead_code（本机单平台 clippy 看不见），已用 `#[cfg_attr(not(windows), allow(dead_code))]` 放行并附注原因 |
 | v1.26 | 2026-12-06 | 金图覆盖中文界面：夹具语言钉 `Lang::ZhCn`，`install_test_fonts` 追加系统 `msyh.ttc` face 1（与生产同 face）与 Segoe Fluent Icons，夹具行名一拉丁一中文；缺中文字体直接 panic，不把整页 tofu 烘成正典。18 张正典按 zh-CN 重生成（run `47653056324`）——中文排版、字宽与图标对齐终于进了回归网。代价：正典钉在镜像的雅黑版本上，镜像换字体需重走 `update_snapshots` |
 | v1.27 | 2026-12-06 | S-05 收口：Fluent tooltip 补四向指示箭头（底宽 12 / 进深 4，正好吃掉 `gap(4.0)`）。几何抽成纯函数 `tooltip_arrow(popup, anchor) -> (side, [Pos2; 3])`：主轴判方向、按锚点中心对齐、在圆角内侧夹紧，`paint_tooltip_arrow` 只在 `Order::Tooltip` 层画三角、不碰全局 style。为什么不是截图验收——真机悬停取证会被前台其它窗口抢焦点（本机实测两次抓到桌面/别的应用），改为 `tooltip_arrow_points_at_the_anchor_on_all_four_sides` + `tooltip_arrow_clamps_inside_the_rounded_edge` 两枚单测钉几何。476 passed / clippy 零告警 / fmt 零差异。§0.2 回填为 75 + 2 + 8 + 5 |
-| v1.28 | 2026-12-13 | 阈值 16 → 21（真机复报「设置」标题看不清）：页标题 subtitle1 20px 的 CJK 600 落到雅黑 700，「置」多横并笔；20px 语义加粗全仓仅 `settings_view.rs` 页标题一处，`SEMIBOLD_CJK_MIN_PT = 21.0` 只切割 subtitle1 与 title2，空态/Dialog 标题不受影响。同位置截图实测笔画 2px → 1px、字腔打开；`small_semibold_keeps_cjk_regular` 改为 14/20/24 三点断言。顺带修正头部版本号（原停在 v1.23，落后于本表） |
+| v1.28 | 2026-12-13 | 阈值 16 → 21（真机复报「设置」标题看不清）：页标题 subtitle1 20px 的 CJK 600 落到雅黑 700，「置」多横并笔；`SEMIBOLD_CJK_MIN_PT = 21.0` 只切割 subtitle1 与 title2。同位置截图实测笔画 2px → 1px、字腔打开；`small_semibold_keeps_cjk_regular` 改为 14/20/24 三点断言。顺带修正头部版本号（原停在 v1.23，落后于本表）。**同轮复核记两处不准**：①「20px 语义加粗仅一处」有误，`confirm.rs` 确认框标题也是 20px；② 16px 空态标题会同阈回落。口径由 v1.29 更正 |
+| v1.29 | 2026-12-13 | 复核更正（阈值仍 21.0）：① 20px 档实为**两处**——设置页标题与 `confirm.rs` 确认框标题，一并回落 regular；② 16px 空态标题**也随阈值回落**（阈值单调，救 20 就救不了 16；v1.24 的「16 以上清晰」被推翻），CJK bold 只留 24px 以上。曾试收窄到 17.0 保 16px，单测即证伪（16 < 17），故回 21.0。断言补 16 一点并注明缘由 |

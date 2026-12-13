@@ -4,7 +4,7 @@
 
 ## [Unreleased]
 
-- **设置页标题「设置」看不清（2026-12-13 真机反馈：还是有点看不清楚）**：页标题按 Fluent subtitle1 用 20px 语义 600，但 Windows 没有雅黑 Semibold，CJK 的「600」实际落到 `msyhbd`（Bold 700）；「置」的多横在 20px/700/灰度抗锯齿下并笔，4x 放大可见内横挤成实心。项目在 v1.24 已有「按字号分族」机制（低于阈值走 `semibold-text`：拉丁仍 600、CJK 回落 regular），当时阈值定在 16px 并注明「若后续仍嫌糊可上调」。本次把 `SEMIBOLD_CJK_MIN_PT` 上调到 **21.0**（subtitle1 20 及以下走 regular、title2 24 以上仍 bold）：20px 语义加粗全仓只有设置页标题一处，改动只作用于它，空态/Dialog 标题不在 20px 档、行为不变。实测同一窗口同位置截图，笔画由 2px 降为 1px、字腔打开；几何、字号、颜色、行高与字距均未动。回归：`small_semibold_keeps_cjk_regular` 的阈值断言改为 14/20 → `semibold-text`、24 → `semibold`，并保留「小字号族不含 CJK bold、含 `cjk` 与 `segoe-sb`」三条族成员断言。**仅源码，未出包**。
+- **设置页标题「设置」看不清（2026-12-13 真机反馈：还是有点看不清楚）**：页标题按 Fluent subtitle1 用 20px 语义 600，但 Windows 没有雅黑 Semibold，CJK 的「600」实际落到 `msyhbd`（Bold 700）；「置」的多横在 20px/700/灰度抗锯齿下并笔（内横间隙被填实），4x 放大可见内横挤成实心。项目在 v1.24 已有「按字号分族」机制（低于阈值走 `semibold-text`：拉丁仍 600、CJK 回落 regular），当时阈值定在 16px 并注明「若后续仍嫌糊可上调」。本次把 `SEMIBOLD_CJK_MIN_PT` 上调到 **21.0**：subtitle1（20px）及以下 CJK 全部回落 regular，title2（24px）以上仍 bold。影响面为 20px 档两处——设置页标题与 `confirm.rs` 确认框标题；16px 空态标题（`states.rs` 16/600）也随之回落，这是单调阈值的必然结果（救 20px 就留不住 16px），v1.24 的「16px 以上 700 仍清晰」假设被本次复报推翻。实测同一窗口同位置截图，笔画由 2px 降为 1px、字腔打开；几何、字号、颜色、行高与字距均未动。回归：`small_semibold_keeps_cjk_regular` 的阈值断言改为 14/16/20 → `semibold-text`、24 → `semibold`（16 一点注明随阈值回落），并保留「小字号族不含 CJK bold、含 `cjk` 与 `segoe-sb`」三条族成员断言。**仅源码，未出包**。
 
 ## [0.4.4] - 2026-12-12
 
