@@ -54,7 +54,7 @@ pub fn setup_cjk_fonts(ctx: &egui::Context) {
     // 作为占位，避免首帧引用未知族；SEMIBOLD_READY=false 期间 semibold() 仍
     // 回落 proportional，不引用该占位空族。后台字体栈就绪后该族被重建为
     // bold 链（seguisb/msyhbd）并置 ready（A-2，2026-12-05）。
-    // 小字号族（`semibold(size)` 的 <16px 分支）同步占位，同一时刻生效。
+    // 小字号族（`semibold(size)` 的低于 21px 分支）同步占位，同一时刻生效。
     let mut fonts = egui::FontDefinitions::default();
     let prop = fonts
         .families
@@ -637,7 +637,7 @@ pub(crate) fn install_test_fonts(ctx: &egui::Context, ready: bool) {
         egui::FontFamily::Name(crate::theme::SEMIBOLD_FAMILY.into()),
         prop.clone(),
     );
-    // `semibold(size)` 在 <16px 走小字号族，测试上下文同样要绑定，否则命名族
+    // `semibold(size)` 低于 21px 走小字号族，测试上下文同样要绑定，否则命名族
     // 未注册会 panic。
     fonts.families.insert(
         egui::FontFamily::Name(crate::theme::SEMIBOLD_TEXT_FAMILY.into()),
@@ -711,9 +711,9 @@ mod tests {
         );
     }
 
-    /// 2026-12-06 可读性修复：`semibold(size)` 按字号分族——`< 16px` 走
-    /// `semibold-text`（拉丁 600 / CJK regular），`>= 16px` 才走 `semibold`
-    /// （CJK = YaHei UI Bold）。同时钉住小字号族的 CJK 成员是 regular `cjk`。
+    /// 2026-12-06 可读性修复：`semibold(size)` 按字号分族——低于 `SEMIBOLD_CJK_MIN_PT`
+    /// （2026-12-13 起 21px）走 `semibold-text`（拉丁 600 / CJK regular），达到阈值
+    /// 才走 `semibold`（CJK = YaHei UI Bold）。同时钉住小字号族的 CJK 成员是 regular `cjk`。
     #[cfg(windows)]
     #[test]
     fn small_semibold_keeps_cjk_regular() {
@@ -737,13 +737,19 @@ mod tests {
             "拉丁仍应保留 600：{text_family:?}"
         );
 
-        // 字号阈值：14 走小字号族、20 走 CJK bold 族（纯函数，不动全局 ready）。
+        // 字号阈值（2026-12-13 由 16 上调至 21）：14 / 20 走小字号族，24 走 CJK bold 族
+        // （纯函数，不动全局 ready）。
         assert_eq!(
             crate::theme::semibold_family_for(14.0),
             crate::theme::SEMIBOLD_TEXT_FAMILY
         );
         assert_eq!(
             crate::theme::semibold_family_for(20.0),
+            crate::theme::SEMIBOLD_TEXT_FAMILY,
+            "subtitle1 20px 的 CJK 必须回落 regular（「设置」标题复报糊）"
+        );
+        assert_eq!(
+            crate::theme::semibold_family_for(24.0),
             crate::theme::SEMIBOLD_FAMILY
         );
     }
