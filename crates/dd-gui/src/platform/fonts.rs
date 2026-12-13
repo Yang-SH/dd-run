@@ -737,11 +737,17 @@ mod tests {
             "拉丁仍应保留 600：{text_family:?}"
         );
 
-        // 字号阈值（2026-12-13 由 16 上调至 21）：14 / 20 走小字号族，24 走 CJK bold 族
-        // （纯函数，不动全局 ready）。
+        // 字号阈值（2026-12-13 由 16 上调至 21）：14 / 16 / 20 走小字号族，24 走 CJK
+        // bold 族（纯函数，不动全局 ready）。16 一并回落是阈值的必然结果——要救 20px
+        // 就救不了 16px，详见 `SEMIBOLD_TEXT_FAMILY` 的注释。
         assert_eq!(
             crate::theme::semibold_family_for(14.0),
             crate::theme::SEMIBOLD_TEXT_FAMILY
+        );
+        assert_eq!(
+            crate::theme::semibold_family_for(16.0),
+            crate::theme::SEMIBOLD_TEXT_FAMILY,
+            "空态标题 16px 随阈值回落 regular（700 在 16px 同样并笔）"
         );
         assert_eq!(
             crate::theme::semibold_family_for(20.0),

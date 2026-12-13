@@ -103,9 +103,13 @@ pub const SEMIBOLD_FAMILY: &str = "semibold";
 /// [`SEMIBOLD_FAMILY`]（CJK bold）。
 ///
 /// **2026-12-13 阈值 16 → 21**：设置页标题「设置」（subtitle1 20px）用 700 时
-/// 「置」的多横并笔，用户复报「还是有点看不清楚」；20px 语义加粗全仓仅此一处，
-/// 上调阈值即只作用于它——subtitle1（20）及以下保留 regular，title2（24）以上
-/// 仍 bold。
+/// 「置」的多横并笔（内横间隙被灰度抗锯齿填实），用户复报「还是有点看不清楚」，
+/// 改由本族渲染（CJK regular、笔画 1px）。
+///
+/// 影响面就是「低于 21px 的全部 CJK 加粗」：20px 档两处（设置页标题、确认框标题）
+/// 回落到本族；16px 档（空态标题 16/600）也一并回落——v1.24 曾假设「16px 以上 700
+/// 仍清晰」，20px 的复报推翻了它，且阈值是单调的（`< T` 即 regular），要救 20px 就
+/// 不可能同时把 16px 留在 bold。CJK 的 bold 自此只留给 title2（24px）以上。
 pub const SEMIBOLD_TEXT_FAMILY: &str = "semibold-text";
 
 /// 语义加粗转 regular 的字号上限（不含）：低于此值 CJK 不加粗。
