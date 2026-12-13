@@ -748,6 +748,10 @@ pub struct PaletteApp {
     pub(crate) window: WindowState,
     /// A-06：上次系统 HC 轮询的 egui 时间（秒）；1Hz 节流。
     pub(crate) hc_poll_at: f64,
+    /// P2-4/N14：IME 是否处于**组词态**（跨帧）。egui 只给 `Ime` 事件、不给状态，
+    /// 故由 `handle_keys` 每帧归并 Preedit/Commit 维护；`Ctrl+数字` 等「组词中按
+    /// 修饰键」的帧里没有任何 Ime 事件，必须靠这个状态而不是单帧事件来守卫。
+    pub(crate) ime_composing: bool,
 }
 
 /// `DDRUN_LEGACY_HIDE` → 运行时回滚到旧 `Visible` 显隐路径（方案 §11）。
@@ -1036,6 +1040,7 @@ impl PaletteApp {
                 history_nav: None,
             },
             hc_poll_at: 0.0,
+            ime_composing: false,
         }
     }
 

@@ -201,6 +201,87 @@ mod tests {
         assert_eq!(app.view.stack.depth(), 2, "下一帧恢复正常激活");
     }
 
+    /// P2-4/N14（2026-12-13 真机实测）：组词中按 `Ctrl+1` 不得执行第一行。
+    /// 组词态必须**跨帧**持有——按下 `Ctrl+1` 的那一帧没有任何 Ime 事件，
+    /// 单帧判定会漏防（真机症状：微软拼音组词中点 Ctrl+1 直接跑了第一行）。
+    #[test]
+    fn n14_ctrl_digit_guarded_across_frames_while_ime_composing() {
+        let mut app = crate::test_support::make_app();
+        let item = crate::test_support::item_with(
+            "com.example.a",
+            dd_protocol::model::CommandRef::Page {
+                page_id: "sub".to_string(),
+            },
+        );
+        *app.view.stack.root_mut() = crate::navigation::PageState::root(vec![item]);
+        app.view.stack.current_mut().list.move_down();
+        let ctx = crate::test_support::ctx();
+
+        // 帧 1：组词帧（Preedit 非空）。
+        ctx.input_mut(|i| {
+            i.events.push(egui::Event::Ime(egui::ImeEvent::Preedit {
+                text: "nihao".to_string(),
+                active_range_chars: None,
+            }));
+        });
+        app.handle_keys(&ctx);
+        assert!(app.ime_composing, "非空 Preedit 应置组词态");
+
+        // 帧 2：组词中按 Ctrl+1 —— 本帧没有 Ime 事件（这正是旧判定的盲区）。
+        ctx.input_mut(|i| i.events.clear());
+        press_ctrl_num1(&ctx);
+        app.handle_keys(&ctx);
+        assert_eq!(app.view.stack.depth(), 1, "组词中 Ctrl+1 不得激活第一行");
+        assert!(
+            key_num1_in_queue(&ctx),
+            "该键应留给 IME / 输入框，不被本层消费"
+        );
+
+        // 帧 3：上屏（Commit）→ 组词态结束。
+        ctx.input_mut(|i| {
+            i.events.clear();
+            i.events
+                .push(egui::Event::Ime(egui::ImeEvent::Commit("你好".to_string())));
+        });
+        app.handle_keys(&ctx);
+        assert!(!app.ime_composing, "Commit 应结束组词态");
+
+        // 帧 4：组词结束后 Ctrl+1 恢复正常激活（负例锚，防守卫永远为真）。
+        ctx.input_mut(|i| i.events.clear());
+        press_ctrl_num1(&ctx);
+        app.handle_keys(&ctx);
+        assert_eq!(app.view.stack.depth(), 2, "组词结束后 Ctrl+1 恢复激活");
+    }
+
+    /// headless 注入 Ctrl+Num1 按下事件。
+    fn press_ctrl_num1(ctx: &egui::Context) {
+        ctx.input_mut(|i| {
+            i.events.push(egui::Event::Key {
+                key: egui::Key::Num1,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::CTRL,
+            })
+        });
+    }
+
+    /// 该帧事件队列是否仍含未消费的 Num1 按下事件。
+    fn key_num1_in_queue(ctx: &egui::Context) -> bool {
+        ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key {
+                        key: egui::Key::Num1,
+                        pressed: true,
+                        ..
+                    }
+                )
+            })
+        })
+    }
+
     /// headless 注入 Enter 按下事件（同 `press_key`）。
     fn press_enter(ctx: &egui::Context) {
         ctx.input_mut(|i| {

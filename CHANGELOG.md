@@ -4,6 +4,7 @@
 
 ## [Unreleased]
 
+- **组词中 Ctrl+1 直接执行第一行（2026-12-13 真机实测）**：P2-4 的 N14 腿此前记为「无法进入真实 IME 组词态」，本轮在微软拼音下复现：组词中（候选窗打开、`ni'hao` preedit）按 `Ctrl+1`，面板直接执行了第一行并弹「无法计算」toast。根因是 IME 守卫只看**本帧**有无 `Event::Ime`——而按 Ctrl+1 的那一帧恰恰没有任何 Ime 事件，守卫形同虚设。修法：把组词态做成跨帧状态（`PaletteApp::ime_composing`，非空 `Preedit` 置真，`Commit` / 空 `Preedit` 置假），`Ctrl+1..9` 与 `Ctrl+Enter` 用它守卫；Enter 仍保留「同帧 Ime 事件」口径（上屏与 Enter 同帧到达，R-22 行为不变）。回归：新增 `n14_ctrl_digit_guarded_across_frames_while_ime_composing`（组词帧 → 无事件帧 Ctrl+1 不激活且不消费 → Commit 后恢复激活）；修复后用同一夹具复测，preedit 与候选窗保持、无激活、无 toast。P2-4 销项。**仅源码，未出包**。
 - **设置页标题「设置」看不清（2026-12-13 真机反馈：还是有点看不清楚）**：页标题按 Fluent subtitle1 用 20px 语义 600，但 Windows 没有雅黑 Semibold，CJK 的「600」实际落到 `msyhbd`（Bold 700）；「置」的多横在 20px/700/灰度抗锯齿下并笔（内横间隙被填实），4x 放大可见内横挤成实心。项目在 v1.24 已有「按字号分族」机制（低于阈值走 `semibold-text`：拉丁仍 600、CJK 回落 regular），当时阈值定在 16px 并注明「若后续仍嫌糊可上调」。本次把 `SEMIBOLD_CJK_MIN_PT` 上调到 **21.0**：subtitle1（20px）及以下 CJK 全部回落 regular，title2（24px）以上仍 bold。影响面为 20px 档两处——设置页标题与 `confirm.rs` 确认框标题；16px 空态标题（`states.rs` 16/600）也随之回落，这是单调阈值的必然结果（救 20px 就留不住 16px），v1.24 的「16px 以上 700 仍清晰」假设被本次复报推翻。实测同一窗口同位置截图，笔画由 2px 降为 1px、字腔打开；几何、字号、颜色、行高与字距均未动。回归：`small_semibold_keeps_cjk_regular` 的阈值断言改为 14/16/20 → `semibold-text`、24 → `semibold`（16 一点注明随阈值回落），并保留「小字号族不含 CJK bold、含 `cjk` 与 `segoe-sb`」三条族成员断言。**仅源码，未出包**。
 
 ## [0.4.4] - 2026-12-12
