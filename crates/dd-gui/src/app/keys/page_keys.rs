@@ -38,20 +38,42 @@ impl PaletteApp {
                 !settings_focus && i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab),
             )
         });
-        // R-22（2026-09-30）：IME 组词期回车守卫——组词中回车 = 「上屏」手势，
-        // 上屏 Commit 与 Enter 键事件常**同帧到达**；不设防会把选中项直接执行
-        // （危险命令有确认门，普通命令没有）。本帧收到过组词系事件（Preedit
-        // 组词中 / Commit 上屏）则跳过一次激活：该 Enter 已被上方消费（吞掉，
-        // 文本经 Commit 事件入框、与键事件无关），下一帧恢复正常。IME 开启但
-        // 非组词（英文直输）无 Ime 事件，不受影响。
-        let ime_composing = ctx.input(|i| {
-            i.events.iter().any(|e| {
-                matches!(
-                    e,
-                    egui::Event::Ime(egui::ImeEvent::Preedit { .. } | egui::ImeEvent::Commit(_))
-                )
-            })
+        // R-22（2026-09-30）+ P2-4/N14（2026-12-13）：IME 组词期守卫，两套口径合并。
+        // ①「组词中回车 = 上屏」：Commit 与 Enter 常**同帧到达**，本帧收到过组词系
+        //   事件（Preedit / Commit）就跳过一次激活——该 Enter 已被上方消费（吞掉），
+        //   文本经 Commit 事件入框；下一帧恢复。IME 开启但非组词（英文直输）无事件。
+        // ②「组词中 Ctrl+数字」：这类帧里**没有任何 Ime 事件**，单帧判定会漏防——
+        //   2026-12-13 真机实测（微软拼音组词中按 Ctrl+1）会直接执行第一行并弹
+        //   计算错误 toast。故组词态改为**跨帧状态**：Preedit（非空）置真，
+        //   Commit / 空 Preedit（IME 已收起）置假。
+        let (ime_event_frame, preedit_active, compose_ended) = ctx.input(|i| {
+            let mut event_frame = false;
+            let mut preedit_active = false;
+            let mut ended = false;
+            for e in &i.events {
+                if let egui::Event::Ime(ev) = e {
+                    event_frame = true;
+                    match ev {
+                        egui::ImeEvent::Preedit { text, .. } => {
+                            if text.is_empty() {
+                                ended = true;
+                            } else {
+                                preedit_active = true;
+                            }
+                        }
+                        egui::ImeEvent::Commit(_) => ended = true,
+                        _ => {}
+                    }
+                }
+            }
+            (event_frame, preedit_active, ended)
         });
+        if compose_ended {
+            self.ime_composing = false;
+        } else if preedit_active {
+            self.ime_composing = true;
+        }
+        let ime_composing = self.ime_composing || ime_event_frame;
         let enter = enter && !ime_composing;
         // 批次 4.0：Ctrl+, 打开设置（§6.1 快捷键；设置入口的键盘可达手段
         // ——Tab 保持列表导航语义不变，见 implementation.md 批次 4.0 决策）。

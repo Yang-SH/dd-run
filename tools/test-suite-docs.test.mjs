@@ -148,7 +148,7 @@ test("disabled System/Bookmarks and N15 are removed from current acceptance debt
   assert.doesNotMatch(currentTasks, /\*\*P2-3/);
   const conclusion = checklist.slice(0, checklist.indexOf("### 1.1 当前剩余任务总表"));
   assert.doesNotMatch(conclusion, /N3 Chrome[^\n]*条件保留/);
-  assert.match(conclusion, /13 条执行任务登记：P0 0 条、P1 9 条、P2 4 条/);
+  assert.match(conclusion, /12 条执行任务登记：P0 0 条、P1 9 条、P2 3 条/);
   assert.match(conclusion, /P2-13（SignPath 宿主签名接入）已于 2026-12-12 从 §3\.18 的另立待办补登入表/);
   assert.match(conclusion, /P2-3[^\n]*N15[^\n]*闭环/);
   const version = checklist.match(/\*\*版本\*\*：(v[\d.]+)/)?.[1];
@@ -259,16 +259,16 @@ test("current baseline, release version and P2-2 status stay synchronized", () =
   assert.match(v137, /P2-2 观测中断待重启/);
   assert.doesNotMatch(v137, /2026-11-30 通过持久会话重新开始/);
 
-  assert.match(index, /P2-2 已换轨真实 profile 采样/);
+  assert.match(index, /P2-2 真实 profile 采样停在 15 条/);
   assert.doesNotMatch(index, /P2-2 首日后观测进程退出且 PID 已复用/);
   assert.match(index, /当前开放项以清单 v1\.74 §1\.1 为准/);
   assert.match(index, /P2-5\/P2-6\/P2-8\/P2-11\/P2-12 已闭环/);
   assert.doesNotMatch(roadmap, /v1\.73 §1\.1/);
-  assert.match(roadmap, /v1\.82 §1\.1/);
-  assert.match(roadmap, /13 条执行任务登记（P0 0 \/ P1 9 \/ P2 4）/);
+  assert.match(roadmap, /v1\.83 §1\.1/);
+  assert.match(roadmap, /12 条执行任务登记（P0 0 \/ P1 9 \/ P2 3）/);
   assert.match(roadmap, /P2-13 SignPath 接入待申请与授权/);
   assert.doesNotMatch(roadmap, /14 条执行任务登记/);
-  assert.match(implementation, /清单 v1\.82/);
+  assert.match(implementation, /清单 v1\.83/);
   assert.doesNotMatch(roadmap, /发布说明签名复验/);
   assert.match(walkthrough, /当前未闭环项以清单 v1\.74 §1\.1 为准/);
   assert.match(implementationPlan, /当前未闭环口径以清单 v1\.74 §1\.1 为准/);
