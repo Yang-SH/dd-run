@@ -424,5 +424,5 @@
 > 门禁：`cargo test --workspace` **全绿（16 ignored）**（含 3 条性能测试）；fmt / clippy / docscan 全绿。
 
 > **边车回收/重启的刷新保证（v3.18 修复）**：缓存命中时主动发一次 `items_changed(files.results)`；即使首个查询因加载竞态先返回 `Building`，页面也会在缓存就绪后自动重拉，无需用户重新输入。冷启动时通知器尚未安装则为空操作，无副作用。
-| v3.22 | 2026-12-13 | **提升(UIPI) 格降级**：该格验收价值是「回落可观测」而非「直连可达」，改按「不承诺直连、以 s.exe 回落承接」，不再列入待测；A-33-08 余 Everything 1.5 与 1.5 命名实例两格，§1/[§5（归档）](./archive/search-file-history-2026-12-14.md)/[§7.4（归档）](./archive/search-file-history-2026-12-14.md) 同步 |
+| v3.22 | 2026-12-13 | **提升(UIPI) 格降级**：该格验收价值是「回落可观测」而非「直连可达」，改按「不承诺直连、以 `es.exe` 回落承接」，不再列入待测；A-33-08 余 Everything 1.5 与 1.5 命名实例两格，§1/[§5（归档）](./archive/search-file-history-2026-12-14.md)/[§7.4（归档）](./archive/search-file-history-2026-12-14.md) 同步 |
 | v3.23 | 2026-12-13 | **A-33-08 按范围结项（不测其余环境）**：维护者关闭该矩阵余格，仅保留 Win11 × Everything 1.4 默认实例 × 非提升的实测结论；1.5 / 命名实例 / Win10 / 提升(UIPI) 不作覆盖承诺，统一靠回落承接；§1 / [§5（归档）](./archive/search-file-history-2026-12-14.md) / [§7.4（归档）](./archive/search-file-history-2026-12-14.md) 口径同步，矩阵退出待测 |
