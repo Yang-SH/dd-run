@@ -81,7 +81,7 @@
 
 ### 4.3 研究底稿
 
-[`ALTRun文件搜索技术报告.md`](./archive/ALTRun文件搜索技术报告.md) · [`cloak-launcher-2026-12-07.md`](./archive/cloak-launcher-2026-12-07.md) · [`implementation-history-2026-12-14.md`](./archive/implementation-history-2026-12-14.md)（里程碑/沿革/测试台账，从 `implementation.md` 迁出）
+[`ALTRun文件搜索技术报告.md`](./archive/ALTRun文件搜索技术报告.md) · [`cloak-launcher-2026-12-07.md`](./archive/cloak-launcher-2026-12-07.md) · [`search-file-history-2026-12-14.md`](./archive/search-file-history-2026-12-14.md)（文件搜索 §5/§7.1–7.5/§8/§9/§10.3–10.7 的历史计划与实测，从 `search-file.md` 迁出） · [`implementation-history-2026-12-14.md`](./archive/implementation-history-2026-12-14.md)（里程碑/沿革/测试台账，从 `implementation.md` 迁出）
 
 ### 4.4 里程碑记录
 

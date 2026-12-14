@@ -169,9 +169,16 @@ for (const [k, v] of Object.entries(links).sort()) report += `${k.padEnd(44)} ->
 writeFileSync(join(ROOT, ".doclinks.txt"), report);
 
 const fail = broken.length + drifts.length + refBad.length + anchorBad.length;
+// INDEX 已不再登记行数（行数会漂移且对读者无意义），此列全由工具派生。
+// 0 行时显式说"n/a"，别让"OK"伪装成一道门。
+const countsLabel = drifts.length
+  ? `DRIFT ${drifts.length}`
+  : checked === 0
+    ? "n/a（INDEX 无行数列）"
+    : `OK (${checked} rows)`;
 console.log(
   `links: ${broken.length ? `BROKEN ${broken.length}` : "OK (0 broken)"}  |  ` +
-    `index counts: ${drifts.length ? `DRIFT ${drifts.length}` : `OK (${checked} rows)`}  |  ` +
+    `index counts: ${countsLabel}  |  ` +
     `referenced paths: ${refBad.length ? `MISSING ${refBad.length}` : `OK (${refChecked} unique)`}  |  ` +
     `line anchors: ${anchorBad.length ? `FAIL ${anchorBad.length}` : `OK (${anchorChecked} docs, 0 anchors)`}` +
     (WRITE_INDEX && autoFixed.length ? `  |  auto-fixed: ${autoFixed.length}（${autoFixed.join("; ")}）` : ""),

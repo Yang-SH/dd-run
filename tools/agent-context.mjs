@@ -32,10 +32,7 @@ const jsonFlag = process.argv.indexOf("--json");
 const JSON_OUT = jsonFlag > 0 ? process.argv[jsonFlag + 1] : null;
 
 /** 单文档体积例外（理由 + 复核期限）。空表即“无例外”。 */
-const ALLOW = new Map([
-  // 权威技术口径，内容不可合并；拆分（§11 索引/§8 沿革外移）另立批次。
-  ["docs/search-file.md", { kb: 128, why: "文件搜索权威口径（单一来源）", until: "2027-03-31" }],
-]);
+const ALLOW = new Map();
 const BUDGET_KB = 60;
 const ROOT_SET = ["AGENTS.md", "README.md", "CONTRIBUTING.md"];
 const ROOT_SET_KB = 36;
