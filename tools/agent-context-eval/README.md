@@ -28,3 +28,6 @@ node tools/agent-context-eval/run.mjs oracle --task T2 --condition A
 - **探针只认命令与文本事实**：`cargo test`、路径存在、diff 是否为空、`#[test]` 数是否低于基线。语义质量（根因、最小改动）留给盲评裁判看 `blind.diff`，本骨架不假装能自动判。
 - **缺格不插值**：`report` 在任一条件不足 3 次时输出 `incomplete`，不基于部分数据给结论。
 - **先验天花板**：改探针后先跑 `oracle`，10/10 才说明红是「没做对」而不是「探针不可能」。两份参考解见 `oracle.mjs`。
+
+- **骨架自身有回归**：
+ode --test tools/agent-context-eval.test.mjs（5 条）。改探针后跑它——权重和不等于 10、新增任务漏写参考解、锚点失配都会红。
