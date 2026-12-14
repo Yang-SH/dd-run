@@ -13,8 +13,13 @@
         "macos": "stable"
       },
       "exitCodeMap": { "0": "PASS", "1": "FAIL", "2": "BLOCKED", "101": "FAIL" },
-      "legacyRefs": ["Build (workspace, all targets)", "Format check", "Clippy (-D warnings)", "Docs consistency (docscan)"],
+      "legacyRefs": ["Build (workspace, all targets)", "Format check", "Clippy (-D warnings)", "Docs consistency (docscan)", "Agent context budget (agent-context)"],
       "commands": [
+        {
+          "id": "preflight",
+          "program": "node",
+          "args": ["tools/preflight.mjs"]
+        },
         {
           "id": "build",
           "program": "cargo",
@@ -41,6 +46,11 @@
           "program": "node",
           "args": ["tools/docscan.mjs"],
           "platforms": ["windows"]
+        },
+        {
+          "id": "agent-context",
+          "program": "node",
+          "args": ["tools/agent-context.mjs", "check"]
         }
       ]
     },

@@ -32,7 +32,7 @@
 - **设置页**（`Ctrl+,` 打开）：外观（亮暗主题、Mica/Acrylic 材质）、常规（开机自启、自定义全局热键——默认 `Alt+Space`）、搜索引擎管理（预设 + 自定义 `{q}` 模板引擎）、扩展管理（按扩展启停）。
 - **多语言**：面板 UI 跟随系统显示语言。
 - **快且隔离**：内置扩展常驻就绪（进程内化，无启动开销）；第三方与文件搜索 sidecar 经 frozen / stub / LRU 懒加载；文件搜索 sidecar 以独立进程运行，其崩溃不影响宿主。
-- **便携分发**：`dist/dd-run-0.4.4.exe`（**9,826,816 B**，`v0.4.4` CI 构建；便携 zip 4,962,271 B；`strip = "symbols"`）是单文件，宿主与 5 个已启用内置扩展进程内化打包（M9 起不再内嵌 exe）。文件搜索扩展以 sidecar 形态随 `dist/extensions.d/` 携带，宿主自动扫描可执行文件同目录。无安装器：解压发版 zip 即用。macOS / Linux 另有免安装 `tar.gz`（单二进制 + 运行时依赖 README；文件搜索按设计缺席）。
+- **便携分发**：`dist/dd-run-<ver>.exe` 是单文件，宿主与 5 个已启用内置扩展进程内化打包（M9 起不再内嵌 exe），`strip = "symbols"`。文件搜索扩展以 sidecar 形态随 `dist/extensions.d/` 携带，宿主自动扫描可执行文件同目录。无安装器：解压发版 zip 即用。macOS / Linux 另有免安装 `tar.gz`（单二进制 + 运行时依赖 README；文件搜索按设计缺席）。体积与哈希以 GitHub Releases 为准，不写在本文件里。
 - **用户数据集中一处**：数据目录内存放 `config.json`（设置）、`usage.json`（使用频次，可在设置页重置）、`extensions.d/`、`cache/`、`logs/`（运行日志 + panic 取证）——Windows 为 `%APPDATA%\dd-run`，macOS 为 `~/Library/Application Support/dd-run`，Linux 为 `$XDG_CONFIG_HOME/dd-run`（缺省 `~/.config/dd-run`）。设置页可打开日志目录、导出诊断报告（单 JSON）。
 
 ## 目标与非目标
@@ -60,11 +60,11 @@
 
 | 项 | 说明 |
 |---|---|
-| 入口产物 | `dist/dd-run-0.4.4.exe`（Windows，**9,826,816 B**——`v0.4.4` CI 构建，位于便携 zip（4,962,271 B）内；版本随 workspace `Cargo.toml` 升） |
+| 入口产物 | `dist/dd-run-<ver>.exe`（Windows，CI 构建；版本随 workspace `Cargo.toml`）+ Releases 上的便携 zip |
 | 非 Windows 包（O6） | `dist/dd-run-<ver>-linux-<arch>.tar.gz` / `dist/dd-run-<ver>-macos-<arch>.tar.gz`：单二进制 `dd-run` + `README-dist.txt`（运行时系统库清单 / 数据目录 / 使用说明）。文件搜索 sidecar 为 Windows 专属不随包；这些包无签名面。运行需系统字体（中文需 CJK 字体，如 `fonts-noto-cjk`） |
 | 打包方式（M9） | 5 个已启用内置扩展进程内化编译：宿主直接驱动 `dd_ext::serve_line`，不再内嵌任何扩展 exe；`dd-gui/build.rs` 内嵌空表，`assets/embed/` 为遗留临时目录，已 gitignore |
 | Sidecar | 文件搜索扩展（`dd-ext-search.exe` + `com.ddrun.filesearch.json`）随 `dist/extensions.d/` 携带；宿主扫描可执行文件同目录的 `extensions.d/`（批次 7.5），zip 解压即用——优先级：用户数据目录 > sidecar > 内置 |
-| 宿主签名 | **未做 Authenticode 签名**（2026-12-13 核对 SignPath Foundation 的 OSS 资助计划：其申请必填「使用度/受信任」证据，本仓尚无，故不申请；见 [code-signing-evaluation §5.7](./docs/code-signing-evaluation-2026-11-22.md)）。首次运行 Windows 会显示 UAC「未知发布者」，被 SmartScreen 拦截时点「更多信息 → 仍要运行」即可；产物哈希 + `SHA256SUMS` + build provenance + 扩展 `.sig` 均不受影响 |
+| 宿主签名 | **未做 Authenticode 签名**（2026-12-13 核对 SignPath Foundation 的 OSS 资助计划：其申请必填「使用度/受信任」证据，本仓尚无，故不申请；见 [code-signing-evaluation §5.7](./docs/archive/code-signing-evaluation-2026-11-22.md)）。首次运行 Windows 会显示 UAC「未知发布者」，被 SmartScreen 拦截时点「更多信息 → 仍要运行」即可；产物哈希 + `SHA256SUMS` + build provenance + 扩展 `.sig` 均不受影响 |
 | 入口命名 | `dd-run-<ver>.exe` = 分发宿主（构建产物为 `dd-run.exe`，归集时复制为版本化文件名；crate 名仍 `dd-gui`）；M0 CLI 改名 `dd-run-cli.exe`（保留自检能力、让出产物名） |
 | 一键出包 | `bash tools/package.sh`——按平台分支：Windows 使用 `+stable-x86_64-pc-windows-gnu` 工具链（先 build `dd-ext` → build `dd-gui --bin dd-run` → 单文件产物与 sidecar 归集到 `dist/`；裸 `cargo` 在 MSVC 下会找不到 `std`）；Linux/macOS 以显式 `--target` 宿主三元组构建（§5.7 去 pin 后与宿主默认一致，保留为显式声明）并打 `tar.gz` |
 | 发版自动化 | tag 推送 → `.github/workflows/release.yml`：三平台 job 构建、attest 并上传候选；publish job 校验产物、生成 SHA256SUMS，先以 draft 上传全部资产，待所有平台成功后统一发布 |
@@ -78,7 +78,7 @@
 | 文档 | 内容 | 读者 |
 |---|---|---|
 | [`cmdpal-platform-agnostic-design.md`](./cmdpal-platform-agnostic-design.md) | **设计参考（上游来源）**：CmdPal 的 UI 模型、扩展契约、宿主模型、内置扩展清单、Rust 参照实现、验收标准 A1–A12 | 想理解"为什么这样设计" |
-| [`cmdpal-ui-mockups.html`](./docs/archive/cmdpal-ui-mockups.html) | **交互设计稿**（v4.18）：亮暗双主题组件库——根视图 / 搜索 / 列表与详情页 / 设置卡片 / 上下文菜单 / Dialog / Toast / Loading 骨架，可键盘走查；v4.18 回同步**文件搜索 `Ctrl+F` 直达 / 面板键位总表（§6.5）/ Shell 真实图标 / placeholder 文案**（决策 D39–D41、验收 I 组）。行为型批次 v4.14–v4.17a **未入稿**（无视觉规格变更，见 `docs/implementation.md` §7） | 想看界面长什么样 |
+| [`cmdpal-ui-mockups.html`](./docs/archive/cmdpal-ui-mockups.html) | **交互设计稿**（v4.18）：亮暗双主题组件库——根视图 / 搜索 / 列表与详情页 / 设置卡片 / 上下文菜单 / Dialog / Toast / Loading 骨架，可键盘走查；v4.18 回同步**文件搜索 `Ctrl+F` 直达 / 面板键位总表（§6.5）/ Shell 真实图标 / placeholder 文案**（决策 D39–D41、验收 I 组）。行为型批次 v4.14–v4.17a **未入稿**（无视觉规格变更，见 `docs/archive/implementation-history-2026-12-14.md` §沿革） | 想看界面长什么样 |
 | [`docs/implementation.md`](./docs/implementation.md) | **实施方案**：里程碑 M0–M9、ADR 决策记录、A1–A12 验收映射、当前进度与遗留项台账 | 要动手写代码 |
 | [`docs/protocol.md`](./docs/protocol.md) | **dd-run Extension Protocol v1.0**：NDJSON 成帧、JSON-RPC 信封、方法、错误码、生命周期状态机、超时与崩溃恢复 | 写宿主或写扩展 |
 | [`docs/manifest-schema.md`](./docs/manifest-schema.md) | **扩展清单 schema**：字段表、三平台配置目录、最小可拷贝示例 | 写扩展 |
@@ -105,7 +105,7 @@
 
 - 本项目的设计文档大量**提炼、改写自** [`microsoft/PowerToys`](https://github.com/microsoft/PowerToys) 仓库中 CmdPal 模块的官方文档（README / SDK Spec / UI 解剖 / 设计原则 / Gallery 说明），出处逐条列于设计文档 §11。
 - **核验基准**：设计文档与规范中对上游事实的引用，均以 `microsoft/PowerToys` tag **v0.101.2362.0**（2026-09-01 核验）为准；上游仍处 preview，可能演进（见设计文档 §11 与 implementation.md R6）。
-- PowerToys 采用 **MIT License**；`dd-run` 自身同样采用 **MIT License**（根 `LICENSE` + 各 crate `license = "MIT"`）。引用边界复核为遗留项 L6（见 implementation.md §6.1）。
+- PowerToys 采用 **MIT License**；`dd-run` 自身同样采用 **MIT License**（根 `LICENSE` + 各 crate `license = "MIT"`）。引用边界复核为遗留项 L6（见 [`implementation.md`](./docs/implementation.md) §5 风险表）。
 - `dd-run` 不含任何 PowerToys 源码；所有 Rust 代码为独立实现。
 
 ## 下一步

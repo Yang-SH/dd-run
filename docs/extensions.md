@@ -296,7 +296,7 @@ GUI :  python hello.py   ✗ 'python' 不是内部或外部命令
 
 > **兜底为什么绕开 `get_command`**：兜底模板（下一条）**不在**顶层命令表里，
 > 而协议 §6.4 规定 `get_command` 只查顶层命令。宿主知道这一点，对兜底项**跳过**
-> 该校验直接执行——这是 dd-run 侧修掉的一个真实缺陷（`implementation.md` §6.1 L5）。
+> 该校验直接执行——这是 dd-run 侧修掉的一个真实缺陷（遗留项 L5，见 [`archive/implementation-history-2026-12-14.md`](./archive/implementation-history-2026-12-14.md)）。
 > 你不需要为兜底 id 实现 `get_command`。
 
 ### 5.3 `fallback_commands`（"搜不到东西"时出场）

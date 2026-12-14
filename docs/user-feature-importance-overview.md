@@ -1,7 +1,7 @@
 # dd-run 功能总览（按重要性）
 
 > **状态**：生效中 ｜ **版本**：v1.5 ｜ **最后更新**：2026-12-13
-> **关联**：[README.zh-CN.md](../README.zh-CN.md) · [文件搜索用户指南](./search.md) · [设置与个性化方案](./settings-personalization-plan.md) · [扩展开发指南](./extensions.md)
+> **关联**：[README.zh-CN.md](../README.zh-CN.md) · [文件搜索用户指南](./search.md) · [设置与个性化方案](./archive/settings-personalization-plan.md) · [扩展开发指南](./extensions.md)
 
 ---
 
@@ -314,12 +314,12 @@ Windows 是主力支持平台；macOS / Linux 为免安装预览版，不能把�
 | 主题 | 权威实现/文档 |
 |---|---|
 | 产品概览 | [README.zh-CN.md](../README.zh-CN.md) |
-| 当前功能增量背景 | [ALTRun 对照优化方案](./altrun-对照优化方案-2026-11-21.md) |
-| 设置与个性化 | [设置与个性化方案](./settings-personalization-plan.md) |
+| 当前功能增量背景 | [ALTRun 对照优化方案](./archive/altrun-对照优化方案-2026-11-21.md) |
+| 设置与个性化 | [设置与个性化方案](./archive/settings-personalization-plan.md) |
 | 文件搜索 | [用户指南](./search.md) · [技术方案](./search-file.md) |
 | 扩展协议与开发 | [扩展开发指南](./extensions.md) · [协议](./protocol.md) · [清单 schema](./manifest-schema.md) |
-| 安全交互 | [安全审计与修复记录](./security-audit-2026-09-23.md) |
-| 平台与遗留验收 | [未完善事项清单](./未完善事项清单-2026-10-25.md) |
+| 安全交互 | [安全审计与修复记录](./archive/security-audit-2026-09-23.md) |
+| 平台与遗留验收 | [未完善事项清单](./archive/未完善事项清单-2026-10-25.md) |
 | 功能实现取证 | `crates/dd-gui/src/`、`crates/dd-ext/src/builtins/`、`crates/dd-ext/src/bin/search.rs`、`crates/dd-host/src/` |
 
 ---
