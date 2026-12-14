@@ -1,252 +1,98 @@
 # dd-run 文档索引
 
-> **状态**：生效中 ｜ **版本**：v1.144 ｜ **最后更新**：2026-12-13
-> **用途**：全部文档的**唯一导航入口**——按模块分组、标注状态与读者，并定义文档格式规约。
-> **关联**：（本文即导航入口——全部文档见 §3 清单并回链本文）
+> **状态**：生效中 ｜ **版本**：v2.0 ｜ **最后更新**：2026-12-14
+> **用途**：**活跃文档**的唯一导航。这里只放"现在仍要照着做/验收"的东西；已落地方案、时点报告与历史台账见 §4 归档，不再占用上下文。
+> **纪律**：文档里不写测试计数、发版字节数、行数与 SHA（`node tools/agent-context.mjs check` 拒绝）；这类事实以 CI 产物、Release 与 `CHANGELOG.md` 为准。
 
 ---
 
-## 1. 怎么用这份索引
+## 1. 按目的选路径
 
-| 你的目的 | 阅读路径 |
+| 目的 | 路径 |
 |---|---|
-| **写一个扩展** | [`extensions.md`](./extensions.md)（路径）→ [`protocol.md`](./protocol.md)（规范）→ [`manifest-schema.md`](./manifest-schema.md)（清单） |
-| **了解项目现状 / 使用软件** | [`user-feature-importance-overview.md`](./user-feature-importance-overview.md)（按重要性排列的功能总览）→ [`implementation.md`](./implementation.md) §里程碑状态总表 |
-| **接手维护代码** | [`cmdpal-platform-agnostic-design.md`](../cmdpal-platform-agnostic-design.md)（抽象模型与验收 A1–A12）→ [`implementation.md`](./implementation.md)（ADR 与遗留台账）→ 各 [`mX-record.md`](./archive/m0-record.md)（过程与踩坑） |
-| **排查文件搜索问题** | [`search.md`](./search.md)（用户视角）→ [`search-file.md`](./search-file.md)（权威技术口径）→ [`search-file-p2-acceptance-2026-09-15.md`](./search-file-p2-acceptance-2026-09-15.md)（真机验收结论） |
-| **理解某个设计为什么这样做** | 先查 [`implementation.md`](./implementation.md) §4 ADR-1~ADR-4，再查设计文档对应章节 |
-| **改协议 / 改清单格式** | [`protocol.md`](./protocol.md) §13（演进规则）→ [`manifest-schema.md`](./manifest-schema.md) §9，**两者均为冻结契约，改动须走版本协商** |
-| **做安全加固 / 排查注入类缺陷** | [`security-audit-2026-09-23.md`](./security-audit-2026-09-23.md)（§1 结论总表 → §2.3 信任边界 → §3–§5 逐项修复 → §7 批次与验收） |
+| **写扩展** | [`extensions.md`](./extensions.md) → [`protocol.md`](./protocol.md)（冻结契约）→ [`manifest-schema.md`](./manifest-schema.md)（冻结契约） |
+| **改宿主/协议** | [`protocol.md`](./protocol.md) §13 演进规则 + `crates/dd-protocol/tests/` 契约测试（文档与代码的一致性由测试锁） |
+| **了解当前实现** | [`implementation.md`](./implementation.md)（范围 · 验收映射 · ADR · 风险）→ [`user-feature-importance-overview.md`](./user-feature-importance-overview.md) |
+| **跑测试** | [`testing.md`](./testing.md)（由 `tests/suite.json` 生成，勿手改） |
+| **文件搜索** | [`search.md`](./search.md)（用户）→ [`search-file.md`](./search-file.md)（技术口径） |
+| **平台抽象模型** | [`../cmdpal-platform-agnostic-design.md`](../cmdpal-platform-agnostic-design.md)（A1–A12 定义源） |
 
----
-
-## 2. 文档地图
-
-```mermaid
-flowchart TD
-    README["README 系列<br/>仓库入口"] --> OVERVIEW
-    OVERVIEW["user-feature-importance-overview.md<br/>用户可见功能 · 重要性总览"] --> IMPL
-    IMPL["implementation.md<br/>实施主线 · 里程碑 · ADR"]
-    DESIGN["cmdpal-platform-agnostic-design.md<br/>平台无关设计 · 验收 A1–A12"] --> IMPL
-    IMPL --> REC["archive/ 里程碑记录<br/>m0–m4 / m9（历史证据）"]
-
-    PROTO["protocol.md<br/>扩展协议 v1.0（冻结）"] --- MANIFEST["manifest-schema.md<br/>清单 schema v1.0（冻结）"]
-    MANIFEST --> EXT["extensions.md<br/>扩展开发指南"]
-    PROTO --> EXT
-
-    PLAN["专题方案<br/>search-file / refactor / structure / apps / memory / icons / optimization / settings / future-features / stability-usability-security / altrun / hotkey-alt-space / roadmap"] --> IMPL
-    REVIEW["archive/ 时点性核查与评审<br/>doc-audit-0913 / doc-code-diff / plan-review 等"] --> PLAN
-    FIX["dd-run-修复实施方案.md<br/>F1–F12 修复判据与验收"] --> PLAN
-    REV3["dd-run-代码严审报告.md<br/>第三轮严审（v2 · 已归档）"] --> FIX
-    AUDIT["security-audit-2026-09-23.md<br/>安全审计与修复方案"] --> IMPL
-    AUDIT -.-> PROTO
-    USERDOC["search.md<br/>用户文档"] --> PLAN
-    ARCHIVE["archive/ 历史蓝本<br/>search-file-update"] --> PLAN
-```
-
----
-
-## 3. 全量文档清单
+## 2. 活跃文档清单
 
 ### A. 规范契约（冻结，硬契约）
 
-改动须走版本协商；**不得为一处方便而破坏既有语义**。
+| 文档 | 状态 | 读者 | 职责 |
+|---|---|---|---|
+| [`protocol.md`](./protocol.md) | 已冻结 | 宿主与扩展作者 | JSON-RPC over NDJSON 成帧、方法总览、生命周期、8 种执行结果、错误码、超时；方法名与代码常量由 `dd-protocol/tests/consistency.rs` 对齐 |
+| [`manifest-schema.md`](./manifest-schema.md) | 已冻结 | 扩展作者 | 清单字段、扫描目录、路径展开、校验规则、内置注册、分发签名；字段与 `dd-host` 反序列化由测试对齐 |
 
-| 文档 | 状态 | 版本 | 行数 | 读者 | 职责 |
-|---|---|---|---|---|---|
-| [`protocol.md`](./protocol.md) | 已冻结 | v1.0 | 788 | 宿主与扩展作者 | 进程间通信：JSON-RPC over NDJSON、生命周期、8 种执行结果、错误码、超时；**§7.4 含宿主对 `host/open_url` 的执行策略注（实现侧，非契约）** |
-| [`manifest-schema.md`](./manifest-schema.md) | 已冻结（v1.0 清单字节不动；§11 分发签名为扫描层契约） | v1.0 | 181 | 扩展作者 | 扩展发现：清单字段、扫描目录、路径展开、9 条校验规则、内置注册、**§11 分发签名（O14）**；§9 演进规则与 §10 内置注册编号唯一 |
+### B. 设计与实施
 
-### B. 设计与实施（主线）
-
-| 文档 | 状态 | 版本 | 行数 | 读者 | 职责 |
-|---|---|---|---|---|---|
-| [`../cmdpal-platform-agnostic-design.md`](../cmdpal-platform-agnostic-design.md) | 生效中 | v1.1 | 547 | 设计者与维护者 | 平台无关抽象模型、页面/扩展/宿主模型、上下游对照、**验收项 A1–A12 的定义源**；现行内置范围、v0.3.0、三平台预览与 `Alt+Space` 口径已同步 |
-| [`implementation.md`](./implementation.md) | 生效中 | v0.1.113 | 1418 | 维护者 | 实施主线：里程碑状态总表、目标与范围、ADR-1~4、验收映射（含 §3.1 测试基线台账 919/0/16（含 3 条 ignored 性能测试） + System/Bookmarks 停用收口 + N15 Shell 通知/签名门性能闭环 + P2-11 frecency 观测埋点 + P2-2 七日观测与汇总工具 + bench 判定腿记档[虚拟化关闭] + §3.1.1 内存基线台账 V-13）、遗留台账（L11 审计 11/11 销项）、实施沿革（波次①② push + CI 攻坚 R1–R10 全绿恢复 + fuzz 七夜时钟起算 + 金图正典迁移 + 白帧疾病修复闭环[MPO 禁用] + 波次④解锁 + 白帧 11-02 复发记档[修复失效再确认、机制未知——hiberboot 初判经引导类型直接证据否证 + 解锁前提撤回] + **2026-11-21 ALTRun 对照方案波次一落地[N7/N9/N13/N15/N10/O15，691 台账] + 波次二前五项落地[N6/N8/N14/N19/N21，706 台账] + 真机腿走查与修复批[708 台账] + 2026-11-22 波次二收口批全项落地[O17 更新下载校验 715 + N11 空查询首屏 722 + N20 搜索历史 725 + N14 `?` 速查页 726] + 加固点批 B-①~⑤ 落地[728/733 台账] + 批次 C N12 文件搜索目录导航落地[735 台账，search-file.md v3.14 文档先行] + **批次 D 四项落地[N17 命令热键 738 / N16 窗口切换器 740（第 7 内置）/ N18 文本片段 743 / O16 签名评估记档]** + 加固⑤ `section` 机检 id 口径修复 + **N12 宿主键位 id 修正（真机抓出）[745 台账]** + **审计修复批[N15/Ctrl+Backspace/O15，758 台账] + N14 `?` 输入消费修复[763 台账] + N15 跨平台与完成窗口修复[766 台账] + Windows Release 工具链钉扎修复[Node 4/4，CI 已通过] + **P0/P1 收口批[P0-1/P0-2/P1-1/P1-15 销项，run 45738965580 全绿]** + **P1-2 三平台候选、P1-3 A10、P1-4 A12、P1-5 A13 与 P1-6 A14 闭环[run 45788821936 provenance/哈希/真钥验签/冒烟通过；A10 导入往返、A12 真实 IME、A13 备份环挤出与 A14 备份恢复通过]** + **P2-7 速查页键表与 CI 正典金图闭环[Rust 791/0/8]**）＋ **2026-12-12 开放项回写（清单 v1.80：剩余 12 条、P2-10 与 P2-1 销项、P2-2 采样进度）** |
-| [`dd-run-改进分析.md`](./dd-run-改进分析.md) | 生效中（基线 `ff7817f`） | v1.0 | 376 | 维护者 | **全仓改进分析（P2 系列批次源头，2026-10-24 拉取基线）**：A1–A12 体检与证据清单（每项附文件 + 符号锚；行号锚 2026-10-31 随 docscan 二阶段治理为符号锚）→ 衍生批次（P2-5.x 脚手架 / frecency / 使用数据卡等）落地记录在 [`implementation.md`](./implementation.md) 沿革；曾漏登 INDEX（2026-10-31 docscan 二阶段顺带补登） |
+| 文档 | 状态 | 读者 | 职责 |
+|---|---|---|---|
+| [`implementation.md`](./implementation.md) | 生效中 | 维护者 | 目标与范围、A1–A12 验收映射、ADR-1~4、风险表。里程碑过程已迁至归档 |
+| [`user-feature-importance-overview.md`](./user-feature-importance-overview.md) | 生效中 | 用户与维护者 | 用户可见功能按重要性排序；含停用能力与恢复条件 |
 
 ### C. 开发指南与用户文档
 
-| 文档 | 状态 | 版本 | 行数 | 读者 | 职责 |
-|---|---|---|---|---|---|
-| [`user-feature-importance-overview.md`](./user-feature-importance-overview.md) | 生效中 | v1.4 | 335 | 最终用户与维护者 | **全部用户可见功能按重要性排列的总览**：核心路径 / 高频增强 / 设置与个性化 / 扩展 / 更新诊断 / 平台边界；书签与 Windows 快速命令/系统组均已停用，§8 登记保留代码、扫描拦截与恢复条件 |
-| [`extensions.md`](./extensions.md) | 生效中 | v1.0 | 518 | 扩展作者 | 从零写一个扩展：快速上手、三条铁律、三个 Windows 陷阱、方法实现顺序、`host/*` 与**宿主信任门禁（§6.1）**、自检表 |
-| [`testing.md`](./testing.md) | 生效中 | v1.2 | 85 | 维护者与贡献者 | 统一测试集使用指南：注册表、套件/视图、退出码、副作用门槛、产物与复现命令；由 `tests/suite.json` 生成 |
-| [`search.md`](./search.md) | 生效中 | v1.5 | 144 | 最终用户 | 文件搜索的准备事项（**Everything 推荐、`es.exe` 可选回落、无 Everything 时本地索引覆盖桌面/文档/下载**）、**三种进入方式（含 `Ctrl+F`）**、目录浏览（N12：目录路径逐级进退 / `Ctrl+Backspace` 回退 / `Right` 补全）、本地索引范围与 3 万条截断提示、动作、真实图标与回落说明、常见问题与排障 |
-
-### D. 专题方案
-
-实施记录与在途规划并存。已落地者保留作决策留痕，正文中的"计划时"表述已按实现校正；规划中者以状态列标注。
-
-| 文档 | 状态 | 行数 | 职责 |
+| 文档 | 状态 | 读者 | 职责 |
 |---|---|---|---|
-| [`search-file.md`](./search-file.md) | 生效中（v3.23） | 1252 | **文件搜索的权威技术口径**：双通道传输层、依赖与落地范围、两轮真机验收结论、图标分层异步与零依赖 PNG 编码器、`Ctrl+F` 直达、**目录导航（N12，v3.14）**、**本地索引回落（v3.18，§11：状态机 / 扫描范围 / 缓存格式 / `files.index_truncated` / 环境变量 / 测试矩阵）**、**索引范围四档（v3.19，§11.3 / §11.6：`INDEX_SCOPE` 与系统目录排除）**、感知指标采样收口；A-33-08 为 A-33 唯一红线，P2-6 特殊失败分支已于 2026-11-27 闭环；逐版本沿革见文内 §8 |
-| [`refactor-layering-plan.md`](./refactor-layering-plan.md) | 已落地 | 498 | `dd-gui` 业务代码 / UI 代码分层方案与切割表 |
-| [`apps-filtering-plan.md`](./apps-filtering-plan.md) | 已落地 | 130 | Apps 扩展垃圾项过滤（黑/白名单、UWP 豁免、去重键） |
-| [`memory-optimization-plan.md`](./memory-optimization-plan.md) | 已落地 | 130 | 运行时内存占用优化 M1–M4 与实测数据 |
-| [`icons-typography-plan.md`](./icons-typography-plan.md) | 已落地（I3 未做；G1 已落地；E1/E2 已达标；v1.4） | 199 | 图标与字体展示优化：列表密度三档、占位 glyph、token 化；**G1 = 文件结果改用 Shell 真实图标（§4.5）** |
-| [`optimization-plan.md`](./optimization-plan.md) | 生效中（O6/O7 真机腿已于 2026-12-13 关闭；O5-a 已落地；v1.18） | 391 | **项目可优化方案总览（O1–O8）**：体积、协议健壮性、方法名常量、可观测性、依赖治理、跨平台，含已证伪项与落地记录；O6 三平台产物与发布链已于 2026-10-11 收口 |
-| [`settings-personalization-plan.md`](./settings-personalization-plan.md) | 已落地（B1–B4 + T9/T11 落地，真机走查 2026-10-07 收口；T10 另行立项；v1.6 重置外观口径修订） | 282 | **设置 / 个性化 / 材料样式方案（参照 PowerToys CmdPal）**：材料注册表化 + Mica Alt 档 + 着色三模式 + 行为项 + 重置外观 + T9 背景图通道 + T11 搜索 Steam 游戏开关；含 CmdPal 取证与差距分析 |
-| [`settings-keys-typography-plan.md`](./settings-keys-typography-plan.md) | 已落地（**真机走查 V-1~V-7 收口——2026-10-07 用户批量确认**；v1.4：D42 compact 28·12 已被 Fluent 2 整改 32·14 取代） | 247 | **设置页「按键与交互」排版与控件字号统一方案（D42，v4.19 入稿）**：设置行块 36→40 / 行距 12 / 名-描 +2 全设置页统一（K1）、控件排印 compact 档 28·12 常量组收口（K2，部分修订 D34 ③④）、下拉宽度自适应 `clamp(180, 260)` 纯函数（K3）；含三关验证、V-1~V-7 校验标准与 v1.1 三处勘误 |
-| [`search-file-ctrl-f-icons-plan.md`](./search-file-ctrl-f-icons-plan.md) | 已落地（**E1 / E2 均已处置达标**；v1.4） | 290 | **文件搜索开启方式与图标方案**：`Ctrl+F` 直达（决策 D1-x）与 Shell 真实文件图标（决策 D2-x）的决策留痕；§11 = 落地记录与 A-CF/A-IC 实测（首抽 703.8 ms **已由分层异步修复为 0.32 ms**；sidecar 体积已由 E2 处置达标 → `search-file.md` §10.6） |
-| [`future-features-plan.md`](./future-features-plan.md) | 已落地（N1–N5 全部落地，N3 书签与 System 产品入口已于 2026-11-29 停用、实现保留；真机走查 2026-10-07 批量确认；v1.12） | 225 | **v0.1.1 后功能向增量规划**：立项判据「可行 × 无冲突」+ 编号空间核查 + 五提案（N1 自定义直达 / N2 内置扩展配置通道 / N3 浏览器书签搜索 / N4 LRU 容量可配置 / N5 设置导入导出），均零协议与清单改动 |
-| [`dd-run-修复实施方案.md`](./dd-run-修复实施方案.md) | 已落地（**F1–F11 全部闭环 2026-10-11**；F12 转 O14 承接并已发版） | 624 | **第三轮严审的修复设计与验收判据**：F1–F12 逐项给出影响面 / 冲突核查 / 批次顺序 / 可执行验收命令，附全局门禁与发布前检查单；F4 的 MSRV 声明值经实测修正为 1.95 |
-| [`o9-o14-optimization-plan.md`](./o9-o14-optimization-plan.md) | 已落地（O9–O14 全部收口；P0-2 已销项；v1.11） | 187 | **第三轮严审后优化方向规划（O9–O14）**：O9 确认门覆盖嵌套 shell / O10 = F4 落地跟踪 / O11 CI 与仓库卫生 / O12 巨型文件拆分 / O13 文档一致性机检 / O14 扩展签名；含冲突面核查矩阵与逐项验收 |
-| [`extension-signing-plan.md`](./extension-signing-plan.md) | 已落地（P0-2 与 P1-2 已销项；三平台 CI 候选、provenance 与真钥验签通过；v1.13） | 164 | **扩展签名立项与选型（O14 / F12 立项载体）**：ed25519 发行方公钥 + 清单旁挂 `.sig`（清单字节与 exe 双 SHA256 锚）+ 三态降级（通过免同意 / 失败 fail-closed / 无签名走同意流）；决策点 D1–D5 与三批次实施 |
-| [`user-session-walkthrough-checklist.md`](./user-session-walkthrough-checklist.md) | 已落地（本机腿 2026-10-07 收口；A10/A12/A13/A14 已于 2026-11-26 闭环；A19 可自动化腿于 2026-11-27 通过；2026-11-30 人工 UAC 复测后按降级判据销项；R-21/V-14/B2 于 2026-12-13 关闭（不测）；A20 片段导入往返闭环；A16 恢复重聚合与 P2-5 主链通过；v1.33） | 212 | **用户会话真机走查清单**：合成输入被本机安全软件过滤、物理键盘为唯一通路，集中承载无法自动化的腿；§7 使用隔离 APPDATA/指定 PID 的同代候选包命令，当前交付口径以清单 P1-2 为准 |
-| [`stability-usability-security-plan.md`](./stability-usability-security-plan.md) | 已落地（R1–R26 代码与可做真机腿收口；P1-15/P1-17 加固落地；余 R-21 / V-14；v1.28） | 486 | **S 审计闭环后新一轮加固（R 系列 26 项）**：稳定 R1–R9 + R25/R26、安全 R10–R14、可用 R15–R24；含量化验收口径 V-1~V-16、零冻结契约改动、四批实施顺序与不做清单 |
-| [`refactor-structure-2026-10-21.md`](./refactor-structure-2026-10-21.md) | 五批次（A–E）全部落地 + 冒烟余腿补齐（v1.15；白帧操作阻塞已解除，根因未知记录保留） | 343 | **代码结构整理方案（仅 dd-gui）**：实测体检（99 文件 / 45,251 非空行，dd-gui 占 58%）→ 问题清单 A 巨型单文件 / B 分层渗漏 / C 命名重叠 / D 别名 hack（lib 内 135 处 `dd_gui::` 自引用）→ 五批次纯搬运清单（`platform` / `aggregator` / `theme` 目录化 + 命名消歧 + 别名清理）与验收判据；§10 记批次 A 实测（627 passed、体积零漂移、行守恒）与自动化真机冒烟（含热键取值 / Job 连带杀进程 / DPI 虚拟化三个方法论坑）+ **批次 B 实测（§10.4，2026-10-30：aggregator 目录化六文件，rename 50% + multiset 零代码增删 + 679 守恒 + release +512 B 符号量级）+ 批次 C 实测（§10.5，2026-10-30：theme 目录化根文件 + 四子模块，body 逐字节切片一致 + 4 项 pub(super) + 679 守恒 + release 零漂移）+ 批次 D 实测（§10.6，2026-10-31：三组命名消歧重命名，SHA256 零字节 + rename 96%/100%/100% + 679 守恒 + release 零漂移；真机冒烟受阻记档——环境级 OpenGL 呈现问题 A/B 已证与批次无关）+ 批次 E 实测（§10.7，2026-10-31：lib 内 dd_gui:: 清零 257 处/46 文件 + extern 删除，bin 12 处不动，验收 grep = 0，679 守恒 + release 零漂移；五批次全部落地，§1 目标实测 8→6 记档）**；§10.6 附录（2026-11-01：呈现环境诊断深查——三栈全白帧、wgpu 同白推翻 OpenGL 专属归因，MPO 升首嫌；wgpu 谜底 = 旧产物位/dev-deps 特性统一踩坑记档）+ **修复闭环段（同日：MPO 禁用双值 25H2 口径奏效 → 四栈复测 3 绿 1 残 → 波次④解锁 + 冒烟五腿全绿补齐 + 清场复原）** + **复发附录（2026-11-03：修复失效再确认、机制未知——初判 hiberboot 经引导类型直接证据否证（Event 27 两日引导均 0x0 冷启动），波次④解锁前提暂撤；顺带实装件 pre-P2-5.3 代际发现）**；`PaletteApp` 95 字段拆分、`state` 改名、跨 crate 分层搬迁均列不做项 |
-| [`后续开发路线图-2026-10-27.md`](./后续开发路线图-2026-10-27.md) | 生效中（v1.55，2026-12-13 按清单 v1.89 对齐为 **0 条执行任务登记（P0 0 / P1 0 / P2 0，已清零）**；P2-2 已于 2026-12-13 提前结项（数据不足、不启用 recency），P2-13 已于 2026-12-13 按资格不满足结项（不提交、不接入）；P1-9/10/11/12/13 五条平台外部腿同日关闭为「不测」，P1 清零；P1-7/A19 按降级判据销项；P1-14/P1-16/P1-17 并入 P1-7/P1-11/P1-12）；v1.50 记三项裁决：P2-9 winget 销项、P1-9 收窄为 Win11、P2-2 窗口重设 12-13 → 12-19；v1.49 记 P2-4 销项（N14 组词期 Ctrl+1 修出跨帧守卫缺陷）；v1.47 记 0.4.4 发布、v1.48 补登 P2-13 并修基线/载体漂移；此前 v1.45，2026-12-04 按清单 v1.75 归并时口径为 14 条（P0 0 / P1 9 / P2 5）；P1-2 候选、P1-3 A10、P1-4 A12、P1-5 A13、P1-6 A14、P1-8 A20 与 P2-5/P2-6/P2-8/P2-11/P2-12 已闭环；A19 可自动化腿与审核补缺通过；2026-11-30 人工 UAC 复测未出现预期拒绝，P1-7/P1-14 保留） | 226 | **后续开发方向总规划（2026-10-27）**：以未完善事项清单（2026-10-25）为底座组织六条工作流（S1 质量与安全收口 / S2 结构与文档纪律 / S3 跨平台兑现 / S4 发版收口 / S5 真机验收清账 / S6 功能向候选池），附当前基线实测、节奏建议（对齐清单 §8）、不做边界固化与维护纪律；本文只做排期导航，技术口径以各权威文档为准；版本演进 v1.3 增补至 ⑯（波次③准备批：归段 `[0.3.0]` / snapshot 转阻塞 / S4 口径 v0.3.0）；v1.4 = §4.6 增补 ALTRun 对照方案候选行（2026-11-21） |
-| [`实施计划-2026-10-28.md`](./实施计划-2026-10-28.md) | 生效中（v1.43，历史执行计划；v0.3.0 已发布、O5-a 已闭环、白帧操作阻塞解除，当前开放项以清单 v1.74 §1.1 为准） | 313 | **实施计划（按路线图 v1.3 分波次执行）**：S1–S6 落成四波次 + 需求驱动通道的执行序列（含 S3 代码腿提前与 S2 并行的调度修正、fuzz 七夜时钟最早启动、单一发版承载 S1+S2）；每步给出做法 / 命令 / 量化验收；§8 记 2026-10-28 核对轮基线实测（测试 679 / deny.toml 本机实证全绿 / 真机腿 6 条修正口径）；§2.1–§2.4 与 §3.1–§3.7 全部完成（偏差记档见版本演进 v1.4–v1.13）；v1.13 = push + CI 攻坚 R1–R10 全绿恢复 + fuzz 七夜时钟起算（2026-10-31）+ 金图正典迁移；v1.14 = 波次③ 步骤 1–2（CHANGELOG 归段 `[0.3.0]` 28 节 + README 口径 0.3.0 + snapshot 转阻塞且阻塞首跑实证 / bench 保持观察）；v1.15 = 白帧疾病修复闭环（MPO 禁用四栈复测 3 绿 1 残）+ 波次④解锁（§5 解锁记档）+ 批次 D/E 冒烟余腿五腿全绿；v1.16 = 白帧 11-02 复发（修复失效再确认、机制未知——初判 hiberboot 经 Event 27 引导类型否证 + TDR/pnputil 杠杆穷尽）→ §5 解锁前提撤回 + O5-a 挂起 + 实装件 pre-P2-5.3 代际发现——该时点 §4.4 曾待 fuzz 七夜，当前已完成 |
-| [`altrun-对照优化方案-2026-11-21.md`](./altrun-对照优化方案-2026-11-21.md) | 生效中（v1.45，N15 性能已闭环、N7/N9 不适用；P0-2 已销项；候选池 + 全量详细设计；**波次一与波次二前五项已落地；波次二前五项真机走查完成，波次一余项见验收复选框**（2026-11-22，附录 C）——走查抓出 N10 运行时惰性与 N14/N19 门控失配当场修复，三关 708/0/7；**波次二收口批 + 加固点批 B-①~⑤ + 批次 C（N12）+ 批次 D（N17/N16/N18/O16）全部落地（2026-11-22，实施计划 v1.16，台账 766/0/7；N15 跨平台与完成窗口已修复；余 1 条部分真机腿）**；v1.23——2026-11-25 N20 真机闭环、A12 Esc 通过、N14 `?` 输入消费修复、N15 跨平台与完成窗口修复，正式部分验收 1 组；N6 命中金图归 P2-4；N21 位置记忆于 2026-12-02 按用户要求移除；落地实施计划见下一行） | 824 | **ALTRun 对照优化方案**：zhugecaomao/ALTRun 全特性（2026-11-21 拉取）× 本仓代码级逐符号核对（基线 `8510141`；核对轮 4 修正 + 2 补遗记档附录 A，ms-settings 52 条表附录 B）——16 功能提案（N6–N21：匹配高亮 / system 扩表 / calc 增强 / 书签扩面 / URL 路径直达 / 空查询首屏 / 文件目录导航 / 屏蔽直达 / 键位扩展 / 索引时效 / 窗口切换器 / 热键基建 / 片段一档 / 直达命令增强 / 搜索历史 / 位置记忆）+ 3 工程/分发提案（O15 winget 分发 / O16 签名评估 / O17 更新下载校验）+ 边界固化（不做 22 行 / 缓办维持含新增 2 行 / 渠道承接 4 行）+ 波次建议与冲突核查矩阵；**已落地项的落地注记在各项末尾**（波次一：N7 设置页嵌套页 + 回收站 + 音量媒体 / N9 四 vendor / N13 屏蔽右键 / N15 30 s 门控重枚举 / N10 direct: 直达 / O15 生成器脚本 `tools/gen-winget-manifest.mjs`；波次二：N6 分段高亮 / N8 函数进制日期 / N14 Ctrl+1..9 与 Ctrl+Enter / N19 多关键词主键锚定 + 失效检测 + 转存预填 / N21 位置记忆 opt-in），台账 implementation.md §3.1 逐批递增（691 / 706 / 708 / 715 / 722 / 725 / 726 / 728 / 733 / 735 / 738 / 740 / 743 / 763 / 766；余 1 条部分真机腿）；路线图 S6 候选池增补输入——提案权威口径在本文，冻结契约与既有权威文档不破 |
-| [`altrun-对照优化实施计划-2026-11-22.md`](./altrun-对照优化实施计划-2026-11-22.md) | 生效中（v1.43，全部 14 单元落地 + 门禁复核收口 + CI search 阻塞门禁已通过 + O17 真机全链通过 + N20 开关修复与真机闭环 + N14 `?` 消费门控修复与 A12 真实 IME 验收 + N15 跨平台与完成窗口修复 + A10 导入往返/A13 备份环/A14 备份恢复闭环、A19 可自动化腿通过；2026-11-30 人工 UAC 复测未出现预期拒绝，P1-7/P1-14 保留、A20 片段导入往返与 P2-5 记事本消费闭环 + P2-7 速查页键表与 CI 正典金图闭环，`docscan` 全绿） | 470 | **ALTRun 对照优化落地实施计划（骨架沿方案 §6 官方波次，维护者决策 2026-11-22）**：批次 A 波次二收口（O17 更新下载+SHA256 校验 / N11 空查询首屏 / N20 搜索历史 / N14 `?` 速查页）+ 批次 B 加固点 5 项（fsync 分层与备份环 / 保存审计与骤降恢复 / warm_capacity 临界提示 / 失效前缀 tag 渲染 / conformance section 机检——承对照分析 v1.2 §3.2–§3.3 去重）+ 批次 C 波次三 N12（search-file.md v3.14 回写前置）+ 批次 D 波次四 N17→N16→N18→O16（逐项走 future-features-plan §2 复核）；逐项影响面实测锚点（基线 de8225d）/ 实施步骤 / 单测清单 / 真机腿 / 六处回写与三关命令；零新增编号、不解冻缓办边界、零冻结契约改动、Cargo.lock 零新增 |
-| [`code-signing-evaluation-2026-11-22.md`](./code-signing-evaluation-2026-11-22.md) | 已结项（v1.4，2026-12-13：核对申请页 Reputation 门槛后决定不提交、不接入，宿主 exe 保持未签名；§5 方案与 §5.7 正文保留备查） | 153 | **宿主 exe 代码签名信任链评估（O16，评估记档无代码）**：SignPath OSS vs Azure Trusted Signing 六维对照（成本/门槛/集成点/声誉/维护面/风险）+ `release.yml` 签名插入点实测（打包前签 exe、SHA256SUMS 后置自动一致）+ 集成草案与回退路径；**决策（§4.1）= 采纳 SignPath OSS 为首选**（被拒转 Azure Trusted Signing，再拒维持现状重评），产物口径仅发版链 exe；**§5 = P2-13 接入执行前置包**（申请材料 / `package.sh`→签名→`portable_zip.ps1` 插入点 / 私钥零落地与时间戳信任锚 / 双钥过渡 / 吊销轮换回滚 / 5 条验收判据），申请通过即可照单执行；**§5.7 = 英文申请正文 + 提交登记表（2026-12-13 核对 Reputation 门槛后决定不提交，正文保留供复用）**；现有 ed25519 `.sig` / attestation 链路零改动、两者并行 |
-| [`hotkey-alt-space-default-2026-11-23.md`](./hotkey-alt-space-default-2026-11-23.md) | 已落地（v1.6，代码与文档回写完成；含捕获期接管键解除回落录入前提；真机腿 7/7 已通过） | 195 | **全局热键默认值切换 Alt+Space 方案**：真机两轮取证实测（`RegisterHotKey` 注册成功后系统菜单被全系统屏蔽、无需键盘钩子） → 9 项代码改动清单 / R-21 语义拆分（Alt+Space 由「建议更换」改为「接管说明」）/ 冲突矩阵 / 验收与回滚；v1.4 增 §8 捕获期临时接管热键（`0xDD05`）；对齐 ALTRun 默认唤起键（外部事实，仓库对照文档未记载） |
-| [`file-search-local-index-plan-2026-12-03.md`](./file-search-local-index-plan-2026-12-03.md) | 已实施（v0.4，T0–T14 全部完成 + 腿 14 修复复测，体积例外已接受） | 997 | **文件搜索本地索引回落方案（无 Everything 可用时）**：只读、范围受限、可落盘缓存的 sidecar 私有索引——默认桌面/文档/下载、深度 4、3 万条上限、60 分钟缓存；Everything 双通道均不可用时接管搜索，截断追加 `files.index_truncated`；含状态机、缓存格式、边界清单、冲突核查与明确不做项；零协议 / 清单 / 宿主 / 依赖改动 |
-| [`file-search-local-index-implementation-2026-12-04.md`](./file-search-local-index-implementation-2026-12-04.md) | 已完成（v2.8，T0–T14 + 腿 14 修复复测；体积例外已接受） | 967 | **文件搜索本地索引回落的 Agent 可执行实施任务分解**：T0–T14 共 15 个任务（P1 索引内核 / P2 搜索接线与工具口径 / P3 文档与真机），逐任务给出目标、前置、改动白名单、实施步骤、测试用例、验收命令、DoD、回滚与上报条件；承接方案 v0.4，零协议 / 清单 / 依赖改动 |
-| [`file-search-everything-switch-plan-2026-12-07.md`](./file-search-everything-switch-plan-2026-12-07.md) | 已实施（v1.2，§10 除金图重生成与真机走查外全部完成，偏差与落地记录见文首） | 902 | **搜索设置「Everything 搜索」开关方案**：新增持久化布尔设置（默认开），关闭后经 `DDRUN_DISABLE_EVERYTHING=1` 在 `everything_available()` 单点闸门强制本地索引；含池快照复热注入、四处文案分支、首次构建期根页内联边界说明、测试与金图回写；零协议 / 清单 / 依赖改动 |
-| [`file-search-index-scope-plan-2026-12-08.md`](./file-search-index-scope-plan-2026-12-08.md) | 已实施并验证（v1.10，§8 第 1–6 步；`all_fixed` 枚举缺陷已修、设置页信任状态刷新缺陷已修，真机扫描与应用内 UI 四档走查均通过，§9 十/十——金图 `settings_search.png` 已由 CI 正典回写、snapshot job 绿） | 1367 | **搜索设置「索引范围」方案**：`Settings.index_scope` 四档（默认 / 用户目录 / 所有本地固定盘 / 自定义）+ 自定义绝对路径；复用 `ext_settings` → `DD_EXT_CFG_INDEX_SCOPE` / `DD_EXT_CFG_INDEX_ROOTS`，sidecar 新增固定盘枚举、系统目录排除、自定义 / 固定盘 / 用户目录根的 `read_dir` 过滤与范围回落，`scope_sig` 触发缓存重建；含 UI、校验、测试、金图与完整文档回写；零新增宿主注入环境变量通道 / 协议 / 依赖改动 |
-| [`file-search-icon-crash-2026-12-09.md`](./file-search-icon-crash-2026-12-09.md) | 已定位并处置（runner 为 Session 0 非交互会话，Shell 图标抽取在那里不工作；测试构建不再取 Shell 图标，生产行为不变） | 120 | **`dd-ext-search` 测试进程 0xc0000005 取证与处置**：VEH 探针七轮 CI 现场显示 rip 落在 `MEM_FREE` 且不属于任何已加载模块，调用链稳定为 `icon_worker_loop → file_type_icon_png → shfileinfo_generic_png → SHGetFileInfoW`（Shell 图标抽取跳进已卸载资源 DLL）；含三轮修复（串行锁 / COM 生命周期）与「拆出来单跑仍崩」的排除矩阵、根因（runner 跑在 Session 0、无 Explorer shell）与处置（测试构建 `SHELL_ICON_EXTRACTION_ENABLED=false`，生产不变）；零协议 / 依赖改动 |
-| [`acceptance-leg-runbook-2026-12-09.md`](./acceptance-leg-runbook-2026-12-09.md) | 已自检（v1.0，脚本三件套本机真跑通过；P1-7/P1-14、P1-11、P1-12/P1-17 三条腿真机结论仍待跑） | 163 | **机器腿验收剧本与证据清单**：`tools/acceptance/` 的 preflight（隔离实例 + 前后哈希 + 显示器快照）/ probe（前台/面板/DPI/完整性 + 截图）/ teardown（停进程 + `verdict=unchanged`）三件套，配套逐腿前置、步骤序列、证据文件名与通过/失败判据；含单实例互斥体、Session 0、本机单屏三条环境边界的实测记档 |
+| [`extensions.md`](./extensions.md) | 生效中 | 扩展作者 | 从零写扩展：三条铁律、Windows 陷阱、方法实现顺序、`host/*`、自检 |
+| [`testing.md`](./testing.md) | 生效中 | 贡献者 | 统一测试集：套件/视图/退出码/产物；**由 `tests/suite.json` 生成** |
+| [`search.md`](./search.md) | 生效中 | 最终用户 | 文件搜索准备、进入方式、目录浏览、索引范围、排障 |
 
-> ⚠️ **V 编号空间提示**：`settings-keys-typography-plan.md` 的 V-1~V-7（其真机走查已于 2026-10-07 批量确认收口）与 `stability-usability-security-plan.md` 的 V-1~V-16（V-6/V-7 已完成或定性收口）是**两套独立编号空间**，同名编号互不指代，交叉阅读时以所属文档为准。
+### D. 仓库入口
 
-### E. 核查与评审报告
-
-| 文档 | 状态 | 行数 | 职责 |
-|---|---|---|---|
-| [`dd-run-对照ALTRun优化分析-2026-11-22.md`](./dd-run-对照ALTRun优化分析-2026-11-22.md) | 已落地（v1.3 现状更正；O14/O16 编号与当前状态已修正） | 118 | **对照 ALTRun 的第三方独立复核分析（基线 `de8225d`）**：两仓逐符号对比 → 5 个加固点（显式保存 fsync 分层 / 保存骤降恢复 / `warm_capacity` 临界提示 / 失效前缀渲染 / conformance `section` 机检，去重后 5 项）+ 波次排序建议与边界核对；结论与方案 v1.25、路线图 v1.22、future-features-plan 零冲突 |
-| [`doc-audit-2026-09-29.md`](./doc-audit-2026-09-29.md) | 生效中 | 89 | **全仓文档格式规约审计（INDEX §4）**：状态取值归一（2 处非法 + 里程碑 8 份历史格式）/ 元信息块补全（14 份）/ 规约外 emoji → 纯文字（12 文件 62 处，图例连动）/ INDEX 行数实测回填（17 行）/ 裸代码围栏补 text 标注（7 处）/ 链接 368 全可达；豁免与建议项（历史文档版本演进补建等）见其 §4 |
-| [`search-file-plan-review.md`](./archive/search-file-plan-review.md) | 历史归档 | 149 | 文件搜索 v3.3 方案的编码前核对报告；每项结论已附**最终处置**（已解决 / 已规避 / 仍存在 / 已被取代） |
-| [`dd-run-代码严审报告.md`](./dd-run-代码严审报告.md) | 历史归档 | 205 | **第三轮全仓严审（v2，基线 `b40ced9` / v0.2.0）**：安全与正确性逐条复核 + 新增 UI 排版、架构、运行速度、内存占用四维度；结论为「无现存高危漏洞」，P1–P4 与卫生项已由 F 系列 / O9 / O10 逐项销项，**权威口径在 [`implementation.md`](./implementation.md)** |
-| [`search-file-p2-acceptance-2026-09-15.md`](./search-file-p2-acceptance-2026-09-15.md) | 生效中（v1.11） | 291 | **文件搜索 P2 真机验收报告（两轮）**：A-33-05/06/07/08/10 逐项实测；v1.5 收口首屏感知指标与 A-33-03；v1.6 明确 A-33-08 为 A-33 唯一红线，§5 #7 特殊失败分支已由 P2-6 闭环 |
-| [`未完善事项清单-2026-10-25.md`](./未完善事项清单-2026-10-25.md) | 生效中（v1.89；**剩余 0 条执行任务登记（P0 0 / P1 0 / P2 0，2026-12-13 清零）**；P1-9/10/11/12/13 五条平台外部腿已于 2026-12-13 一并关闭为「不测」（未验证面转 §5 残余风险登记），P1 清零；P1-7/A19 已于 2026-12-13 按降级判据销项；P2-9 winget 已于 2026-12-13 销项（决定不做分发）；P1-14/P1-16/P1-17 同日并入 P1-7/P1-11/P1-12 计量；P2-4 已于 2026-12-13 销项（N14 组词期 Ctrl+1 复测出跨帧守卫缺陷并修复）；P2-13 签名接入已于 2026-12-13 结项（申请页 Reputation 必填、本仓无外部采用证据 → 不提交、不接入，见 §3.20）；P0-1/P1-1/P1-2/P1-3/P1-4/P1-5/P1-6/P1-8/P1-15/P2-3/P2-5/P2-6/P2-7/P2-8/P2-11/P2-12 已闭环；三平台候选、A10 导入往返、A12 真实 IME、A13 备份环挤出、A14 备份恢复与 A20 片段导入往返通过；A19 可自动化腿与审核补缺通过；2026-11-30 人工 UAC 复测未出现预期拒绝，P1-7/P1-14 保留；P2-2 真实 profile 采样停在 15 条 / 2 个自然日（12-11 后无新增，12-12/12-13 连续 0 条），2026-12-13 提前结项：采样口只覆盖根页空查询激活、与真实使用形态错配，结论 = 数据不足、不启用 recency（观测与工具保留为诊断），P2-10 决策已入档并销项（接入已登记为 P2-13）；P2-4 三张正典已随 `34a3107` 提交，第四轮 run `46226703221` 全部适用 job success、snapshot 10/10；N14 Ctrl+3–8 与 N17 GitHub 受控目标通过，IME Ctrl+1 组词态已于 2026-12-13 复测（暴露跨帧守卫缺陷并修复，P2-4 销项）；N21 已随位置记忆移除而不适用（2026-12-02）；P2-3 N15 性能已闭环，N7/N9 随停用不适用；真机/外部环境正式计数已归零（平台 5 条 2026-12-13 关闭，ALTRun 1 组同日销项）；条件保留 1（I3）、远期搁置 2 类） | 478 | **全仓未完善事项唯一执行入口**：§1.1 按优先级、重要性、前置与完成判据登记全部剩余任务，§1.2 规定隔离/回滚安全红线；历史闭环记录保留在后文，归档只读 |
-| [`fluent2-ui-audit-2026-12-05.md`](./fluent2-ui-audit-2026-12-05.md) | 生效中（v1.9，审计基线 v0.4.0；A/B/C 批已回勾；A-06 HC、A-08/A-09 无障碍语义已完成；v1.8 校正 §8.6 S-07 勾选；v1.9 校正 §8.6 S-17 勾选口径） | 846 | **全界面截图 + Fluent 2 视觉对照审计**：27 张整屏图 + 12 张小控件细节图（主面板/空态/加载/嵌套/速查/设置四栏/热键对话框/右键菜单/确认/Toast/亮暗主题；checkbox/radio/switch/dropdown/tooltip 等）与 `@fluentui/tokens` + 组件实现逐项比对；结论为中性色 token 全量对齐，主要偏差集中在排印字重/控件 28px compact 档/键盘焦点与 HC 无障碍/阴影与动效错位/小控件未落 Fluent 尺寸档/品牌底 token 误作文字色；§4 给出 85 项分级偏差（P1 8 / P2 36 / P3 41）与源码证据，§5.14 提供细节放大图，§7 给出修复优先级与验收清单 |
-| [`fluent2-a08-a09-accesskit-review.md`](./fluent2-a08-a09-accesskit-review.md) | 已实施并收口（v1.2，2026-12-06；A-08/A-09 落地、真机验证、release 体积补测、Narrator 清单、搜索框命名） | 133 | **A-08/A-09 AccessKit 依赖评审与实施记录**：启用 `eframe/accesskit` 的增量（181→184 crate，全部 AccessKit 官方 MIT/Apache-2.0）、增量编译 2m09s、`WidgetInfo`/`accesskit_node_builder`/`set_live` 能力核查、13 类自绘控件与 15 处接线点、三批落地清单、kittest 3 条语义树断言 + 真机 UIA 走查结果（行/开关/滑杆/下拉/导航）、遗留（release 体积、Linux/macOS、Narrator 人工听测） |
-| [`fluent2-ui-remediation-plan.md`](./fluent2-ui-remediation-plan.md) | 已落地（v1.29，2026-12-13；v1.29 语义加粗阈值 16→21 的口径更正——20px 档实为两处（设置页标题 + 确认框标题）且 16px 空态标题同阈回落，CJK bold 只留 24px 以上；v1.28 记「仅一处」有误；A/B/C + A-06 HC + A-08/A-09 全部完成；§7.1 测试名已对齐实现、补滚动条断言；18 张金图由 run `47608735473` 正典重生成；§7.3 真机 7 腿全部有结论——6 腿通过、窄宽部分通过、DPI 200% 本机不可选；§7.2 收录 macOS 信号竞态定位与修复；v1.15 回填 §10 v1.9–v1.14 与 §7.4 DoD；v1.16 `roundtrip_builtins` 环境级 flaky 销项；v1.17 F-04 Toast 出场落地；v1.18 菜单出场；v1.19 确认框出场（动作即在淡出开始时执行）；v1.20 S-17 Toast 排队 + 悬停暂停，动作区按协议冻结登记为做不到；v1.21 `roundtrip` 同源串行化；v1.22 字体复核：单选卡副标题 11→12/16 + ramp 门禁，并登记 CJK 600≈700 / 无 opsz 限制；v1.23 CJK 改取 `msyh.ttc` face 1 = Microsoft YaHei UI；v1.24 小字号中文改走 regular（按字号分族，16px 为界）以治 700 在 12–14px 的笔画粘连；v1.25 登记本机金图无判据价值——缺 CJK 夹具致中文成豆腐块，字体类判定只认 CI 正典；v1.26 金图改为 zh-CN + 系统雅黑真字形，中文界面进回归网；v1.27 S-05 收口——tooltip 补四向箭头，几何由两枚单测钉住） | 782 | **Fluent 2 审计整改实施方案**：90 个审计 ID 的逐项处置（实施 74 / 部分 3 / 登记不做 8 / 说明 5）、三项用户裁决（语义 600 / 三批 / 键盘焦点先行）、10 条冲突裁决（D42 28·12 被 32·14 取代、Root Tab 语义不变等）、新增 token 与组件配方、三批实施步骤与可测量验收、金图与真机腿、文档回写与回滚 |
-| [`ui-walkthrough-2026-12-06.md`](./ui-walkthrough-2026-12-06.md) | 生效中（v1.7，2026-12-06；键盘-only / 模态 / 材质 / 字体冷启动通过，窄宽部分通过，DPI 100-125-150 通过，HC 沿用旧证据；v1.1 撤回「无法拖拽改宽」误判；v1.2 定因「边缘起手失败 = 合成输入时序」；v1.4 补测并修掉确认框 Enter 键盘陷阱；v1.5 补齐 `↓` 后继续键入、澄清 IME 组字干扰；v1.6 修掉过滤后高亮沿用旧下标；v1.7 补齐字体冷启动腿；v1.8 增补字体可读性证据腿——CJK face / 小字号字重 / 4x 笔画对照共 6 张，并登记「悬停态验收禁用截图取证」） | 105 | **Fluent 2 真机走查记录**：main 桌面 + release 产物实机执行 §7.3 七腿，28 张证据图（键盘焦点环/捕获框遮罩/确认框/滑杆焦点/`↓` 后键入及修复后复验/冷启动首帧/材质三档/四档宽度/边缘拖拽改宽/三档缩放）；登记 8 项（边缘拖拽起点敏感、最小宽只约束拖拽、一次不可复现的 `Esc` 越层、捕获框焦点归位[UIA `Invoke` 不置 egui 焦点故无可归还目标]、C3 确认框宿主入口已解（`shell.run` 危险查询）、确认框 Enter 无视焦点的键盘陷阱已修、IME 组字干扰已澄清、过滤后高亮沿用旧下标已修）与全部设置的还原核对（`config.json` diff = 0） |
-
-### F. 归档（`docs/archive/`）
-
-**2026-09-29 起历史文档物理归档至 [`docs/archive/`](./archive/)**——里程碑记录（历史证据）与时点性核查 / 评审 / 旧蓝本不再平铺在 `docs/` 根目录，日常导航只看 A–E 节。归档文档**内容保持原样，刻意不做格式重排**（重写会破坏可追溯性），正文内的相对链接已按新位置修正。
-
-**里程碑记录（历史证据）**
-
-| 文档 | 行数 | 里程碑 | 关闭 |
-|---|---|---|---|
-| [`m0-record.md`](./archive/m0-record.md) | 145 | M0 地基与协议冻结 | 2026-09-01 |
-| [`m0-verification-report.md`](./archive/m0-verification-report.md) | 110 | M0 验证报告 | 2026-09-01 |
-| [`m1-record.md`](./archive/m1-record.md) | 169 | M1 最小可用面板 | 2026-09-02 |
-| [`m2-record.md`](./archive/m2-record.md) | 292 | M2 命令执行与结果状态机 | 2026-09-02 |
-| [`m2-verification-report.md`](./archive/m2-verification-report.md) | 96 | M2 验证报告 | 2026-09-02 |
-| [`m3-record.md`](./archive/m3-record.md) | 154 | M3 缓存与懒加载 | 2026-09-02 |
-| [`m4-record.md`](./archive/m4-record.md) | 339 | M4 内置扩展与健壮性 | 2026-09-04 |
-| [`m9-inprocess-builtins.md`](./archive/m9-inprocess-builtins.md) | 146 | M9 内置扩展进程内化 | 2026-09-11 |
-
-> M5–M8 的结论直接记于 [`implementation.md`](./implementation.md) §2，未单独建记录文件。
-
-**时点性核查 / 评审 / 旧蓝本（内容仅代表撰写时点，权威口径在现行文档）**
-
-| 文档 | 状态 | 行数 | 说明 |
-|---|---|---|---|
-| [`doc-audit-2026-09-13.md`](./archive/doc-audit-2026-09-13.md) | 历史归档 | 266 | 全量文档内容核对说明：所列错误、遗漏、矛盾均已处置（落实记录见 [`doc-code-diff-2026-09-13.md`](./archive/doc-code-diff-2026-09-13.md)） |
-| [`doc-code-diff-2026-09-13.md`](./archive/doc-code-diff-2026-09-13.md) | 历史归档 | 350 | 文档 ↔ 代码差异清单与修复记录（71 条差异全部落实；代码侧闭环 9 项 + 两项协议口径定稿） |
-| [`optimization-plan-review-2026-09-14.md`](./archive/optimization-plan-review-2026-09-14.md) | 历史归档 | 153 | `optimization-plan.md` 二轮核对报告：对应修订已落实（该方案已升至 v1.1+） |
-| [`search-file-plan-review.md`](./archive/search-file-plan-review.md) | 历史归档 | 149 | 文件搜索 v3.3 方案的编码前核对报告；每项结论已附**最终处置**（已解决 / 已规避 / 仍存在 / 已被取代） |
-| [`search-file-update.md`](./archive/search-file-update.md) | 历史归档 | 106 | 文件搜索 v2 升级设计的评审蓝本。权威口径见 [`search-file.md`](./search-file.md) |
-
-### G. 仓库入口
-
-| 文档 | 状态 | 行数 | 说明 |
-|---|---|---|---|
-| [`../README.md`](../README.md) | 生效中 | 119 | 英文 README |
-| [`../README.zh-CN.md`](../README.zh-CN.md) | 生效中 | 119 | 中文 README（与英文版逐节对应） |
-| [`../CHANGELOG.md`](../CHANGELOG.md) | 生效中 | 1726 | 版本变更日志（`[0.1.0]`/`[0.1.1]`/`[0.2.0]` 条目均带日期；**顶部保留 `[Unreleased]` 段 + `[0.4.0]` 发版段（40 节 + 发布摘要 7 组；含 2026-11-27 P2 收口批与 P2-2 观测启动；2026-11-21/22：ALTRun 对照优化波次一专节 + 波次二前五项专节 + 真机走查与修复批专节[N10/N14/N19 三缺陷修复]——N7/N9/N13/N15/N10/O15 与 N6/N8/N14/N19/N21 + 波次二收口批专节[O17 更新下载校验 / N11 空查询首屏 / N20 搜索历史 / N14 `?` 速查页，2026-11-22] + 加固点批专节[B-①~⑤] + 文件搜索目录导航专节[N12]）**；**`[0.3.0] - 2026-11-23` = 自 0.2.1 起累计变更的发版段（2026-10-31 归段：发布摘要 9 组 + 27 个批次小节零丢失；核对轮补载批次 A 专节后计 28 节——**核对轮 #7 修正：该计数漏计同日新增的波次③ 小节，归段实数 28、补 A 后 29**；段日期随 §4.4 tag 回填；2026-11-01 增「呈现环境诊断深查」与「白帧修复闭环 + 批次 D/E 真机冒烟补齐」两节；2026-11-03 增「面板白帧复发记档——MPO 禁用修复失效再确认（机制未知）」一节，现全段 33 节）**；**`[0.2.0] - 2026-10-07` = 自 0.1.1 起累计变更的发版段**（含 7 条发布摘要与行为变更提示），其下按批分节——**改进分析批次 B3（docscan --write-index）+ B1（UI 快照金图）（2026-10-24）** / **改进分析批次 A（地基）+ 批次 D（跨平台补正）（2026-10-24）** / **O6 批次四打包链平台化（三平台发布产物）** / **O6 批次三非 Windows 运行时对齐（全局热键 + 单实例互斥）** / `Ctrl+F` 直达 + Shell 真实图标 / 零依赖 PNG 编码器（E2）/ 设置·个性化·材料（B1–B4）/ 安全审计 11 项闭环 / 设置页排版与控件字号统一（K1–K3，D42）/ **后续功能规划（N1–N5）** / **O5-a default_fonts 移除（-1.35 MiB）** / **A-IC-02b 空闲复测销项（图标验收 8/8 闭环）** / **T11 Steam 游戏搜索开关（默认不参与搜索）** / **自动化真机走查批次（R-08 / O4 / F2 复验 / 体积复核）** / **用户真机走查批量收口** / **§速度项真机采样收口**等） |
-
-> 设计稿与交互演示（HTML）不在本索引收录范围内，已归档至 `docs/archive/`（O11，2026-10-11）：`archive/cmdpal-ui-mockups.html`、`archive/cmdpal-ui-optimization-v5.html`、`archive/cmdpal-window-material-effects.html`（窗口材质与边框方案效果页）。设计稿的**版本权威**在文件自身标题，最新决策见 [`implementation.md`](./implementation.md) §2 对应批次。
-
----
-
-## 4. 文档格式规约
-
-新增或修改文档时遵循以下约定，以维持全局一致。
-
-### 4.1 元信息块（必需）
-
-H1 之后**必须**紧跟此块（上下各留一个空行）：
-
-```markdown
-# 文档标题
-
-> **状态**：生效中 ｜ **版本**：v1.0 ｜ **最后更新**：YYYY-MM-DD
-> **关联**：[protocol.md](./protocol.md) · [manifest-schema.md](./manifest-schema.md)
-
----
-```
-
-**状态取值仅限五种**，含义如下：
-
-| 取值 | 含义 |
-|---|---|
-| `生效中` | 描述当前实现，是最新口径 |
-| `已冻结` | 契约类，改动须走版本协商 |
-| `已落地` | 方案已实施完毕，保留作决策留痕 |
-| `历史归档` | 内容仅代表撰写时点，**权威口径在别处** |
-| `规划中` | 尚未实施 |
-
-> 状态值后可加**括号限定**补充范围（如 `已落地（I3 未做）`、`生效中（v1.9，S-12 入账）`）——判定以括号前的五取值之一为准。
-> **豁免**：`README.md` / `README.zh-CN.md` / `CHANGELOG.md` 遵循各自的外部通行格式（项目徽章结构 / Keep a Changelog），不套用元信息块。
-
-### 4.2 结构与表达
-
-| 项 | 规约 |
-|---|---|
-| 标题层级 | 一级 `## 1. 标题`、二级 `### 1.1 标题`，**连续编号** |
-| 结论先行 | 文档开头（元信息块之后）先给结论/状态总表，历史沿革下沉到文末 |
-| 事实唯一 | 同一事实**只在一处详述**，其余位置用链接引用，禁止重复叙述 |
-| 追注处理 | **不得叠加追注**。新结论直接改写正文，旧结论收进文末"版本演进"表 |
-| 代码块 | 一律标注语言（`json` / `rust` / `bash` / `toml` / `text` / `mermaid` / `python`） |
-| 表格 | 统一 `\|---\|---\|`，表前给一句说明 |
-| 任务 | 未完成 `- [ ]`、已完成 `- [x]` |
-| 状态标记 | 只用 `✅` / `⚠️` / `❌` / `🟨`，**不使用装饰性 emoji** |
-| 行号 | 写成「约 :NNN」，避免硬编码行号随代码漂移 |
-| 行数 | §3 清单里的「行数」口径 = **换行符数**（`wc -l` 口径，含尾换行但不额外 +1）；新增文档后须实测回填，不得估算 |
-| 表格内竖线 | 单元格内容里的 `\|`（正则交替、代码 span）**必须写成 `\|`**，否则 GFM 会把该行切错列 |
-| 数字 | 版本号、字节数、测试数、测试阈值**必须实测取证**，不得沿用历史快照 |
-
-### 4.3 新增文档流程
-
-1. 判断归类——规范契约 / 设计实施 / 开发指南 / 专题方案 / 核查报告 / 里程碑记录 / 归档；
-2. 套用 §4.1 元信息块与 §4.2 格式规约；
-3. 在本文 §2 地图与 §3 清单中登记，并更新受影响的关联文档链接；
-4. 若新增的是契约类文档，须同步 [`protocol.md`](./protocol.md) §13 与 [`implementation.md`](./implementation.md) 的验收映射。
-
----
-
-## 5. 当前已知的未闭环项
-
-### 5.1 开放项（需人工跟进）
-
-| 项 | 位置 | 现状 |
+| 文档 | 状态 | 说明 |
 |---|---|---|
-| **全量未完善事项（2026-10-25 盘点，v1.89）** | [`未完善事项清单-2026-10-25.md`](./未完善事项清单-2026-10-25.md) | 🟩 **0 条执行任务登记（P0 0 / P1 0 / P2 0，2026-12-13 清零）**；P1-9/10/11/12/13 五条平台外部腿已于 2026-12-13 关闭为「不测」（P1 清零，未验证面见 §5 残余风险登记）；P1-7/A19 已按降级判据销项；P2-9 winget 已于 2026-12-13 销项（决定不做分发）；P1-14/P1-16/P1-17 并入父项计量；P2-4 已于 2026-12-13 销项（N14 组词期 Ctrl+1 复测出跨帧守卫缺陷并修复）；P2-13 签名接入已于 2026-12-13 结项（申请页 Reputation 必填、本仓无外部采用证据 → 不提交、不接入，见 §3.20）；P0-1/P1-1/P1-2/P1-3/P1-4/P1-5/P1-6/P1-8/P1-15/P2-3/P2-5/P2-6/P2-7/P2-8/P2-11/P2-12 已闭环；A19 可自动化腿通过；2026-11-30 人工 UAC 复测未出现预期拒绝，P1-7/P1-14 保留；P2-2 真实 profile 采样停在 15 条 / 2 个自然日（12-11 后无新增，12-12/12-13 连续 0 条），2026-12-13 提前结项：采样口只覆盖根页空查询激活、与真实使用形态错配，结论 = 数据不足、不启用 recency（观测与工具保留为诊断），P2-10 决策已入档并销项（接入已登记为 P2-13）；P2-1 已于 2026-12-12 销项（#33 摘 `continue-on-error` + ruleset 6 项必需检查），P2-4 三张正典已随 `34a3107` 提交，第四轮 run `46226703221` 全部适用 job success、snapshot 10/10；N14 Ctrl+3–8 与 N17 GitHub 受控目标通过，IME Ctrl+1 组词态已于 2026-12-13 复测（暴露跨帧守卫缺陷并修复，P2-4 销项）；N21 已随位置记忆移除而不适用（2026-12-02），P2-3 N13/N15 已闭环（N7/N9 不适用），P2-8 已随 v0.4.0 release 闭环（新 `.sig` 内置公钥验签通过）；条件保留 1（I3）、远期搁置 2 类（非任务）——以该文档 §1.1 为唯一执行入口、§1.2 为强制安全约束 |
-| 文件搜索跨环境矩阵 A-33-08 | [`search-file-p2-acceptance-2026-09-15.md`](./search-file-p2-acceptance-2026-09-15.md) §5 | ⛔ **2026-12-13 关闭（不测）**：不再等另一台机器；结论只保留 Win11 × Everything 1.4 × 非提升单点实测，Everything 1.5 / 命名实例 / Win10 / 提升(UIPI) 均不作覆盖承诺、按 `es.exe` 回落承接；P2-6 特殊失败分支已于 2026-11-27 闭环 |
-| 图标字体优化 I3（回退 32px） | [`icons-typography-plan.md`](./icons-typography-plan.md) | 保留不做：设计文档定为「视真机效果再定，不阻塞交付」——属**真机依赖项**，非文档卫生缺陷 |
-| 平台真机验收腿 | [`optimization-plan.md`](./optimization-plan.md) §2.6.1 · [`user-session-walkthrough-checklist.md`](./user-session-walkthrough-checklist.md) | ⛔ **2026-12-13 全部关闭（不测）**：A-33-08 余格、**O6 ④**（热键实按 / Wayland 降级 / 双开提示）、**R-21**（需他机）、**V-14**（需多屏）、**D1**（Linux 面板中文截图）共 5 条不再等待外部条件；非 Windows 仅声明 CI 通过，其余按回落/降级承接（见清单 §5 残余风险登记） |
+| [`../README.md`](../README.md) · [`../README.zh-CN.md`](../README.zh-CN.md) | 生效中 | 项目入口（版本号与 `Cargo.toml` 由 `tools/agent-context.mjs` 校验） |
+| [`../CONTRIBUTING.md`](../CONTRIBUTING.md) | 生效中 | 环境、测试入口、仓库纪律 |
+| [`../CHANGELOG.md`](../CHANGELOG.md) | 生效中 | 版本变更（Keep a Changelog，只追加） |
+| [`../AGENTS.md`](../AGENTS.md) | 生效中 | 给编码智能体的根指令（≤ 3 KB，只放自动化抓不到的内容） |
+| [`./agent-context/ABLATION-PREREGISTRATION.md`](./agent-context/ABLATION-PREREGISTRATION.md) · [`./agent-context/AUDIT-2026-12-14.md`](./agent-context/AUDIT-2026-12-14.md) | 生效中 | 上下文审计：预注册、评估报告、可复跑 harness |
 
-### 5.2 已闭环项（留索引，不重复叙述）
+## 3. 文档格式规约
 
-按 §4.2「事实唯一」，已销项条目只保留一行索引；明细见各文档正文与 [`implementation.md`](./implementation.md) §7 实施沿革。
+新增文档时只遵守这四条（其余交给工具）：
 
-| 项 | 闭环 | 权威位置 |
-|---|---|---|
-| 消息超上限「回 `-32600` + 关闭连接」两侧实现 | 2026-09-15 | [`protocol.md`](./protocol.md) §2.3（方案 O1） |
-| 方法名无常量层（字符串字面量分发） | 2026-09-14 | `dd-protocol::methods`（方案 O2） |
-| 文件搜索 P2 验收 A-33-05 / 06 / 07 / 10 | 2026-09-15 ~ 10-07 | [`search-file-p2-acceptance-2026-09-15.md`](./search-file-p2-acceptance-2026-09-15.md) §4 |
-| `-32002 command_not_found` 已定义但无抛出点 | 2026-09-17 定稿 | [`protocol.md`](./protocol.md) §9.2 |
-| `PageInfo` 已定义但运行时不传递 | 2026-09-17 定稿 | [`protocol.md`](./protocol.md) §8.5 |
-| CHANGELOG `[0.1.0]` 缺日期 | 2026-09-15 | [`../CHANGELOG.md`](../CHANGELOG.md) |
-| 全仓文档行尾 CRLF 归一（原 7 份偏离） | 2026-09-14 | 历史时点记录；现行按文件现状保留 LF/CRLF，见 CONTRIBUTING |
-| `Ctrl+F` 直达 + Shell 真实图标（A-CF / A-IC） | 2026-09-19 · 10-07 | [`search-file.md`](./search-file.md) §10.4 |
-| 文件搜索 `f ` 前缀直达（已被 `Ctrl+F` 取代） | 2026-09-19 | [`search-file.md`](./search-file.md) §6.1 |
-| 代码安全审计 11 项（S-01–S-11） | 2026-09-24 | [`security-audit-2026-09-23.md`](./security-audit-2026-09-23.md) §7（台账 L11） |
+1. **元信息块**：H1 后紧跟 `> **状态**：<五取值之一> ｜ **版本**：vX.Y ｜ **最后更新**：YYYY-MM-DD`；状态仅限 `生效中` / `已冻结` / `已落地` / `历史归档` / `规划中`。
+2. **事实唯一**：同一事实只在一处详述，别处链接引用。正文里不写会漂移的快照数字。
+3. **落地即归档**：状态改为 `已落地/已完成/已实施/已结项` 的文档必须在 `docs/archive/`（`R-ARCH-1` 会拒绝留在 `docs/` 根）。
+4. **改动后收口**：`node tools/docscan.mjs` + `node tools/agent-context.mjs check` + `node tools/test-suite.mjs docs --check`。
+
+> 格式规约的历史长文（含行数口径、emoji 白名单等）已随审计归档；可机器判定的部分已变成 `tools/agent-context.mjs` 的规则。
+
+## 4. 归档（`docs/archive/`）
+
+归档 = 记录，不是指令。内容保持撰写时点原样（不重排、不修数），引用它们时以代码与 CHANGELOG 为准。
+
+### 4.1 已落地方案（决策留痕）
+
+- 对照与优化：[`altrun-对照优化方案-2026-11-21.md`](./archive/altrun-对照优化方案-2026-11-21.md) · [`altrun-对照优化实施计划-2026-11-22.md`](./archive/altrun-对照优化实施计划-2026-11-22.md) · [`dd-run-对照ALTRun优化分析-2026-11-22.md`](./archive/dd-run-对照ALTRun优化分析-2026-11-22.md) · [`optimization-plan.md`](./archive/optimization-plan.md) · [`o9-o14-optimization-plan.md`](./archive/o9-o14-optimization-plan.md) · [`dd-run-改进分析.md`](./archive/dd-run-改进分析.md)
+- 界面与字体：[`fluent2-ui-audit-2026-12-05.md`](./archive/fluent2-ui-audit-2026-12-05.md) · [`fluent2-ui-remediation-plan.md`](./archive/fluent2-ui-remediation-plan.md) · [`fluent2-a08-a09-accesskit-review.md`](./archive/fluent2-a08-a09-accesskit-review.md) · [`icons-typography-plan.md`](./archive/icons-typography-plan.md) · [`settings-keys-typography-plan.md`](./archive/settings-keys-typography-plan.md) · [`settings-personalization-plan.md`](./archive/settings-personalization-plan.md) · [`ui-walkthrough-2026-12-06.md`](./archive/ui-walkthrough-2026-12-06.md)
+- 文件搜索：[`file-search-local-index-plan-2026-12-03.md`](./archive/file-search-local-index-plan-2026-12-03.md) · [`file-search-local-index-implementation-2026-12-04.md`](./archive/file-search-local-index-implementation-2026-12-04.md) · [`file-search-everything-switch-plan-2026-12-07.md`](./archive/file-search-everything-switch-plan-2026-12-07.md) · [`file-search-index-scope-plan-2026-12-08.md`](./archive/file-search-index-scope-plan-2026-12-08.md) · [`search-file-ctrl-f-icons-plan.md`](./archive/search-file-ctrl-f-icons-plan.md) · [`file-search-icon-crash-2026-12-09.md`](./archive/file-search-icon-crash-2026-12-09.md)
+- 加固与结构：[`stability-usability-security-plan.md`](./archive/stability-usability-security-plan.md) · [`security-audit-2026-09-23.md`](./archive/security-audit-2026-09-23.md) · [`dd-run-修复实施方案.md`](./archive/dd-run-修复实施方案.md) · [`dd-run-代码严审报告.md`](./archive/dd-run-代码严审报告.md) · [`refactor-layering-plan.md`](./archive/refactor-layering-plan.md) · [`refactor-structure-2026-10-21.md`](./archive/refactor-structure-2026-10-21.md) · [`memory-optimization-plan.md`](./archive/memory-optimization-plan.md) · [`apps-filtering-plan.md`](./archive/apps-filtering-plan.md)
+- 功能与分发：[`future-features-plan.md`](./archive/future-features-plan.md) · [`hotkey-alt-space-default-2026-11-23.md`](./archive/hotkey-alt-space-default-2026-11-23.md) · [`extension-signing-plan.md`](./archive/extension-signing-plan.md) · [`code-signing-evaluation-2026-11-22.md`](./archive/code-signing-evaluation-2026-11-22.md)
+- 排期与台账（自述 0 条开放任务）：[`后续开发路线图-2026-10-27.md`](./archive/后续开发路线图-2026-10-27.md) · [`实施计划-2026-10-28.md`](./archive/实施计划-2026-10-28.md) · [`未完善事项清单-2026-10-25.md`](./archive/未完善事项清单-2026-10-25.md)
+
+### 4.2 时点核查 / 验收报告
+
+[`search-file-p2-acceptance-2026-09-15.md`](./archive/search-file-p2-acceptance-2026-09-15.md) · [`acceptance-leg-runbook-2026-12-09.md`](./archive/acceptance-leg-runbook-2026-12-09.md) · [`user-session-walkthrough-checklist.md`](./archive/user-session-walkthrough-checklist.md) · [`doc-audit-2026-09-29.md`](./archive/doc-audit-2026-09-29.md) · [`doc-audit-2026-09-13.md`](./archive/doc-audit-2026-09-13.md) · [`doc-code-diff-2026-09-13.md`](./archive/doc-code-diff-2026-09-13.md) · [`optimization-plan-review-2026-09-14.md`](./archive/optimization-plan-review-2026-09-14.md) · [`search-file-plan-review.md`](./archive/search-file-plan-review.md) · [`search-file-update.md`](./archive/search-file-update.md)
+
+### 4.3 研究底稿
+
+[`ALTRun文件搜索技术报告.md`](./archive/ALTRun文件搜索技术报告.md) · [`cloak-launcher-2026-12-07.md`](./archive/cloak-launcher-2026-12-07.md) · [`implementation-history-2026-12-14.md`](./archive/implementation-history-2026-12-14.md)（里程碑/沿革/测试台账，从 `implementation.md` 迁出）
+
+### 4.4 里程碑记录
+
+[`m0-record.md`](./archive/m0-record.md) · [`m0-verification-report.md`](./archive/m0-verification-report.md) · [`m1-record.md`](./archive/m1-record.md) · [`m2-record.md`](./archive/m2-record.md) · [`m2-verification-report.md`](./archive/m2-verification-report.md) · [`m3-record.md`](./archive/m3-record.md) · [`m4-record.md`](./archive/m4-record.md) · [`m9-inprocess-builtins.md`](./archive/m9-inprocess-builtins.md)
+
+> 设计稿与交互演示（HTML）不入索引：`archive/cmdpal-ui-mockups.html` 等，版本以文件自身标题为准。
+
+## 5. 开放项
+
+**0 条执行任务登记**（2026-12-13 清零）。未验证面（平台真机、签名接入、frecency）已结项为"不测/不启用"，结论在归档的清单 §5 与对应报告。
+
+## 6. 文档计数（自动核对）
+
+活跃 Markdown（不含归档）：见 `node tools/agent-context.mjs audit` 的表头；归档体积不作为预算对象。

@@ -145,7 +145,7 @@
   （来源 + 首方白名单 + `%APPDATA%\dd-run\trust.json` 台账），未获批准的扩展**不会被拉起**。
   该台账是**宿主私有文件**、字段不对外开放，`schema_version` 不因此变动——即扩展作者无需
   为新字段做任何事，但要知道「清单合法 ≠ 一定被加载」。口径见
-  [`extensions.md`](./extensions.md) §6.1 与 [`security-audit-2026-09-23.md`](./security-audit-2026-09-23.md) §4.4.1。
+  [`extensions.md`](./extensions.md) §6.1 与 [`security-audit-2026-09-23.md`](./archive/security-audit-2026-09-23.md) §4.4.1。
 
 ---
 
@@ -172,7 +172,7 @@
 
 > 本节在 2026-11-29 章节编号整理前曾登记为 §9；现行「版本与演进」固定为 §9、「内置扩展如何注册」固定为 §10。
 
-随包分发物可携带**发行方 detached 签名**（O14/F12 立项与完整选型见 [`extension-signing-plan.md`](./extension-signing-plan.md)；实现 `dd-host/src/signing.rs`）。本节登记宿主的 `.sig` 发现与校验规则——**清单 schema 与字节零改动**，本节为扫描层分发契约（不触碰协议 §13 的 NDJSON 方法面，无需 MINOR 递增）：
+随包分发物可携带**发行方 detached 签名**（O14/F12 立项与完整选型见 [`extension-signing-plan.md`](./archive/extension-signing-plan.md)；实现 `dd-host/src/signing.rs`）。本节登记宿主的 `.sig` 发现与校验规则——**清单 schema 与字节零改动**，本节为扫描层分发契约（不触碰协议 §13 的 NDJSON 方法面，无需 MINOR 递增）：
 
 - **发现**：宿主扫描清单时探测同目录同名 `.sig`（`com.ddrun.filesearch.json` → `com.ddrun.filesearch.json.sig`）；无 `.sig` → 走 §7 既有校验与信任判定（S-05 同意流），行为零变化；
 - **格式**（3 行文本）：`untrusted comment:` 行 + 88 字符 base64 Ed25519 签名（86 数据字符 + 2 个 `=` 填充）+ `trusted comment: manifest=<清单 SHA256 hex> exe=<exe SHA256 hex>`（捆绑锚）；

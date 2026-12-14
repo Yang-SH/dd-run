@@ -1,7 +1,7 @@
 # dd-run 文件搜索执行方案
 
 > **状态**：生效中 ｜ **版本**：v3.23 ｜ **最后更新**：2026-12-13
-> **关联**：[protocol.md](./protocol.md) · [search.md](./search.md) · [search-file-ctrl-f-icons-plan.md](./search-file-ctrl-f-icons-plan.md)
+> **关联**：[protocol.md](./protocol.md) · [search.md](./search.md) · [search-file-ctrl-f-icons-plan.md](./archive/search-file-ctrl-f-icons-plan.md)
 
 ---
 
@@ -72,7 +72,7 @@
 
 ## 4. 真机验收：A-33-05/06/07/08/10（两轮完成，2026-09-15 / 09-17）
 
-> **状态：两轮真机验收完成，除 A-33-08 的跨环境矩阵外均已通过**。逐项实测、耗时分解、复现命令与未闭环项见 **[文件搜索 P2 真机验收报告](./search-file-p2-acceptance-2026-09-15.md)**（本节只留结论，细节不重复）。A-33-01…A-33-04、A-33-09 已通过或代码已具备。
+> **状态：两轮真机验收完成，除 A-33-08 的跨环境矩阵外均已通过**。逐项实测、耗时分解、复现命令与未闭环项见 **[文件搜索 P2 真机验收报告](./archive/search-file-p2-acceptance-2026-09-15.md)**（本节只留结论，细节不重复）。A-33-01…A-33-04、A-33-09 已通过或代码已具备。
 > ⚠️ **红线（收窄后）**：A-33-06 已于 2026-09-17 两分支实测通过，A-33 承诺红线**仅剩 A-33-08**（环境矩阵未覆盖）；P2-6 特殊失败分支已于 2026-11-27 闭环。`es.exe` 前置表述**已于 2026-09-19 解除**（见 §1 与 §8 v3.8）。
 
 表：两轮真机验收结论（环境：Windows 11 (26200) + Everything 1.4.1.1032；**首轮 `es.exe` 缺失，第二轮已装 ES 1.1.0.37**；第二轮产物 `sha256 ea2faf23…4aab6`）。
@@ -87,7 +87,7 @@
 
 ✅ *A-33-03 的 `%` / `#` 实际打开验证——**用户真机批量走查通过（2026-10-07，「真机走查基本无问题」批量确认口径，非逐腿判据记录，发现问题单项重开）**。A-33-09 已并入 CI 门禁；A-33-01…A-33-04 见 §7.4 表。*
 
-**2026-09-16 阈值修订**：A-33-05 的 p50/p95 门禁**经用户决策修订**为 p50 < 30 ms、p95 < 50 ms（原 < 10 ms / < 30 ms 经实测**低于 Everything 引擎地板 11–25 ms**，不可达）；修订依据、复测数据与判定变更见[验收报告](./search-file-p2-acceptance-2026-09-15.md) **§4.1.1**。**这是验收标准的正式修订（记入 §8 版本演进 v3.4），不是静默通过**——原标准下的 ❌ 判定保留在报告 §4.1。
+**2026-09-16 阈值修订**：A-33-05 的 p50/p95 门禁**经用户决策修订**为 p50 < 30 ms、p95 < 50 ms（原 < 10 ms / < 30 ms 经实测**低于 Everything 引擎地板 11–25 ms**，不可达）；修订依据、复测数据与判定变更见[验收报告](./archive/search-file-p2-acceptance-2026-09-15.md) **§4.1.1**。**这是验收标准的正式修订（记入 §8 版本演进 v3.4），不是静默通过**——原标准下的 ❌ 判定保留在报告 §4.1。
 
 **2026-09-17 第二轮（补 `es.exe`）**：装 ES 1.1.0.37 后补跑 `bench` / `fault` —— A-33-05 基线半（降幅 91.27 %）、A-33-06 回落半（3/3 返回真实结果）均达标，**A-33-05 / A-33-06 由「部分」改判「通过」**；同时修掉一个**产品缺陷**：`es.exe` 失败（`rc≠0`，错误仅在 stderr）此前被静默当成「无结果」，现转为可读 `files.error` 项（报告 §4.2.1）。**A-33-10 的恢复判据改为通道级**（旧「有响应」判据会把 es 回落误判为恢复）。
 
@@ -689,7 +689,7 @@ cargo test --workspace -- --ignored   # 可选 L3
 - [x] **防重**：连续多帧不重复进页；Esc 后不立即重进；清空复位可再进。（销勾 2026-10-03：L4 真机验收含防重腿已过，见 §5.6.1 L4 行；T-27 单测锚定）
 - [x] **速度**：在线时输入到填充主观 <200ms；`everything_available()` TTL 内不重复探测。（TTL 探测已由单测覆盖；**「输入到首屏 ≤200ms」真机采样收口（2026-10-07，用户真机 11 条原始样本 / 带词进页子集 7 条：min 36 / p50 48 / p95 102 / max 102 ms → PASS**；rtt max 93、渲染 max 8 ms。4 条 `query=0` 清空回 hint 样本 wait 238–440 ms 属设计内去抖、无首屏语义，**埋点已修正为只结算带词落地样本**；判读 `node tools/gui_e2e_parse.mjs`）
 - [x] **健壮**：退出 Everything / es.exe 不可用 → 返回引导项，不挂起、不 panic。（销勾 2026-10-03：p2 报告 §4.2 形态① 实测 20/20 引导项、max 760 ms ≤2000 ms、零挂起）
-- [x] **回归**：5 扩展 `pages: None` 仍 `-32005`；`cargo test -p dd-ext` 全过。2026-09-08 实证 `cargo test --workspace` **274 passed / 0 failed**。
+- [x] **回归**：5 扩展 `pages: None` 仍 `-32005`；`cargo test -p dd-ext` 全过。2026-09-08 实证 `cargo test --workspace` **全绿**。
 - [x] **单测新增**：`search.rs` 覆盖日期多格式 / `score` 归一化与近因 / 路径索引 round-trip / `get_file_items` 空查询→hint、不可用→guide；`dd-ext-search` 单测由 9 → **21**。`path_to_file_url` 单测（约 :1403-1439）取代原 `pct_encode`。
 
 ### 6.4 已知边界（已解决项记录）
@@ -816,12 +816,12 @@ Win10/11 × Everything 1.4/1.5 分别执行：运行/退出、IPC 可用/不可�
 | A-33-02 | 每结果最多 3 动作；30 条均可生成合法 pid；`PATH_INDEX` 始终 `<=1024` | 离线测试 + 1000 次压力 |
 | A-33-03 | open/reveal/copy 三动作成功率 100%（各 100 次，含空格/Unicode）；失败均有 Toast 无错误副作用 | L1/L2/L3 日志；⚠️ `%`/`#` 实际打开随 §4 一并验证 |
 | A-33-04 | manifest 与 `spec` 能力集合相等；宿主拒绝未声明能力返回可观测错误 | 契约测试 + 宿主集成 |
-| A-33-05 | IPC 查询 p50 <30ms、p95 <50ms（**2026-09-16 修订**；原 <10ms/<30ms 低于 Everything 引擎地板。p99/max 为**观察项**、不作门禁）；相对 `run_es` 基线 p95 降 ≥50%（端到端另设「输入到首屏 ≤200ms」） | ✅ **通过**：门禁内 1000 次 p50 **24.156**／p95 **28.300 ms**（09-17，通道 `ipc` 1000/1000）；**基线 p95 324.213ms → 降幅 91.27% ≥50%**——[报告](./search-file-p2-acceptance-2026-09-15.md) §4.1 / §4.1.1；**端到端「输入到首屏」已收口（v3.13，2026-10-07：带词进页子集 p95 102 ms ≤ 200 PASS，见 §10.7）** |
-| A-33-06 | IPC 不可用 100% 回落 es.exe；均不可用 100% 返回引导项；单请求 ≤2000ms | ✅ **通过**：引导项分支 20/20（max 760ms ≤2000ms）；**回落分支 3/3 返回真实结果**（通道 `ipc->es`）——[报告](./search-file-p2-acceptance-2026-09-15.md) §4.2 / §4.2.1 |
-| A-33-07 | 连续 1000 次无崩溃/线程句柄增长/PATH_INDEX 超限；RSS 增长 <10% | ✅ **通过**：1000 次无崩溃；RSS 稳态 +5.86%、序列非单调；线程恒 5、句柄恒 159——[报告](./search-file-p2-acceptance-2026-09-15.md) §4.3 |
-| A-33-08 | Win11 × Everything 1.4 默认实例 × 非提升 单点有结果；其余环境按「回落承接、不作承诺」 | ⛔ **已结项（2026-12-13）**：本机单点实测通过、回落可观测；1.5／命名实例／Win10／提升格移出覆盖承诺——[报告](./search-file-p2-acceptance-2026-09-15.md) §4.4（P2-6 已于 2026-11-27 闭环） |
+| A-33-05 | IPC 查询 p50 <30ms、p95 <50ms（**2026-09-16 修订**；原 <10ms/<30ms 低于 Everything 引擎地板。p99/max 为**观察项**、不作门禁）；相对 `run_es` 基线 p95 降 ≥50%（端到端另设「输入到首屏 ≤200ms」） | ✅ **通过**：门禁内 1000 次 p50 **24.156**／p95 **28.300 ms**（09-17，通道 `ipc` 1000/1000）；**基线 p95 324.213ms → 降幅 91.27% ≥50%**——[报告](./archive/search-file-p2-acceptance-2026-09-15.md) §4.1 / §4.1.1；**端到端「输入到首屏」已收口（v3.13，2026-10-07：带词进页子集 p95 102 ms ≤ 200 PASS，见 §10.7）** |
+| A-33-06 | IPC 不可用 100% 回落 es.exe；均不可用 100% 返回引导项；单请求 ≤2000ms | ✅ **通过**：引导项分支 20/20（max 760ms ≤2000ms）；**回落分支 3/3 返回真实结果**（通道 `ipc->es`）——[报告](./archive/search-file-p2-acceptance-2026-09-15.md) §4.2 / §4.2.1 |
+| A-33-07 | 连续 1000 次无崩溃/线程句柄增长/PATH_INDEX 超限；RSS 增长 <10% | ✅ **通过**：1000 次无崩溃；RSS 稳态 +5.86%、序列非单调；线程恒 5、句柄恒 159——[报告](./archive/search-file-p2-acceptance-2026-09-15.md) §4.3 |
+| A-33-08 | Win11 × Everything 1.4 默认实例 × 非提升 单点有结果；其余环境按「回落承接、不作承诺」 | ⛔ **已结项（2026-12-13）**：本机单点实测通过、回落可观测；1.5／命名实例／Win10／提升格移出覆盖承诺——[报告](./archive/search-file-p2-acceptance-2026-09-15.md) §4.4（P2-6 已于 2026-11-27 闭环） |
 | A-33-09 | fmt/clippy/workspace 测试/release 打包均 exit 0；协议测试无新增字段 | CI 日志 |
-| A-33-10 | IPC 恢复：Everything 退出→重启后 N 次查询内回 IPC；长驻不永久停留 es.exe 回落态 | ✅ **通过**：三轮注入均恢复（18.06s／10.55s／**15.16s**），09-17 起判据为**通道回到 `ipc`**——[报告](./search-file-p2-acceptance-2026-09-15.md) §4.5 |
+| A-33-10 | IPC 恢复：Everything 退出→重启后 N 次查询内回 IPC；长驻不永久停留 es.exe 回落态 | ✅ **通过**：三轮注入均恢复（18.06s／10.55s／**15.16s**），09-17 起判据为**通道回到 `ipc`**——[报告](./archive/search-file-p2-acceptance-2026-09-15.md) §4.5 |
 
 ### 7.5 不通过处理
 
@@ -950,7 +950,7 @@ Win10/11 × Everything 1.4/1.5 分别执行：运行/退出、IPC 可用/不可�
 
 ## 10. v3.6：`Ctrl+F` 一键直达 + Shell 真实文件图标（2026-09-19 落地）
 
-> 决策与验收清单的完整版见专题方案 [`search-file-ctrl-f-icons-plan.md`](./search-file-ctrl-f-icons-plan.md)；本节是**生效口径**。
+> 决策与验收清单的完整版见专题方案 [`search-file-ctrl-f-icons-plan.md`](./archive/search-file-ctrl-f-icons-plan.md)；本节是**生效口径**。
 
 ### 10.1 进入方式（三条并存）
 
@@ -1045,7 +1045,7 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 
 **E2 探针结论（2026-09-19 实测）**：临时让 `shell_icon` 不再调用 `image`（短路 `hicon_to_png`）后构建，sidecar **876,544 → 779,776 B（−96,768 B）** —— 证明 `image` 依赖确实是体积主因；若按 §10.4 的 E2 选项 ② 实施（自写零依赖 PNG 编码器，`image` 转 dev-dependency），预期 sidecar ≈ **818 KB**、增量 ≈ **48 KB** → **回到 64 KB 预算内**。→ **已于同日实施（选项 ②），见 §10.6**。
 
-**测试与构建**：`cargo test --workspace` **452 passed / 0 failed**（447 基线 + 5 新增单测：`path_keys_are_deferred_to_background` / `icon_budget_expires` / `icon_job_dedup_keeps_single_inflight` / `notify_without_hook_is_noop` / `installed_notifier_receives_page_id_from_other_thread`）；`fmt` 无差异 / `clippy --workspace --all-targets` **0 告警** / `release` 构建 exit 0。
+**测试与构建**：`cargo test --workspace` **全绿**（447 基线 + 5 新增单测：`path_keys_are_deferred_to_background` / `icon_budget_expires` / `icon_job_dedup_keeps_single_inflight` / `notify_without_hook_is_noop` / `installed_notifier_receives_page_id_from_other_thread`）；`fmt` 无差异 / `clippy --workspace --all-targets` **0 告警** / `release` 构建 exit 0。
 
 ### 10.6 E2 处置落地：零依赖 PNG 编码器（2026-09-19）
 
@@ -1062,7 +1062,7 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 | 项 | E2 前 | E2 后 |
 | --- | --- | --- |
 | `dd-ext-search.exe` | 912,384 B（相对基线增量 142,848 B ❌） | **831,488 B（增量 61,952 B ≈ 60.5 KB ✅，余量 3,584 B 压线）** |
-| 宿主 `dd-run.exe` | 8,790,528 B | **8,777,728 B（−12,800 B**；in-process 侧的 `image` 编码链同步被剥除） |
+| 宿主 `dd-run.exe` | ≈8.8 MB | **−12,800 B**；in-process 侧的 `image` 编码链同步被剥除） |
 | `A-IC-06`（验收工具，两轮一致） | FAIL | **PASS** |
 | 图标缓存体量（file-icons，51 文件） | — | **24,456 B**（≈479 B/个，与 `image` 编码产物同量级） |
 
@@ -1072,9 +1072,9 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 
 **独立第三方校验（Python zlib / binascii，与 Rust 实现无关）**：file-icons **51/51**、apps-icons **88/88** 全过（块 CRC 自洽 + zlib 解压长度吻合 + 行滤波还原通过）；**apps 真机回归**：release `dd-ext-apps.exe` 冷缓存全量重抽 90 项 → 88 项 `icon.type=path`（2 glyph），PNG 全部落盘且合法。
 
-**验证**：`cargo test --workspace` **462 passed / 0 failed**（452 + 10：png.rs 往返 6 + 结构 1 + 入参拒绝 1 + 长度/距离码表边界 1 + 校验和已知向量 1）；`fmt` 无差异 / `clippy --workspace --all-targets` **0 告警** / `release` 构建 exit 0。
+**验证**：`cargo test --workspace` **全绿**（452 + 10：png.rs 往返 6 + 结构 1 + 入参拒绝 1 + 长度/距离码表边界 1 + 校验和已知向量 1）；`fmt` 无差异 / `clippy --workspace --all-targets` **0 告警** / `release` 构建 exit 0。
 
-**dist 重打包（已闭环，同日稍后）**：实例关闭后重跑 `bash tools/package.sh` **exit 0**——`dist/dd-run-0.1.1.exe` **8,780,800 B**、`extensions.d/dd-ext-search.exe` **831,488 B**（与源码构建逐字节同源）；分发级冒烟全过：conformance 内置 9 步 exit 0 / 示例扩展 9 步（step 4 = 「has_fallback=false → 宿主不调用该方法，跳过（§6.2）」）/ GUI 5s 事件循环存活 / sidecar breakdown 通道 `ipc` 三档齐全（hint p50 0.137 / empty 13.30 / results 27.8 ms）/ zip 重建后成员与未压缩体积一致。
+**dist 重打包（已闭环，同日稍后）**：实例关闭后重跑 `bash tools/package.sh` **exit 0**——`dist/dd-run-0.1.1.exe`（≈8.8 MB）、`extensions.d/dd-ext-search.exe`（≈832 KB）（与源码构建逐字节同源）；分发级冒烟全过：conformance 内置 9 步 exit 0 / 示例扩展 9 步（step 4 = 「has_fallback=false → 宿主不调用该方法，跳过（§6.2）」）/ GUI 5s 事件循环存活 / sidecar breakdown 通道 `ipc` 三档齐全（hint p50 0.137 / empty 13.30 / results 27.8 ms）/ zip 重建后成员与未压缩体积一致。
 
 ### 10.7 端到端感知指标插桩：E2E 首屏计时（2026-09-19；采样收口 2026-10-07）
 
@@ -1094,7 +1094,7 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 
 **真机采样收口（2026-10-07，v3.13）**：用户真机（修复后构建）11 条原始样本——带词进页子集 7 条 **min 36 / p50 48 / p95 102 / max 102 ms → ≤ 200 ms PASS**（rtt max 93、渲染 max 8 ms）。随采样轮修正两处：① **v3.11 埋点死代码**——`e2e_dispatch_at` 全仓从未赋 `Some` → 落地 `zip` 恒 `None` → 样本自落地起 18 天从未创建（首跑零输出暴露；`fetch_page_warm` / `fetch_page_reheat` 各补一处赋值 + 回归锚单测 `e2e_dispatch_at_set_on_warm_fetch`）；② **空查询不结算**——`query=0` 清空回 hint 落地的去抖等待（首轮 4 条实测 238–440 ms）属设计内防抖、无「输入 → 首屏」语义，计入会拉成假 FAIL。此后采样免人工剔除；随轮验证 `Ctrl+F` 带词进页光标置尾腿通过。「真机采样待做」开放项（验收报告 §5 #4）至此闭环。
 
-**验证**：`cargo test --workspace` **465 passed / 0 failed**（462 + 3）；`fmt` 无差异 / `clippy --workspace --all-targets` **0 告警** / release 构建 exit 0。
+**验证**：`cargo test --workspace` **全绿**（462 + 3）；`fmt` 无差异 / `clippy --workspace --all-targets` **0 告警** / release 构建 exit 0。
 
 ### 10.8 图标口径修复：COM 初始化 + `dir` 键属性口径 + 缓存版本位（2026-12-07）
 
@@ -1120,7 +1120,7 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 | `icon_ms`（30 条/查询，冷缓存） | 冷首抽 106 / 125 ms（旧 release）vs 124 / 104 ms（新 debug）、同查询二次 35 / 25 vs 23 / 18 ms、热缓存 0.1 vs 0.3 ms——**无回退**（对拍吃亏的是新码：debug 对 release） |
 | 冷缓存首屏 | 全是 `ext:`/`dir` 键的查询 30/30 条直接给 path 图标（同步预算内抽完）；`path:` 键仍先 glyph、后台落盘后经 `items_changed` 补齐 |
 
-**门禁**：`dd-ext --lib` **168 passed / 0 failed / 3 ignored**（+3：取图模式判据、缓存版本位、`ensure_com` 幂等）；`clippy -p dd-ext --all-targets -- -D warnings` 零告警；`rustfmt --check` 对改动文件零差异。
+**门禁**：`dd-ext --lib` **全绿（3 ignored）**（+3：取图模式判据、缓存版本位、`ensure_com` 幂等）；`clippy -p dd-ext --all-targets -- -D warnings` 零告警；`rustfmt --check` 对改动文件零差异。
 
 **已知边界**：① 旧目录 `file-icons/` 不自动删除（不再被读取、也不会增长，可手删）；② 只重打 sidecar 即生效，但 sidecar 二进制哈希变化会让 `%APPDATA%\dd-run\trust.json` 的 `exe_sha256` 失效 → 首启需再点一次 Allow；③ 根页仍不吃 `files.results` 的 `items_changed`（§11 既有口径），升级后**首个**含 `.exe` 的查询在根页可能先 glyph，第二次输入起正常。
 
@@ -1128,7 +1128,7 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 
 ## 11. 本地索引回落（v3.18，2026-12-04；v3.19，2026-12-08 增索引范围；v3.20，2026-12-09 增 Everything 开关）
 
-> **决策与任务来源**：[file-search-local-index-plan-2026-12-03.md](./file-search-local-index-plan-2026-12-03.md) v0.4 · [file-search-local-index-implementation-2026-12-04.md](./file-search-local-index-implementation-2026-12-04.md) · 后端开关：[file-search-everything-switch-plan-2026-12-07.md](./file-search-everything-switch-plan-2026-12-07.md)。本节为**生效口径**；状态机与边界以本节为准。
+> **决策与任务来源**：[file-search-local-index-plan-2026-12-03.md](./archive/file-search-local-index-plan-2026-12-03.md) v0.4 · [file-search-local-index-implementation-2026-12-04.md](./archive/file-search-local-index-implementation-2026-12-04.md) · 后端开关：[file-search-everything-switch-plan-2026-12-07.md](./archive/file-search-everything-switch-plan-2026-12-07.md)。本节为**生效口径**；状态机与边界以本节为准。
 
 ### 11.1 定位与生效条件
 
@@ -1196,7 +1196,7 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 | `DDRUN_INDEX_EXCLUDE` / `DD_EXT_CFG_INDEX_EXCLUDE` | 默认表 | `;` 分隔目录名，最多 32 项、每项 ≤64 字符；`none` 表示不排除 |
 | `DDRUN_DISABLE_EVERYTHING` | 未设 | 置 `1`（也接受 `true`/`yes`/`on`）跳过 Everything 全部探活与查询，直接走内置索引。**宿主总是显式注入 `0`/`1`**（设置页「Everything 搜索」为唯一事实源）；仅在命令行/CI 直接跑 sidecar 时由环境独立控制 |
 
-> `DD_EXT_CFG_INDEX_*` 为宿主预留通道，优先级高于 `DDRUN_INDEX_*`。**2026-12-08 起宿主按下发范围写 `INDEX_SCOPE`**（默认 `default`），因此显式设置过 `DDRUN_INDEX_ROOTS` 的高级用户升级后会被默认档覆盖——需在设置页改用「自定义」录入同一批目录（口径见 [file-search-index-scope-plan-2026-12-08.md](./file-search-index-scope-plan-2026-12-08.md) §3.8）。
+> `DD_EXT_CFG_INDEX_*` 为宿主预留通道，优先级高于 `DDRUN_INDEX_*`。**2026-12-08 起宿主按下发范围写 `INDEX_SCOPE`**（默认 `default`），因此显式设置过 `DDRUN_INDEX_ROOTS` 的高级用户升级后会被默认档覆盖——需在设置页改用「自定义」录入同一批目录（口径见 [file-search-index-scope-plan-2026-12-08.md](./archive/file-search-index-scope-plan-2026-12-08.md) §3.8）。
 
 ### 11.7 日志（前缀 `dd-ext-filesearch`）
 
@@ -1224,7 +1224,7 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 | 全量 | `cargo test --workspace` | **917/0/13**（T0 基线 827） |
 | 工具口径 | conformance / fault 注入 `DDRUN_DISABLE_LOCAL_INDEX=1`，保持「无 Everything → 空页 / guide」观察口径 | 通过（本机 mingw 空格路径阻塞，MSVC 等效验证） |
 | 真机矩阵（T13） | 隔离 APPDATA / 当前 release 产物 15 腿：Everything 运行态零回归、无缓存写入、目录导航、右键菜单、真实图标、根页内联；退出态骨架 / 缓存命中与重建 / 中文多词 / 30 条上限 / 受限根 / 禁用引导 / 3 万截断 / 特殊文件名 | **15/15 通过**：腿 14 复测发现边车重生时首请求可能先于缓存加载返回 `Building`，缓存命中路径补 `notify_page()` 后页面自动刷新（新增回归测试） |
-| 体积 | sidecar `dd-ext-search.exe` 868,352 → 1,039,872 B（+171,520 B ≈ 167.5 KB） | ⚠️ **例外接受**：超 64 KB 硬门，归因显示模块自身 61.5 KB 已接近整个预算，维护者决定另立项优化 |
+| 体积 | sidecar `dd-ext-search.exe` ≈848 KB → ≈1,016 KB（+171,520 B ≈ 167.5 KB） | ⚠️ **例外接受**：超 64 KB 硬门，归因显示模块自身 61.5 KB 已接近整个预算，维护者决定另立项优化 |
 
 > 测试确定性：单测只使用注入临时根与显式路径，不读真实桌面 / 文档 / 下载，不依赖本机 Everything / `es.exe`，不写真实 APPDATA。
 
@@ -1236,7 +1236,7 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 | --- | ---: | ---: | --- |
 | 3 万条扫描（SSD，深度 4） | ≤5 s | **55 ms**（30,010 文件，`truncated=true`） | ✅ |
 | 索引内存（3 万条，稳态增量） | ≤8 MB | **6.22 MB**（稳态 16.88 − 基线 10.66；峰值 31.36 MB 含扫描/排序瞬时） | ✅（稳态） |
-| 缓存加载（3 万条） | ≤100 ms | **6.78 ms**（release 合成，缓存 2,040,112 B） | ✅ |
+| 缓存加载（3 万条） | ≤100 ms | **6.78 ms**（release 合成，缓存约 2 MB） | ✅ |
 | 缓存写入（3 万条） | ≤100 ms | **22.03 ms**（release 合成） | ✅ |
 | 本地搜索 p50（3 字符） | ≤50 ms | **6.34 ms** | ✅ |
 | 本地搜索 p95 | ≤150 ms | **8.01 ms** | ✅ |
@@ -1245,7 +1245,7 @@ E2 处置（**已采纳选项 ②，2026-09-19 用户决策**，落地记录见 
 | 全命中候选截断 | 3000 | **3000**（release 7.89 ms） | ✅ |
 | sidecar 体积增量 | ≤64 KB 硬门 | **+171,520 B**（例外接受，另立项优化） | ⚠️ 例外 |
 
-> 门禁：`cargo test --workspace` **919 passed / 0 failed / 16 ignored**（含 3 条性能测试）；fmt / clippy / docscan 全绿。
+> 门禁：`cargo test --workspace` **全绿（16 ignored）**（含 3 条性能测试）；fmt / clippy / docscan 全绿。
 
 > **边车回收/重启的刷新保证（v3.18 修复）**：缓存命中时主动发一次 `items_changed(files.results)`；即使首个查询因加载竞态先返回 `Building`，页面也会在缓存就绪后自动重拉，无需用户重新输入。冷启动时通知器尚未安装则为空操作，无副作用。
 | v3.22 | 2026-12-13 | **提升(UIPI) 格降级**：该格验收价值是「回落可观测」而非「直连可达」，改按「不承诺直连、以 s.exe 回落承接」，不再列入待测；A-33-08 余 Everything 1.5 与 1.5 命名实例两格，§1/§5/§7.4 同步 |

@@ -98,7 +98,7 @@
 - **默认单条消息上限 1 MiB（1 048 576 字节）**，握手时由宿主通过 `transport.max_message_bytes` 告知。
 - ⚠️ **v1.0 未定义「扩展回传更低上限」的承载字段**：`InitializeResult` 没有对应成员，实现方不得假设扩展可下调上限。若将来需要，按 §13 走 `MINOR` 演进新增可选字段。
 - 收到超过上限的消息：接收方应回一个 `-32600 Invalid Request` 错误（若无法解析 `id` 则 `id` 为 `null`），**并关闭连接**——继续读取可能导致流错位。
-- ✅ **实现现状（2026-09-15）**：两侧均已按本节实现——收到超限帧即回 `-32600`（`id: null`，`data.reason = message_too_large`）并**关闭连接**：宿主由 `process.rs::abort_oversized` 终止子进程，扩展由 `dd-ext::run` 退出。帧层判定出自 `dd-protocol::framing` 的 `Frame::TooLarge`，错误响应形状收口于 `dd-protocol::envelope`。详见 [optimization-plan](./optimization-plan.md) §2.2.1。
+- ✅ **实现现状（2026-09-15）**：两侧均已按本节实现——收到超限帧即回 `-32600`（`id: null`，`data.reason = message_too_large`）并**关闭连接**：宿主由 `process.rs::abort_oversized` 终止子进程，扩展由 `dd-ext::run` 退出。帧层判定出自 `dd-protocol::framing` 的 `Frame::TooLarge`，错误响应形状收口于 `dd-protocol::envelope`。详见 [optimization-plan](./archive/optimization-plan.md) §2.2.1。
 
 ### 2.4 读写循环要求
 
@@ -109,7 +109,7 @@
 - **stderr 只用于日志/诊断**，接收方不得解析。
 - 宿主应捕获扩展 stderr 并在崩溃时写入自身日志（对应验收 A8 的可观测性）。
 - 扩展**不得**把结构化协议信息写进 stderr。
-- ✅ **实现现状（2026-09-15）**：两侧日志统一经 `log` facade + `dd-protocol::logging` 的 stderr 后端输出（**后端恒写 stderr**，从机制上排除污染 stdout 协议通道的可能）；级别与 target 过滤用环境变量 `DDRUN_LOG`（默认 `debug`，与接入前逐行等价）。宿主对扩展 stderr 的捕获与崩溃诊断见 `ExtensionProcess::failure_detail`。详见 [optimization-plan](./optimization-plan.md) §2.4.1。
+- ✅ **实现现状（2026-09-15）**：两侧日志统一经 `log` facade + `dd-protocol::logging` 的 stderr 后端输出（**后端恒写 stderr**，从机制上排除污染 stdout 协议通道的可能）；级别与 target 过滤用环境变量 `DDRUN_LOG`（默认 `debug`，与接入前逐行等价）。宿主对扩展 stderr 的捕获与崩溃诊断见 `ExtensionProcess::failure_detail`。详见 [optimization-plan](./archive/optimization-plan.md) §2.4.1。
 
 ---
 
@@ -154,7 +154,7 @@
 
 > ✅ **实现现状（2026-09-15）**：上表各条均已在两侧接线（共享 `dd-protocol::envelope`）——`jsonrpc` 缺失 / 非 `"2.0"`、`id` 类型非法、`params` 非对象、`result`+`error` 并存、`method` 非字符串一律回 `-32600`，并在 `data.reason` 标明具体 kind；`id` 能解析时回带上，否则为 `null`（§2.3）。
 >
-> ⚠️ 其中 **`"id": null` 判为合法**（视同「无 id」）：本协议自身的 `-32600`/`-32700` 响应在无法确定 id 时即为此形状，若判为非法，对端收到**合法**错误响应会被再次判非法并回错，往返互喷形成自激回路。已在 `envelope::tests` 与 `dd-ext` 双侧锁定。详见 [optimization-plan](./optimization-plan.md) §2.2.1。
+> ⚠️ 其中 **`"id": null` 判为合法**（视同「无 id」）：本协议自身的 `-32600`/`-32700` 响应在无法确定 id 时即为此形状，若判为非法，对端收到**合法**错误响应会被再次判非法并回错，往返互喷形成自激回路。已在 `envelope::tests` 与 `dd-ext` 双侧锁定。详见 [optimization-plan](./archive/optimization-plan.md) §2.2.1。
 
 ### 3.3 `id` 规则
 
@@ -167,7 +167,7 @@
 
 JSON-RPC 2.0 允许数组形式的批量请求，**本协议不支持**。收到数组 → 回 `-32600 Invalid Request`。
 
-> ✅ **实现现状（2026-09-15）**：两侧均已回 `-32600`（`data.reason = batch_array`）——扩展侧此前误回的 `-32700` 已纠正。判定收口于 `dd-protocol::envelope`，与宿主侧同一份规则。详见 [optimization-plan](./optimization-plan.md) §2.2.1。
+> ✅ **实现现状（2026-09-15）**：两侧均已回 `-32600`（`data.reason = batch_array`）——扩展侧此前误回的 `-32700` 已纠正。判定收口于 `dd-protocol::envelope`，与宿主侧同一份规则。详见 [optimization-plan](./archive/optimization-plan.md) §2.2.1。
 
 ---
 
