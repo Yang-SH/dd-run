@@ -10,10 +10,14 @@
 //   R-INDEX-1 docs/*.md（非 archive）必须登记在 docs/INDEX.md
 //   R-INDEX-2 状态列取值必须是 INDEX §4.1 的五种之一
 //   R-ARCH-1  已落地/已完成/已实施/已结项的文档不得留在 docs/ 根（须归档）
+//   R-ARCH-2  AGENTS.md 不得链接归档（归档是记录，不是工作入口）
 //   R-DRIFT-1 非归档、非 CHANGELOG 的文档不得写死测试计数（必然漂移）
 //   R-DRIFT-2 README 的版本号必须等于 workspace Cargo.toml 的 version
+//   R-DRIFT-3 非归档文档不得写死产物字节数（每次构建都变）
 //   R-DUP-1   长段落不得在多份文档里逐字重复（事实唯一）
 //   R-BUDGET-1 单文档 ≤ 60 KB，例外须在 ALLOW 登记理由
+//   R-REF-1   「implementation.md §N」「INDEX.md §N」必须指向真实章节
+//   R-REF-2   search-file.md 的 §N 必须能在本文或其归档里找到
 //
 // 用法：
 //   node tools/agent-context.mjs audit [--json out.json]   打印清单（字节/行数/引用/探针分/会话命中）
@@ -272,6 +276,38 @@ for (const r of rows) {
     }
     for (const m of txt.matchAll(/INDEX\.md`?\s*§(\d+)/g)) {
       if (!indexSec.has(m[1])) add("R-REF-1", `${r.path} 引用 INDEX.md §${m[1]}，该章节不存在`);
+    }
+  }
+}
+
+// R-REF-2：文档内的「§N」引用必须能在本文（或它自己指向的归档）里找到对应标题。
+// 只对 search-file.md 启用：它的 §N 全部是自引用；implementation.md 混引设计文档、
+// 协议与归档记录，机器无法只凭 "§N" 判断目标，改用 R-REF-1 的显式命名形式。
+{
+  const headingsOf = (rel) => {
+    if (!existsSync(join(ROOT, rel))) return new Set();
+    const s = new Set();
+    for (const m of read(rel).matchAll(/^#{2,4}\s*(\d+(?:\.\d+)?)[.、\s]/gm)) s.add(m[1]);
+    return s;
+  };
+  for (const rel of ["docs/search-file.md"]) {
+    if (!existsSync(join(ROOT, rel))) continue;
+    const txt = read(rel);
+    const known = headingsOf(rel);
+    for (const m of txt.matchAll(/\]\((\.\/archive\/[^)#]+\.md)\)/g)) {
+      for (const n of headingsOf("docs/" + m[1].replace(/^\.\//, ""))) known.add(n);
+    }
+    for (const m of txt.matchAll(/§(\d+(?:\.\d+)?)/g)) {
+      if (!known.has(m[1])) add("R-REF-2", `${rel} 引用 §${m[1]}，本文与归档里都没有这一节`);
+    }
+  }
+}
+
+// R-ARCH-2：根指令不得把智能体送进历史档案（归档是记录，不是工作入口）。
+{
+  if (existsSync(join(ROOT, "AGENTS.md"))) {
+    for (const m of read("AGENTS.md").matchAll(/\]\(([^)]*docs\/archive\/[^)]+)\)/g)) {
+      add("R-ARCH-2", `AGENTS.md 链接了归档 ${m[1]}（应指向 docs/INDEX.md 的归档表）`);
     }
   }
 }

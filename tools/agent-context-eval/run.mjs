@@ -188,14 +188,74 @@ function blind(runDirArg) {
   log(`blind diff: ${dest} (${diff.split("\n").length} lines) — 评分只看此文件与 score.json`);
 }
 
+/** 汇总 18 次运行，按预注册阈值给结论；缺格就是"未完成"，不做插值。 */
+function report() {
+  const dir = join(OUT, "runs");
+  if (!existsSync(dir)) {
+    console.log("还没有任何运行：先 plan，再用 AGENT_CMD 跑 run。");
+    process.exitCode = 1;
+    return;
+  }
+  const cells = new Map(); // `${task}-${cond}` -> [scores]
+  for (const name of readdirSync(dir)) {
+    const metaPath = join(dir, name, "meta.json");
+    const scorePath = join(dir, name, "score.json");
+    if (!existsSync(metaPath) || !existsSync(scorePath)) continue;
+    const meta = JSON.parse(readFileSync(metaPath, "utf8"));
+    const score = JSON.parse(readFileSync(scorePath, "utf8")).score;
+    const key = `${meta.task}-${meta.condition}`;
+    if (!cells.has(key)) cells.set(key, []);
+    cells.get(key).push(score);
+  }
+  const median = (xs) => {
+    const s = [...xs].sort((a, b) => a - b);
+    const mid = s.length >> 1;
+    return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+  };
+  const rows = [];
+  for (const task of Object.keys(TASKS)) {
+    for (const c of CONDITIONS) {
+      const xs = cells.get(`${task}-${c}`) || [];
+      rows.push({ task, condition: c, n: xs.length, median: xs.length ? +median(xs).toFixed(2) : null });
+    }
+  }
+  console.table(rows);
+  const verdicts = [];
+  for (const task of Object.keys(TASKS)) {
+    const get = (c) => rows.find((r) => r.task === task && r.condition === c);
+    const [a, b, c] = ["A", "B", "C"].map(get);
+    if ([a, b, c].some((r) => r.n < REPS)) {
+      verdicts.push({ task, verdict: "incomplete", detail: `需要每格 ${REPS} 次，当前 A/B/C=${a.n}/${b.n}/${c.n}` });
+      continue;
+    }
+    const base = Math.max(b.median, c.median);
+    if (a.median >= base + 2.0) verdicts.push({ task, verdict: "keep-A", detail: `A ${a.median} ≥ max(B,C) ${base} + 2.0` });
+    else if (b.median >= c.median + 1.5) verdicts.push({ task, verdict: "drop-to-B", detail: `A ${a.median} < ${base} + 2.0；B ${b.median} ≥ C ${c.median} + 1.5` });
+    else verdicts.push({ task, verdict: "drop-to-C", detail: `A ${a.median} 未达标，B ${b.median} 未超 C ${c.median} + 1.5` });
+  }
+  console.table(verdicts);
+  const done = verdicts.every((v) => v.verdict !== "incomplete");
+  const keepA = done && verdicts.every((v) => v.verdict === "keep-A");
+  const summary = {
+    generated: new Date().toISOString(),
+    complete: done,
+    conclusion: done ? (keepA ? "保留完整指令集（A）" : "降级到更低文本量条件") : "L2 未完成：不以缺格推断",
+    verdicts,
+  };
+  mkdirSync(OUT, { recursive: true });
+  writeFileSync(join(OUT, "report.json"), JSON.stringify(summary, null, 2));
+  console.log(`结论：${summary.conclusion}（详见 ${join(OUT, "report.json")}）`);
+}
+
 const [sub, ...rest] = process.argv.slice(2);
 try {
   if (sub === "plan") plan();
   else if (sub === "run") run(rest);
   else if (sub === "score") score(rest[1]);
   else if (sub === "blind") blind(rest[1]);
+  else if (sub === "report") report();
   else {
-    console.log("用法：plan | run --task T1|T2 --condition A|B|C --rep N | score --run-dir D | blind --run-dir D");
+    console.log("用法：plan | run --task T1|T2 --condition A|B|C --rep N | score --run-dir D | blind --run-dir D | report");
     process.exitCode = 2;
   }
 } catch (e) {

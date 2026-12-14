@@ -105,3 +105,37 @@ test("R-BUDGET-1：单文档超预算即失败（归档不受限）", () => {
   assert.doesNotMatch(r.out, /docs\/archive\/old\.md/);
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("R-REF-2：search-file 的 §N 指向不存在的章节即失败（含归档目标）", () => {
+  const dir = fixture({
+    ...BASE,
+    "docs/INDEX.md": "# 索引\n\n| [`protocol.md`](./protocol.md) | 已冻结 | 契约 |\n| [`search-file.md`](./search-file.md) | 生效中 | 文件搜索 |\n",
+    "docs/search-file.md": "# 搜索\n\n## 1. 结论\n\n见 §1 与 [§9（归档）](./archive/history.md)。\n",
+    "docs/archive/history.md": "# 历史\n\n## 9. 旧事\n\n### 9.1 细节\n",
+  });
+  const ok = run(dir);
+  assert.equal(ok.code, 0, ok.out);
+
+  const bad = fixture({
+    ...BASE,
+    "docs/INDEX.md": "# 索引\n\n| [`protocol.md`](./protocol.md) | 已冻结 | 契约 |\n| [`search-file.md`](./search-file.md) | 生效中 | 文件搜索 |\n",
+    "docs/search-file.md": "# 搜索\n\n## 1. 结论\n\n见 §9.9。\n",
+  });
+  const r = run(bad);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /R-REF-2/);
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(bad, { recursive: true, force: true });
+});
+
+test("R-ARCH-2：根指令不得把智能体送进归档", () => {
+  const dir = fixture({
+    ...BASE,
+    "AGENTS.md": "# AGENTS\n\n先读 [旧方案](docs/archive/old.md)。\n",
+    "docs/archive/old.md": "# 旧\n",
+  });
+  const r = run(dir);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /R-ARCH-2/);
+  rmSync(dir, { recursive: true, force: true });
+});
