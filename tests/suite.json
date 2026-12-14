@@ -16,6 +16,11 @@
       "legacyRefs": ["Build (workspace, all targets)", "Format check", "Clippy (-D warnings)", "Docs consistency (docscan)", "Agent context budget (agent-context)"],
       "commands": [
         {
+          "id": "preflight",
+          "program": "node",
+          "args": ["tools/preflight.mjs"]
+        },
+        {
           "id": "build",
           "program": "cargo",
           "args": ["build", "--workspace", "--all-targets"],

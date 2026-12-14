@@ -9,7 +9,7 @@
 
 - **工具链**：`rust-toolchain.toml` 钉的频道在 Windows 上解析为 msvc 宿主，而本机没有 VS 链接器。
   一律用 `cargo +stable-x86_64-pc-windows-gnu <cmd>`；出包/真机构建还需完整 mingw-w64 的 `bin` 在 `PATH` 前（`tools/package.sh` 依赖）。
-- **`PATH` 必须含 `C:\Windows\System32` 与 Git 的 `bin`/`usr/bin`**：缺前者会让超时用例假失败，缺后者会让 Node 侧 `bash` 用例成批假失败。`node tools/preflight.mjs` 会先替你查。
+- **`PATH` 必须含 `C:\Windows\System32` 与 Git 的 `bin`/`usr/bin`**：缺前者会让超时用例假失败，缺后者会让 Node 侧 `bash` 用例成批假失败。`node tools/preflight.mjs` 会先替你查（WARN 不拦构建，只解释假失败）。
 - **行尾按文件现状保留**（`i/lf w/crlf`）。批量改源码走字节级替换；改完用 `git ls-files --eol` 与 `git diff --numstat`（增删对称）确认没有整文件行尾翻转。
 
 ## 验证
