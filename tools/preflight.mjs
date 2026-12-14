@@ -6,8 +6,7 @@
 //
 // 用法：node tools/preflight.mjs（exit 0 = 可以开工；1 = cargo 都没有；2 = 非 Windows 跳过细分检查）
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { findGccDir } from "./preflight-mingw.mjs";
 
 const isWindows = process.platform === "win32";
 const fails = [];
@@ -39,9 +38,10 @@ if (isWindows) {
     : cargoWorks(["+stable-x86_64-pc-windows-gnu", "--version"]);
   if (!gnuOk) warns.push("未解析到 windows-gnu 工具链：本机无 VS 链接器，`cargo build` 会缺链接器（装 stable-x86_64-pc-windows-gnu 或设 RUSTUP_TOOLCHAIN）");
 
-  const mingw = ["C:\\ProgramData\\mingw64\\bin", "C:\\mingw64\\bin"].some((p) => existsSync(join(p, "gcc.exe")));
-  notes.push(`mingw64=${mingw ? "found" : "absent"}`);
-  if (!mingw) notes.push("（只在 tools/package.sh / 真机构建时需要，日常 cargo build 走 rust-mingw self-contained）");
+  // mingw：按 PATH 查 gcc（安装位置不固定），历史默认目录兜底。见 preflight-mingw.mjs。
+  const gccDir = findGccDir(process.env.PATH || "");
+  notes.push(`mingw64=${gccDir ? "found" : "absent"}${gccDir ? `（${gccDir}）` : ""}`);
+  if (!gccDir) notes.push("（只在 tools/package.sh / 真机构建时需要，日常 cargo build 走 rust-mingw self-contained）");
 } else {
   notes.push("非 Windows：跳过 PATH/工具链细分检查");
 }
