@@ -1,6 +1,6 @@
 # 上下文消融 · 执行骨架
 
-预注册（任务、判据、阈值、隔离与盲化程序）在 [`../../docs/agent-context/ABLATION-PREREGISTRATION.md`](../../docs/agent-context/ABLATION-PREREGISTRATION.md)。本目录只做机械部分：隔离工作树、条件注入、探针评分、盲化 diff、汇总判定。**不含模型**。
+对接 runner 的五条硬要求与 18 格流程图见 [`RUNNER.md`](RUNNER.md)；预注册（任务、判据、阈值、隔离与盲化程序）在 [`../../docs/agent-context/ABLATION-PREREGISTRATION.md`](../../docs/agent-context/ABLATION-PREREGISTRATION.md)。本目录只做机械部分：隔离工作树、条件注入、探针评分、盲化 diff、汇总判定。**不含模型**。
 
 ```bash
 # 0) 生成 18 次运行的计划（2 任务 × 3 条件 × 3 次）
