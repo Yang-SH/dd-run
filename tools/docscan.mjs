@@ -23,11 +23,14 @@ for (const d of [join(ROOT, "docs"), ROOT]) {
 }
 
 // ── ① 链接可达性 ──
+// CHANGELOG 豁免：发版史只追加不改写，其中的旧路径是撰写时点记录，不是活引用。
+const linkExempt = new Set(["CHANGELOG.md"]);
 const linkRe = /\]\((\.{0,2}\/?[^)#]+\.md)(#[^)]*)?\)/g;
 const links = {}, broken = [];
 for (const p of files) {
   const txt = readFileSync(p, "utf-8");
   const rel = relative(ROOT, p).replaceAll("\\", "/");
+  if (linkExempt.has(rel)) continue;
   const out = new Set();
   for (const m of txt.matchAll(linkRe)) {
     const target = resolve(dirname(p), m[1]);
@@ -115,6 +118,7 @@ const refSeen = new Set();
 let refChecked = 0;
 for (const p of files) {
   const rel = relative(ROOT, p).replaceAll("\\", "/");
+  if (linkExempt.has(rel)) continue;
   const txt = readFileSync(p, "utf-8");
   for (const m of txt.matchAll(/`([^`\n]+)`/g)) {
     const tok = m[1].trim();
