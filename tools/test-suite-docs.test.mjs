@@ -76,9 +76,11 @@ test("release metadata stays synchronized without pinning prose", () => {
   assert.equal(latest, version, "CHANGELOG 最新段落必须等于 Cargo.toml 版本");
 
   const section = changelog.slice(changelog.indexOf(`## [${version}]`), changelog.indexOf("\n## [", changelog.indexOf(`## [${version}]`) + 5));
-  assert.match(section, /状态：已发布/, "最新段必须标注已发布（避免候选与发布混淆）");
-  assert.match(section, new RegExp(`tag \`v${version.replace(/\./g, "\\.")}\``), "最新段必须标注 tag");
-  assert.match(section, /releases\/tag|run[^\n]*`\d{6,}`/i, "最新段必须能追到一次 release run");
+  assert.match(section, /状态：(待发布|已发布)/, "最新段必须显式标注待发布或已发布，避免候选与发布状态混淆");
+  if (/状态：已发布/.test(section)) {
+    assert.match(section, new RegExp(`tag \`v${version.replace(/\./g, "\\.")}\``), "已发布段必须标注 tag");
+    assert.match(section, /releases\/tag|run[^\n]*`\d{6,}`/i, "已发布段必须能追到一次 release run");
+  }
 
   const lock = rootFile("Cargo.lock");
   for (const pkg of ["dd-dev", "dd-ext", "dd-ext-sample", "dd-gui", "dd-host", "dd-run-cli"]) {
