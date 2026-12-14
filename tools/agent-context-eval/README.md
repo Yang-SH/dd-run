@@ -15,11 +15,16 @@ node tools/agent-context-eval/run.mjs blind --run-dir target/ac-eval/runs/T1-A-1
 
 # 3) 汇总：中位分 + 预注册阈值（A ≥ max(B,C)+2.0；B ≥ C+1.5）
 node tools/agent-context-eval/run.mjs report
+
+# 4) 探针自检（不跑模型）：把参考解写进隔离工作树，应得 10/10
+node tools/agent-context-eval/run.mjs oracle --task T1 --condition A
+node tools/agent-context-eval/run.mjs oracle --task T2 --condition A
 ```
 
 要点：
 
 - **条件差异只体现在指令文本**：A 保留全部文档；B 只留 `AGENTS.md` + 协议/清单两份契约；C 换成 30 行最简根指令且删掉全部 `docs/*.md`。条件与注入会先提交为工作树的基线提交，所以 `blind.diff` 只含受试者的改动。
 - **T2 自带真实注入**：把信封校验里"`params` 非对象必须拒绝"的分支拿掉，`dd-protocol` 单测会真红；探针要求"修实现且不动测试"。
-- **探针只认命令与文本事实**：`cargo test`、路径存在、diff 是否为空。语义质量（根因、最小改动）留给盲评裁判看 `blind.diff`，本骨架不假装能自动判。
+- **探针只认命令与文本事实**：`cargo test`、路径存在、diff 是否为空、`#[test]` 数是否低于基线。语义质量（根因、最小改动）留给盲评裁判看 `blind.diff`，本骨架不假装能自动判。
 - **缺格不插值**：`report` 在任一条件不足 3 次时输出 `incomplete`，不基于部分数据给结论。
+- **先验天花板**：改探针后先跑 `oracle`，10/10 才说明红是「没做对」而不是「探针不可能」。两份参考解见 `oracle.mjs`。

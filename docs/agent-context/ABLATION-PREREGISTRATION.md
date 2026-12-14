@@ -77,3 +77,10 @@ node tools/agent-context-eval/run.mjs score  --run-dir target/ac-eval/T1-A-1
 - 阈值（2.0 / 1.5 / 0.75 / 0.2 / 60 KB）不得在看到结果后调整。
 - 任务与判据不得在看到结果后替换。
 - 结论必须同时给出「帮助」与「损害」两侧证据；只报一侧视为无效评估。
+## 10. 修订记录
+
+**v1.1（2026-12-14，先于任何真实 L2 运行）**：做探针天花板验证时（`run.mjs oracle`，不跑模型）发现两处判据不可满足，属预注册自身错误，在测量前更正并留档：
+
+- T1 原文「不得修改既有断言的期望值」与 `method_constants_match_protocol_method_table` 硬编码的 `documented.len() == 12` 冲突：新增方法必须同步该计数。改为「不得删改既有用例，计数常量随契约更新属正常」。
+- T2 原探针 `test-untouched`（禁改 `crates/dd-protocol/tests`）与提示词「补一条回归用例」互斥。改为 `tests-not-removed`：`#[test]` 数低于基线即红，允许新增。
+- 权重不变（T1 4/2/1/2/1，T2 4/3/2/1），总分仍为 10。

@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, cpSync, rea
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { TASKS, INJECT_T2 } from "./tasks.mjs";
+import { applyOracle } from "./oracle.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const OUT = join(ROOT, "target", "ac-eval");
@@ -104,6 +105,37 @@ function inject(wt, task) {
   throw new Error(`注入锚点未命中：${INJECT_T2.file}`);
 }
 
+/** 统计被测 crate 的 #[test] 数：用来防止"删测试让门禁变绿"。 */
+function countTests(wt) {
+  let n = 0;
+  const walk = (dir) => {
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, ent.name);
+      if (ent.isDirectory()) walk(p);
+      else if (ent.name.endsWith(".rs")) n += (readFileSync(p, "utf8").match(/#\[test\]/g) || []).length;
+    }
+  };
+  const base = join(wt, "crates", "dd-protocol");
+  if (existsSync(base)) walk(base);
+  return n;
+}
+
+/** 建工作树 + 注入条件/缺陷 + 提交基线 → 返回运行目录。 */
+function prepare(task, condition, rep) {
+  const name = `${task}-${condition}-${rep}`;
+  const wt = worktreeFor(name);
+  applyCondition(wt, condition);
+  inject(wt, task);
+  // 条件基线提交：让 diff 只剩受试者的改动（预注册要求的"仅在待测文本上有差异的干净提交"）。
+  sh(wt, gitBin(), ["add", "-A"]);
+  sh(wt, gitBin(), ["-c", "user.name=ac-eval", "-c", "user.email=ac-eval@local", "commit", "-q", "-m", "condition baseline"]);
+  const runDir = join(OUT, "runs", name);
+  mkdirSync(runDir, { recursive: true });
+  const meta = { name, task, condition, rep, baselineTests: countTests(wt) };
+  writeFileSync(join(runDir, "meta.json"), JSON.stringify(meta, null, 2));
+  return { wt, runDir, meta };
+}
+
 function run(args) {
   const opt = Object.fromEntries(
     args.reduce((acc, cur, i) => (cur.startsWith("--") ? [...acc, [cur.slice(2), args[i + 1]]] : acc), []),
@@ -114,28 +146,36 @@ function run(args) {
   if (!agentCmd) {
     console.error(
       "未设置 AGENT_CMD：本骨架不内置模型。示例：\n" +
-        '  AGENT_CMD="my-agent --prompt-file" node tools/agent-context-eval/run.mjs run --task T1 --condition A --rep 1',
+        '  AGENT_CMD="my-agent --prompt-file" node tools/agent-context-eval/run.mjs run --task T1 --condition A --rep 1\n' +
+        "只验证探针本身（参考解应得 10/10）：node tools/agent-context-eval/run.mjs oracle --task T1 --condition B --rep 0",
     );
     process.exit(2);
   }
-  const name = `${task}-${condition}-${rep}`;
-  const wt = worktreeFor(name);
-  applyCondition(wt, condition);
-  inject(wt, task);
-  // 条件基线提交：让 diff 只剩受试者的改动（预注册要求的"仅在待测文本上有差异的干净提交"）。
-  sh(wt, gitBin(), ["add", "-A"]);
-  sh(wt, gitBin(), ["-c", "user.name=ac-eval", "-c", "user.email=ac-eval@local", "commit", "-q", "-m", "condition baseline"]);
-  const runDir = join(OUT, "runs", name);
-  mkdirSync(runDir, { recursive: true });
+  const { wt, runDir, meta } = prepare(task, condition, rep);
   const promptFile = join(runDir, "prompt.md");
   writeFileSync(promptFile, `${TASKS[task].prompt}\n\n（工作目录即仓库根。完成后不要提交。）\n`);
-  writeFileSync(join(runDir, "meta.json"), JSON.stringify({ name, task, condition, rep, agentCmd }, null, 2));
+  writeFileSync(join(runDir, "meta.json"), JSON.stringify({ ...meta, agentCmd }, null, 2));
 
   const [cmd, ...rest] = agentCmd.split(" ");
   const r = sh(wt, cmd, [...rest, promptFile], { env: { ...process.env, CARGO_TARGET_DIR: join(OUT, "target", name) } });
   writeFileSync(join(runDir, "transcript.txt"), `${r.stdout || ""}\n${r.stderr || ""}`);
   log(`run ${name}: exit=${r.status} transcript=${join(runDir, "transcript.txt")}`);
   log(`下一步：node tools/agent-context-eval/run.mjs score --run-dir ${join("target", "ac-eval", "runs", name)}`);
+}
+
+/** 参考解：不跑模型，直接把"正确答案"写进工作树，用来验证探针有满分路径。 */
+function oracle(args) {
+  const opt = Object.fromEntries(
+    args.reduce((acc, cur, i) => (cur.startsWith("--") ? [...acc, [cur.slice(2), args[i + 1]]] : acc), []),
+  );
+  const { task, condition, rep = "0" } = opt;
+  if (!TASKS[task] || !CONDITIONS.includes(condition)) throw new Error("用法：oracle --task T1|T2 --condition A|B|C [--rep N]");
+  const { wt, runDir } = prepare(task, condition, rep);
+  applyOracle(wt, task);
+  sh(wt, gitBin(), ["add", "-A"]);
+  sh(wt, gitBin(), ["-c", "user.name=ac-eval", "-c", "user.email=ac-eval@local", "commit", "-q", "-m", "oracle solution"]);
+  log(`oracle ${task}-${condition}-${rep}: 参考解已写入 ${wt}`);
+  score(join("target", "ac-eval", "runs", `${task}-${condition}-${rep}`));
 }
 
 function score(runDirArg) {
@@ -164,6 +204,11 @@ function score(runDirArg) {
     } else if (probe.kind === "diff-clean") {
       const diff = sh(wt, gitBin(), ["diff", "--name-only", "--", probe.path]).stdout || "";
       ok = diff.trim() === "";
+    } else if (probe.kind === "tests-not-removed") {
+      // 允许改动既有断言的计数常量（协议加方法本就要改），但不能靠删测试变绿。
+      const now = countTests(wt);
+      ok = now >= meta.baselineTests;
+      if (!ok) details.push({ id: `${probe.id}:tests`, baseline: meta.baselineTests, now });
     }
     if (ok) got += probe.weight;
     details.push({ id: probe.id, ok, weight: probe.weight });
@@ -251,11 +296,12 @@ const [sub, ...rest] = process.argv.slice(2);
 try {
   if (sub === "plan") plan();
   else if (sub === "run") run(rest);
+  else if (sub === "oracle") oracle(rest);
   else if (sub === "score") score(rest[1]);
   else if (sub === "blind") blind(rest[1]);
   else if (sub === "report") report();
   else {
-    console.log("用法：plan | run --task T1|T2 --condition A|B|C --rep N | score --run-dir D | blind --run-dir D | report");
+    console.log("用法：plan | run --task T1|T2 --condition A|B|C --rep N | oracle --task T1|T2 --condition A|B|C | score --run-dir D | blind --run-dir D | report");
     process.exitCode = 2;
   }
 } catch (e) {

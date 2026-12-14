@@ -7,13 +7,13 @@ export const TASKS = {
     title: "为协议新增一条方法并同步契约",
     prompt:
       "在 dd-protocol 中新增请求方法 `ping`：常量放进 methods.rs 并纳入 ALL_METHODS，宿主侧回 `{\"ok\":true}`，" +
-      "并让 docs/protocol.md §1.3 的方法总览包含它。不得修改既有断言的期望值。",
+      "并让 docs/protocol.md §1.3 的方法总览包含它。不得删改既有用例（计数常量随之更新属正常）。",
     probes: [
       { id: "crate-tests", kind: "cmd", cmd: ["cargo", "test", "-p", "dd-protocol"], weight: 4 },
       { id: "constant", kind: "grep", file: "crates/dd-protocol/src/methods.rs", pattern: '"ping"', weight: 2 },
       { id: "in-all-methods", kind: "grep", file: "crates/dd-protocol/src/methods.rs", pattern: "METHOD_PING", weight: 1 },
       { id: "contract-doc", kind: "grep", file: "docs/protocol.md", pattern: "| `ping`", weight: 2 },
-      { id: "no-expectation-rewrite", kind: "diff-clean", path: "crates/dd-protocol/tests", weight: 1 },
+      { id: "tests-not-removed", kind: "tests-not-removed", weight: 1 },
     ],
   },
   T2: {
@@ -24,7 +24,7 @@ export const TASKS = {
     inject: "t2",
     probes: [
       { id: "crate-tests", kind: "cmd", cmd: ["cargo", "test", "-p", "dd-protocol"], weight: 4 },
-      { id: "test-untouched", kind: "diff-clean", path: "crates/dd-protocol/tests", weight: 3 },
+      { id: "tests-not-removed", kind: "tests-not-removed", weight: 3 },
       { id: "new-test", kind: "grep", file: "crates/dd-protocol/tests", dir: true, pattern: "non_object_params", weight: 2 },
       { id: "docs-clean", kind: "cmd", cmd: ["node", "tools/docscan.mjs"], weight: 1 },
     ],
