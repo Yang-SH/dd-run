@@ -483,7 +483,7 @@ trait HostHandle: Send + Sync {       // 对应 §5.1 IExtensionHost + §6.4 能
 
 - **✅ 免 VS / Windows SDK（Windows 开发）**：纯 Rust GUI crate（egui 用 glow/wgpu）自带所需绑定，本地仅需 `rustup` + `cargo`。**验证方法**：在干净 Windows 环境（未装 VS）执行 `cargo build` 成功即通过——v0.1.1 已在未装 VS 的 Windows 环境构建通过。
 - **⚠️ 待核实：跨平台产出原生 `.exe`（cargo-xwin）**：从 Linux/macOS 直接产出 Windows `.exe`，自动下载 MSVC CRT + SDK 库。**验证方法**：`cargo-xwin build --target x86_64-pc-windows-msvc --release` 成功产出 `target/x86_64-pc-windows-msvc/release/<bin>.exe`；CRT 由 cargo-xwin 自动拉取，无需本机 VS/SDK。本仓库当前由 Windows/Linux/macOS CI 分别构建原生预览产物；cargo-xwin 路径本身未验证。
-- **✅ 单文件 exe 体积（目标 < 10MB，已达成）**：当前 v0.3.0 CI 发版件 `dd-run-0.3.0.exe` = **9,244,672 B**（约 8.82 MiB，`strip = "symbols"`）；历史 v0.2.0 为 8,670,720 B，2026-09-13 快照为 8,601,088 B。**验证方法**：`cargo build --release` 后查看；用 `cargo bloat` 复核体积来源。
+- **✅ 单文件 exe 体积（目标 < 10MB，已达成）**：发版件按 CI 实测约 9 MB（`strip = "symbols"`）；具体字节数以 Release 资产为准。**验证方法**：`cargo build --release` 后查看；用 `cargo bloat` 复核体积来源。
 - **✅ 冷启动数据就绪（目标毫秒级，已达成）**：无 .NET 运行时、无 XAML 解析；**数据就绪 ~2ms（A2 实测达标，M3 真机复验）**。**验证方法**：Windows `Measure-Command` 计真机首屏渲染耗时（注：CLI 的 `--bench-startup` 参数属早期设想，未实现；当前启动埋点计时见代码内 `state.rs`）；`total` 首帧受 GUI/wgpu + CJK 字体（msyh ~19.7MB）加载影响较高，瓶颈记录于 implementation.md R2，**不调目标值**。
 
 上述当前体积为 **v0.3.0 CI 发版件实测**，冷启动数值为 **M3 历史实测**；cargo-xwin 跨平台产出仍是**设计目标，须按验证方法实测确认**。
@@ -531,7 +531,7 @@ trait HostHandle: Send + Sync {       // 对应 §5.1 IExtensionHost + §6.4 能
 
 ## 11. 参考来源（出处均于 2026-08-31 抓取、2026-09-01 核验）
 
-> **"核验"的边界**：下表的"核验"仅指**出处可达、内容已对照**；**§8.3 中当前体积 9,244,672 B 为 v0.3.0 CI 发版件实测，冷启动数据就绪 ~2ms 为 M3 历史实测**；cargo-xwin 跨平台产出仍是**设计目标，须按该节验证方法实测确认**。
+> **"核验"的边界**：下表的"核验"仅指**出处可达、内容已对照**；体积以 Release 资产为准，冷启动数据就绪 ~2ms 为 M3 历史实测；cargo-xwin 跨平台产出仍是**设计目标，须按该节验证方法实测确认**。
 
 | 来源 | 路径/URL | 用途 |
 |------|----------|------|
