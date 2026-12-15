@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- **新增开发者开关 `DDRUN_STAY_VISIBLE`：面板常驻可见，供调试/自动化使用（2026-12-15）**：面板「唤起即显、失焦即藏」的标准语义与 UI 自动化天然互斥——截图、无障碍/AX 扫描、点击注入都会夺焦，面板随即被 cloak 到屏外并**停止重绘**，于是自动化里能读到旧 AX 树、能塞进文本，却发现列表一直不刷新（实测：兜底模板已拉到，但兜底行永不出现；窗口矩形量到 6×6 / −20000）。开关打开后松两处刹车：① `show()` 不挂 cloak 亮窗闸门，直接 cloak off；② `handle_focus_loss()` 直接返回，失焦不隐藏。取舍是**首帧完整性让位给可见性**（可能看到「表面未画满」的一瞬），故仅限调试/自动化、不作为发布默认；与 `DDRUN_LEGACY_HIDE` 同口径——构造期读一次，空串 / `0` / `false` 之外都算开启，生效时日志明示。回归：`stay_visible_suppresses_focus_loss_hide`、`stay_visible_skips_cloak_gate_on_show`（各含关闭开关后的对照断言）。**仅源码，未出包**。
+
 - **`dd-gui` 单测不再随本机「最近文件」目录翻身（2026-12-15，测试隔离；不改产品代码）**：空查询首屏会尾追 `%APPDATA%\Microsoft\Windows\Recent` 的最近文件条目（N11），而 `aggregate_job` 的流式到达 / 刷新轮用例断言的是**可见行数**（期望 3 得 5、期望 1 得 3）——Recent 目录里有 `.lnk` 的开发机必红，CI 的空目录则绿，属于「同一份代码两种结论」的假失败。修法：`test_support::make_app*` 构造后注入一份空 `recent_cache` 快照（30 s TTL 内复用），用例计数只取决于自己塞的项；条目形状与排序仍由 `aggregator` 侧用例（`enumerate_recent` / `recent_file_item`）覆盖。回归即 `cargo test -p dd-gui --lib` 在本机全绿（532 passed）。
 
 - **根页内联文件结果不再顶掉兜底入口（2026-12-14 真机反馈：输入「测试」先显示一屏兜底项，随后整张列表被文件结果换掉一次）**：根页输入无命令命中的查询时，兜底模式的判据原只看「可见表是否非空」，而内联文件行同样进可见表并带地板分 → 文件结果一落地 `visible` 就非空 → 兜底模式退出，「在 Google 搜索 测试」「运行 测试」等入口**整段消失**、选中行也跟着跳。修法：`has_regular_match` / `is_fallback_mode` **不把内联文件行算作命中**（只数 `command_end` 之前的可见项），`filtered()` 在兜底模式下改为「兜底项 + 内联文件行」拼接输出（兜底在前、文件接后，位置下标即拼接后的可见序），选中按 `(ext_id, id)` 身份留在原兜底行；`fallback_commands` 预取闸门同步沿用该判据（文件行与兜底项同屏时兜底模板仍需就绪）。**有命令命中时行为不变**——文件行照旧与命令同榜混排竞争排序位。回归 `inline_files_keep_fallback_rows_in_place`；`docs/search.md`、`search-file.md` §1 同步口径。**仅源码，未出包**。
