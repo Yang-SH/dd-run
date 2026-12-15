@@ -312,6 +312,8 @@ discovered → spawned → initializing → ready ⇄ busy ─┤
 
 > `title` 中的 `{query}` 为占位符，宿主渲染时替换为当前搜索词。宿主**必须**以此结果**非空**作为"该 provider 具备兜底能力（fresh）"的判定依据（设计文档 §6.3）。
 
+> **可选：按查询过滤的机读标签**。模板是静态的（与具体输入无关），若某条模板只该在特定形态的输入下出现，扩展可在 `tags` 里声明（`tags` 为既有字段，协议零改动）：`fallback:expr` = 仅在查询"看起来像表达式"时展示，`fallback:cmd` = 仅在查询"看起来像命令"时展示；不带这两个标签 = 恒展示，未知标签不参与过滤。两条判据的现行口径见 [`extensions.md`](./extensions.md) §5.3（宿主 `dd-gui::fallback` 实现）。
+
 ### 6.3 `get_items`
 
 按 `page_id` **全量拉取**当前页的列表项（对应设计文档 §5.5 的"变更事件 + 全量拉取"模式）。

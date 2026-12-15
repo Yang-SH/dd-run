@@ -87,7 +87,9 @@ fn fallback_commands() -> Vec<CommandItem> {
             value: "\u{E8EF}".to_string(),
         }),
         section: Some(tr("计算", "Calculator").to_string()),
-        tags: None,
+        // 协议 §6.2 机读标签：宿主只在查询「看起来像表达式」时才展示本兜底项
+        // （输入「测试」不再出现「= 测试」）。
+        tags: Some(vec!["fallback:expr".to_string()]),
         details: None,
         text_to_suggest: None,
         more_commands: None,

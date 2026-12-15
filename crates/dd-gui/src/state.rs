@@ -159,7 +159,8 @@ pub enum Selected {
 /// M4 宿主 fallback 轮：`fallback` 是"当前查询无匹配时的兜底展示集"
 /// （宿主按 §6.2 从扩展 `fallback_commands` 模板渲染得到，见 [`crate::fallback`]）。
 /// 显示规则：查询**非空**且常规 `items` **全部不匹配**时，可见列表切换为
-/// `fallback`（原样展示，不再二次过滤——它们已按当前查询渲染好）；
+/// `fallback`（原样展示，不再二次过滤——它们已按当前查询渲染好），**根页内联
+/// 文件行接在兜底项之后**（内联行不算「常规命中」，见 [`Self::has_regular_match`]）；
 /// 其余情况（空查询 / 常规有匹配）与 M1–M3 一致，fallback 不参与。
 #[derive(Debug, Clone, PartialEq)]
 pub struct PanelState {
@@ -499,7 +500,17 @@ impl PanelState {
     /// 由 [`Self::recompute_visible`] 在查询变化时一次性算好。
     pub fn filtered(&self) -> Box<dyn Iterator<Item = (usize, &PanelItem)> + '_> {
         if self.is_fallback_mode() {
-            return Box::new(self.fallback.iter().enumerate());
+            // 2026-12-14：兜底项在前、根页内联文件行紧随其后（文件行不算常规
+            // 命中，不会再把兜底项顶掉）。兜底项已按查询渲染好、文件行本就是扩展
+            // 的相关性序（含末尾「查看更多」），此处只做拼接不重排；位置下标 =
+            // 拼接后的可见序。
+            let command_end = self.command_end();
+            return Box::new(
+                self.fallback
+                    .iter()
+                    .chain(self.items[command_end..].iter())
+                    .enumerate(),
+            );
         }
         Box::new(
             self.visible
@@ -510,14 +521,22 @@ impl PanelState {
     }
 
     /// 是否处于 fallback 展示模式：查询非空、常规项全部不匹配、且有兜底项。
+    ///
+    /// 「常规项」不含根页内联文件行——它们在 [`Self::filtered`] 里作为兜底项
+    /// 的后续段落展示。否则文件结果一到达就会把「在 X 搜索 …」这类兜底入口
+    /// 整段顶掉（列表看起来被替换了一次）。
     pub fn is_fallback_mode(&self) -> bool {
-        !self.query.is_empty() && !self.fallback.is_empty() && self.visible.is_empty()
+        !self.query.is_empty() && !self.fallback.is_empty() && !self.has_regular_match()
     }
 
-    /// 常规过滤（不含 fallback）是否有匹配项——宿主据此决定是否触发
-    /// `fallback_commands` 拉取（有匹配则不拉，§6.2"搜索无匹配时"）。
+    /// 常规过滤（不含 fallback、**不含内联文件行**）是否有匹配项——宿主据此决定
+    /// 是否触发 `fallback_commands` 拉取（有匹配则不拉，§6.2"搜索无匹配时"）。
     pub fn has_regular_match(&self) -> bool {
-        self.query.is_empty() || !self.visible.is_empty()
+        if self.query.is_empty() {
+            return true;
+        }
+        let command_end = self.command_end();
+        self.visible.iter().any(|&i| i < command_end)
     }
 
     pub fn selected(&self) -> Selected {
@@ -1782,6 +1801,53 @@ mod tests {
         s.clear_fallback();
         assert_eq!(s.visible_count(), 0, "清空兜底后回到常规空态");
         assert_eq!(s.selected(), Selected::None);
+    }
+
+    /// 2026-12-14 真机反馈（输入「测试」先看到第一屏兜底项，文件结果到达后
+    /// 整张列表被换掉一次）：内联文件行**不得把兜底项顶掉**。兜底项保持原位置
+    /// 在列首，文件行接在其后，选中按身份留在原行。
+    #[test]
+    fn inline_files_keep_fallback_rows_in_place() {
+        let mut s = PanelState::new(sample_items());
+        s.set_query("测试");
+        s.set_fallback(vec![
+            fallback_item("websearch.google.query", "在 Google 搜索 测试"),
+            fallback_item("shell.run.query", "运行 测试"),
+        ]);
+        assert!(s.is_fallback_mode(), "前置：无常规命中 → 兜底模式");
+        assert!(!s.has_regular_match(), "只有兜底项时不算常规命中");
+        let before: Vec<String> = s.filtered().map(|(_, it)| it.title.clone()).collect();
+        assert_eq!(before.len(), 2);
+        let selected_before = s.selected_item().map(|it| it.id.clone());
+
+        s.set_inline_items(vec![
+            inline_file_item("files.open.1", "测试.docx", r"E:\Work\测试.docx"),
+            inline_file_item("files.open.2", "测试.txt", r"E:\Work\测试.txt"),
+        ]);
+
+        let after: Vec<&str> = s.filtered().map(|(_, it)| it.title.as_str()).collect();
+        assert!(s.is_fallback_mode(), "文件行到达不夺走兜底模式");
+        assert_eq!(
+            after[..2],
+            [before[0].as_str(), before[1].as_str()],
+            "兜底项位置不变（列表不再被整体替换）：{after:?}"
+        );
+        assert_eq!(
+            &after[2..],
+            ["测试.docx", "测试.txt"],
+            "文件行接在兜底项之后：{after:?}"
+        );
+        assert_eq!(s.visible_count(), 4);
+        assert_eq!(
+            s.selected_item().map(|it| it.id.clone()),
+            selected_before,
+            "选中按身份留在原兜底项，不跳到文件行"
+        );
+
+        // 常规命中仍在时，fallback 不参与（混排口径不变）
+        s.set_query("open");
+        assert!(!s.is_fallback_mode(), "常规有匹配 → 不进入兜底");
+        assert!(s.has_regular_match());
     }
 
     /// R-23：查询 clamp 边界——300 字符截为前 256（返回 true = 发生截断）；

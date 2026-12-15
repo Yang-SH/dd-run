@@ -50,8 +50,9 @@ impl PaletteApp {
         if self.pool.fallback_rx.is_some() {
             return; // 已有在途
         }
-        // 当前根页查询已出现常规匹配（含内联文件结果）时，不再继续预取兜底模板：
-        // 模板只在「无匹配」时使用，继续拉取只会无谓占用文件搜索客户端。
+        // 当前根页查询已出现常规匹配时不再预取兜底模板：模板只在「无匹配」时
+        // 使用。判据不含根页内联文件行——它们与兜底项同屏（排在兜底项之后），
+        // 兜底模板仍需要就绪。
         let page = self.view.stack.current();
         if page.page_id.is_none()
             && !page.is_settings

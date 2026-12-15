@@ -282,6 +282,23 @@ fn builtin_fallback_commands_contract() {
                     t.command
                 );
             }
+            // 2026-12-14：机读标签（协议 §6.2）——宿主据此按查询形态过滤兜底项。
+            // 走真实扩展进程序列化，防止「宿主认的标签」与「扩展写的标签」漂移。
+            let expected_tag = match spec.id {
+                "com.ddrun.calc" => Some("fallback:expr"),
+                "com.ddrun.shell" => Some("fallback:cmd"),
+                _ => None, // websearch 等恒展示，不带过滤标签
+            };
+            if let Some(tag) = expected_tag {
+                assert!(
+                    templates.iter().all(|t| t
+                        .tags
+                        .as_ref()
+                        .is_some_and(|tags| tags.iter().any(|x| x == tag))),
+                    "{} 兜底模板应声明机读标签 {tag}（否则宿主无法按查询形态过滤）",
+                    spec.id
+                );
+            }
         } else {
             assert!(no_fallback.contains(&spec.id), "未知扩展 id：{}", spec.id);
             assert!(
