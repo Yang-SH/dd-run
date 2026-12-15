@@ -68,3 +68,35 @@ fn a11y_live_region_maps_alert_and_assertive() {
         "错误 Toast 必须 assertive，否则朗读器可能延后播报"
     );
 }
+
+/// A-08 补口（2026-12-15）：UIA 的 `SetValue`（ValuePattern）过去无人消费——
+/// egui 的 `TextEdit` 只把文字写进 accesskit 树、不处理该动作，朗读器与自动化
+/// 工具写值时输入框「只读」。这里断言宿主侧接收层能整段替换查询文本。
+#[test]
+fn searchbar_consumes_accesskit_set_value() {
+    let ctx = egui::Context::default();
+    let id = egui::Id::new("dd-run-setvalue-test");
+    let mut query = String::from("旧查询");
+    let mut raw = egui::RawInput::default();
+    raw.events.push(egui::Event::AccessKitActionRequest(
+        egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::SetValue,
+            target_tree: egui::accesskit::TreeId::ROOT,
+            target_node: id.accesskit_id(),
+            data: Some(egui::accesskit::ActionData::Value("测试".into())),
+        },
+    ));
+    let mut changed = false;
+    let mut out = ctx.run_ui(raw, |ui| {
+        changed = crate::ui::panel::apply_accesskit_set_value(ui.ctx(), id, &mut query);
+    });
+    // 无后端渲染：纹理增量没人消费，显式丢弃（否则 drop 时 panic）。
+    out.textures_delta.clear();
+    assert!(changed, "SetValue 请求必须被消费并改写查询");
+    assert_eq!(query, "测试", "整段替换，不是追加");
+
+    // 同一值再来一次不算变化（避免每帧无意义重绘 / 重复派发查询）。
+    assert!(!crate::ui::panel::apply_accesskit_set_value(
+        &ctx, id, &mut query
+    ));
+}
