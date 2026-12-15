@@ -70,7 +70,9 @@ fn fallback_commands() -> Vec<CommandItem> {
             value: "\u{E756}".to_string(), // CommandPrompt
         }),
         section: Some(tr("Shell", "Shell").to_string()),
-        tags: None,
+        // 协议 §6.2 机读标签：宿主只在查询「看起来像命令」时才展示本兜底项
+        // （中文/普通文字输入不再出现「运行 测试」）。
+        tags: Some(vec!["fallback:cmd".to_string()]),
         details: None,
         text_to_suggest: None,
         more_commands: None,

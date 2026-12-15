@@ -884,6 +884,47 @@ fn any_key_pressed(ui: &egui::Ui) -> bool {
     })
 }
 
+/// 消费本帧落在搜索框上的 AccessKit `SetValue` 请求（整段替换语义）。
+///
+/// 缘起（2026-12-15 真机/AX 实测）：egui 0.36 的 `TextEdit` 只把文本与光标写进
+/// accesskit 树（`TextInput` 角色 + 运行段），**不处理 `Action::SetValue`**；而
+/// Windows 的 UIA 适配层对 `TextInput` 一律暴露 ValuePattern —— 于是朗读器、
+/// `InvokePattern`/`SetValue` 类自动化工具调用时请求打进来无人消费，输入框对外
+/// 表现为「只读」（值不变、无任何反馈）。这里在控件侧补一层接收：读到就整段
+/// 替换（语义等同全选后键入），返回文本是否真的变化。
+///
+/// `Slider` / `DragValue` 在 egui 内部自带同类处理（见 `widgets/drag_value.rs`），
+/// 文本控件没有，故由宿主补。
+pub(crate) fn apply_accesskit_set_value(
+    ctx: &egui::Context,
+    id: egui::Id,
+    query: &mut String,
+) -> bool {
+    let requested = ctx.input_mut(|i| {
+        let mut value: Option<String> = None;
+        i.consume_accesskit_action_requests(id, |req| {
+            if req.action != egui::accesskit::Action::SetValue {
+                return false;
+            }
+            if let Some(egui::accesskit::ActionData::Value(v)) = &req.data {
+                value = Some(v.to_string());
+                return true;
+            }
+            false
+        });
+        value
+    });
+    let Some(value) = requested else {
+        return false;
+    };
+    if value == *query {
+        return false;
+    }
+    query.clear();
+    query.push_str(&value);
+    true
+}
+
 pub(crate) fn draw_searchbar(
     ui: &mut egui::Ui,
     query: &mut String,
@@ -960,6 +1001,20 @@ pub(crate) fn draw_searchbar(
     );
     // A-08：TextEdit 默认只带 hint text，UIA 侧读不到名称——补 label。
     crate::ui::focus::a11y_name(&resp, placeholder);
+
+    // 5.1) UIA `SetValue` 补位（egui 的 TextEdit 不消费该动作，见函数文档）：
+    //      整段替换后保焦点、把光标放到末尾——否则下一次键入会插到开头。
+    if apply_accesskit_set_value(ui.ctx(), resp.id, query) {
+        resp.request_focus();
+        // 光标置尾（同 R-23 截断处置）——不置的话下一次键入会插到文本开头。
+        if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), resp.id) {
+            let tail = egui::text::CCursor::new(query.chars().count());
+            st.cursor
+                .set_char_range(Some(egui::text_selection::CCursorRange::one(tail)));
+            egui::TextEdit::store_state(ui.ctx(), resp.id, st);
+        }
+        ui.ctx().request_repaint();
+    }
 
     // 5.2) 补拉在飞 spinner（搜索框右端，Fluent 进度环语义）：仅在 busy 时
     // 绘制；egui Spinner 自带按需重绘（动画期 ~30fps，空闲不耗帧）。

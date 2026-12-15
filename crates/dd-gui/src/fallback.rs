@@ -25,6 +25,15 @@ use crate::state::PanelItem;
 /// `fallback_commands` 的协议超时（协议 §10：2000 ms）。
 pub const FALLBACK_TIMEOUT: Duration = Duration::from_millis(2_000);
 
+/// 兜底模板的「按查询过滤」机读标签（协议 §6.2，`tags` 既有字段、零协议改动）：
+/// 带 [`FALLBACK_TAG_EXPR`] 的模板只在查询**看起来像表达式**时展示，带
+/// [`FALLBACK_TAG_CMD`] 的只在**看起来像命令**时展示；不带这两个标签 = 恒展示。
+///
+/// 为什么需要：模板是静态的（与具体输入无关），宿主过去对任何输入都渲染
+/// 「= 测试」「运行 测试」，中文/普通词也照出，既误导又抢排序位。
+pub const FALLBACK_TAG_EXPR: &str = "fallback:expr";
+pub const FALLBACK_TAG_CMD: &str = "fallback:cmd";
+
 /// 单个扩展的兜底状态。
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ExtState {
@@ -146,6 +155,9 @@ impl FallbackStore {
         for (ext_id, state) in &self.exts {
             if let ExtState::Ready { name, templates } = state {
                 for tmpl in templates {
+                    if !fallback_applies(tmpl, query) {
+                        continue;
+                    }
                     let mut item = aggregator::to_panel_item(tmpl, ext_id, name, lang);
                     item.title = render_title(&item.title, query);
                     out.push(item);
@@ -154,6 +166,60 @@ impl FallbackStore {
         }
         out
     }
+}
+
+/// 该兜底模板是否适用于当前查询（纯函数，标签语义见 [`FALLBACK_TAG_EXPR`] /
+/// [`FALLBACK_TAG_CMD`]；未知标签不影响展示）。
+pub fn fallback_applies(tmpl: &CommandItem, query: &str) -> bool {
+    let tags = tmpl.tags.as_deref().unwrap_or(&[]);
+    if tags.iter().any(|t| t == FALLBACK_TAG_EXPR) && !looks_like_expression(query) {
+        return false;
+    }
+    if tags.iter().any(|t| t == FALLBACK_TAG_CMD) && !looks_like_command(query) {
+        return false;
+    }
+    true
+}
+
+/// 查询是否「看起来像表达式」——用于决定「= {query}」兜底项是否展示。
+///
+/// 保守口径（多给一分会误导，少给一分只是少一条入口）：只认 calc 求值器真的
+/// 吃下的字符集（ASCII 算式字符），且**必须**含数字或日期/常量字面量
+/// （`today` / `now` / `pi` / `e`）。中文、普通英文单词、纯标点一律不适用。
+/// 前导 `=` 按 calc 自身口径剥掉再判（用户会照「= …」提示直接敲 `=1+1`）。
+pub fn looks_like_expression(query: &str) -> bool {
+    let q = query.trim().trim_start_matches('=').trim_start();
+    if q.is_empty() {
+        return false;
+    }
+    if !q.chars().all(|c| {
+        c.is_ascii_alphanumeric()
+            || matches!(
+                c,
+                '+' | '-' | '*' | '/' | '%' | '^' | '(' | ')' | '.' | ',' | '_' | ' ' | '\t'
+            )
+    }) {
+        return false;
+    }
+    if q.chars().any(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    q.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .any(|word| matches!(word, "today" | "now" | "pi" | "e"))
+}
+
+/// 查询是否「看起来像命令」——用于决定「运行 {query}」兜底项是否展示。
+///
+/// 首个词是程序名：必须是 ASCII 且含字母（中文输入不适用；纯数字也不适用），
+/// 其后的参数不限（`notepad 测试.txt` 仍然算命令）。
+pub fn looks_like_command(query: &str) -> bool {
+    let q = query.trim();
+    if q.is_empty() || q.chars().any(|c| c.is_control()) {
+        return false;
+    }
+    let first = q.split_whitespace().next().unwrap_or("");
+    first.is_ascii() && first.chars().any(|c| c.is_ascii_alphabetic())
 }
 
 /// 模板 `title` 渲染：把全部 `{query}` 占位符替换为真实搜索词。
@@ -210,6 +276,103 @@ mod tests {
             text_to_suggest: None,
             more_commands: None,
             command: CommandRef::Invoke,
+        }
+    }
+
+    /// 带「按查询过滤」机读标签的模板（协议 §6.2）。
+    fn tagged(id: &str, title: &str, tag: &str) -> CommandItem {
+        let mut t = template(id, title);
+        t.tags = Some(vec![tag.to_string()]);
+        t
+    }
+
+    /// 标签过滤：中文输入不再出现「= …」「运行 …」，英文/算式按语义各自放行；
+    /// 未带标签的模板（「在 X 搜索 …」「在文件中搜索 …」）恒展示。
+    #[test]
+    fn render_filters_templates_by_query_shape() {
+        let mut store = FallbackStore::new();
+        store.store(
+            "com.ddrun.calc",
+            "Calculator",
+            vec![tagged("calc.eval.query", "= {query}", FALLBACK_TAG_EXPR)],
+        );
+        store.store(
+            "com.ddrun.shell",
+            "Shell",
+            vec![tagged("shell.run.query", "运行 {query}", FALLBACK_TAG_CMD)],
+        );
+        store.store(
+            "com.ddrun.websearch",
+            "Web Search",
+            vec![template("websearch.google.query", "在 Google 搜索 {query}")],
+        );
+
+        let titles = |q: &str| -> Vec<String> {
+            store
+                .render(q, Lang::ZhCn)
+                .into_iter()
+                .map(|i| i.title)
+                .collect()
+        };
+
+        // 中文「测试」：只有恒展示的搜索项
+        assert_eq!(titles("测试"), vec!["在 Google 搜索 测试"]);
+        // 算式：计算项在列，命令项不在（首词无字母）
+        assert_eq!(titles("2+2*3"), vec!["= 2+2*3", "在 Google 搜索 2+2*3"]);
+        // 日期字面量（无数字也算表达式）；「today」同时是 ASCII 单词 → 命令项也在列
+        assert_eq!(
+            titles("today"),
+            vec!["= today", "运行 today", "在 Google 搜索 today"]
+        );
+        // 命令：命令项在列（含中文参数），计算项不在
+        assert_eq!(
+            titles("notepad 测试.txt"),
+            vec!["运行 notepad 测试.txt", "在 Google 搜索 notepad 测试.txt"]
+        );
+        // 纯数字既不是命令（无字母）也不是算式以外的东西 → 仍是算式
+        assert_eq!(titles("123"), vec!["= 123", "在 Google 搜索 123"]);
+        // 普通英文单词：命令项在列，计算项不在（无数字/字面量）
+        assert_eq!(
+            titles("explorer"),
+            vec!["运行 explorer", "在 Google 搜索 explorer"]
+        );
+    }
+
+    /// 标签过滤的两个判据各自的边界（保守：宁可少给一条入口）。
+    #[test]
+    fn query_shape_predicates_are_conservative() {
+        for q in [
+            "2+2", "sqrt(2)", "1,5", "2 * 3", "today+1", "0x1F", "pi", "e", "=1+1", "= 2 * 3",
+            "1+2.",
+        ] {
+            assert!(looks_like_expression(q), "应视为表达式：{q:?}");
+        }
+        for q in [
+            "测试",
+            "测试 2+2",
+            "hello",
+            "hello world",
+            "",
+            " ",
+            "+",
+            "()",
+            "=",
+            "= 测试",
+        ] {
+            assert!(!looks_like_expression(q), "不应视为表达式：{q:?}");
+        }
+
+        for q in [
+            "notepad",
+            "dir C:\\",
+            "cmd /c echo hi",
+            "notepad 测试.txt",
+            "C:\\Windows\\cmd.exe",
+        ] {
+            assert!(looks_like_command(q), "应视为命令：{q:?}");
+        }
+        for q in ["测试", "123", "  ", "", "测试 notepad"] {
+            assert!(!looks_like_command(q), "不应视为命令：{q:?}");
         }
     }
 

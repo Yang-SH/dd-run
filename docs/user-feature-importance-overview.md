@@ -1,6 +1,6 @@
 # dd-run 功能总览（按重要性）
 
-> **状态**：生效中 ｜ **版本**：v1.5 ｜ **最后更新**：2026-12-13
+> **状态**：生效中 ｜ **版本**：v1.6 ｜ **最后更新**：2026-12-14
 > **关联**：[README.zh-CN.md](../README.zh-CN.md) · [文件搜索用户指南](./search.md) · [设置与个性化方案](./archive/settings-personalization-plan.md) · [扩展开发指南](./extensions.md)
 
 ---
@@ -54,7 +54,7 @@
 - 支持中文标题全拼、首字母和模糊匹配，例如 `jsq` 可命中“计算器”。
 - 标题命中优先于副标题和标签命中；同分时使用频次更高者优先。
 - 搜索词在标题中的命中片段会高亮显示。
-- 无常规结果时才显示计算器、网页搜索、文件搜索等兜底项。
+- 无常规结果时才显示计算器、网页搜索、文件搜索等兜底项；其中计算 / Shell 兜底还按输入形态过滤——不像表达式（无数字/字面量、含中文）不出「= …」，不像命令（首词非 ASCII 或无字母）不出「运行 …」。
 
 实现：`crates/dd-gui/src/fuzzy.rs`、`crates/dd-gui/src/state.rs`、`crates/dd-gui/src/app/aggregate_job.rs`、`crates/dd-gui/src/fallback.rs`。
 

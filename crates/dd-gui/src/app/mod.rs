@@ -603,6 +603,11 @@ pub(crate) struct WindowState {
     /// 等价于「cloak 不可用」分支，但不做 cloak 探测、不做首帧显形调用。
     /// 进程启动读一次（`PaletteApp::new`），运行期不可变。
     pub(crate) legacy_hide: bool,
+    /// `DDRUN_STAY_VISIBLE=1`（2026-12-15 调试/自动化开关）：面板常驻可见——
+    /// `show()` 不挂 cloak 亮窗闸门（立即 cloak off），失焦也不自动隐藏。
+    /// 进程启动读一次（`PaletteApp::new`），运行期不可变。见
+    /// [`stay_visible_from_env`] 的取舍说明。
+    pub(crate) stay_visible: bool,
     /// 应用侧期望的 cloak 状态（真 = 对 DWM 隐藏）。`logic()` 每秒读回校验一次。
     pub(crate) cloaked: bool,
     /// 首次 `ui()` 是否已完成「cloak + 一次性 SW_SHOWNOACTIVATE」。
@@ -768,6 +773,23 @@ fn legacy_hide_from_env() -> bool {
 fn legacy_flag_truthy(v: &str) -> bool {
     let v = v.trim();
     !(v.is_empty() || v == "0" || v.eq_ignore_ascii_case("false"))
+}
+
+/// `DDRUN_STAY_VISIBLE` → 调试/自动化用「面板常驻可见」（2026-12-15）。
+///
+/// 开启后两处刹车同时松掉：① `show()` 不挂 cloak 亮窗闸门，直接 cloak off；
+/// ② 失焦不自动隐藏。**取舍**：首帧完整性让位给可见性——用户可能看到「表面
+/// 还没画」的一瞬间，所以只在调试/自动化里开，不要作为发布默认。
+///
+/// 为什么需要：面板「唤起即显、失焦即藏」的标准语义与 UI 自动化天然互斥——
+/// 截图、无障碍/AX 扫描、点击注入都会夺焦，面板随即被藏起来，窗口不再重绘，
+/// 连兜底行都不会出现（2026-12-15 实测：PIP 里能读 AX、能输入，却刷不出兜底）。
+///
+/// 与 [`legacy_hide_from_env`] 同口径：构造期读一次，空串 / `0` / `false`
+/// 之外都算开启。
+fn stay_visible_from_env() -> bool {
+    std::env::var_os("DDRUN_STAY_VISIBLE")
+        .is_some_and(|raw| legacy_flag_truthy(&raw.to_string_lossy()))
 }
 
 impl PaletteApp {
@@ -966,6 +988,7 @@ impl PaletteApp {
                 show_cloak_since: Instant::now(),
                 cloak_supported: true, // 首帧实际调用后按结果改写（失败即回退 Visible 路径）
                 legacy_hide: legacy_hide_from_env(),
+                stay_visible: stay_visible_from_env(),
                 cloaked: false, // 创建时未 cloak；首帧手动 cloak(on) 后再显形
                 shown_once: false,
                 cloak_readback_ok: true,
@@ -1320,6 +1343,11 @@ impl eframe::App for PaletteApp {
                         }
                     }
                     self.window.shown_once = true;
+                    if self.window.stay_visible {
+                        log::warn!(
+                            "[dd-gui] DDRUN_STAY_VISIBLE 生效 → 面板常驻可见（不挂 cloak 闸门、失焦不隐藏；仅调试/自动化）"
+                        );
+                    }
                     // 快速路径（P1）：把 HWND 与 cloak 探测结果公布给热键线程。
                     self.window
                         .fast

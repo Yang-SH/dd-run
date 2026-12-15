@@ -83,8 +83,8 @@
 | [`docs/protocol.md`](./docs/protocol.md) | **dd-run Extension Protocol v1.0**：NDJSON 成帧、JSON-RPC 信封、方法、错误码、生命周期状态机、超时与崩溃恢复 | 写宿主或写扩展 |
 | [`docs/manifest-schema.md`](./docs/manifest-schema.md) | **扩展清单 schema**：字段表、三平台配置目录、最小可拷贝示例 | 写扩展 |
 | [`docs/extensions.md`](./docs/extensions.md) | **写一个扩展**：10 分钟上手、三条铁律、三个 Windows 陷阱、`host/*` 反向请求、自检（`dd-run-cli --conformance`）、调试手册 | 写扩展 —— **从这里开始** |
-| [`docs/search-file.md`](./docs/search-file.md) | **文件搜索扩展方案**（v3.18）：双通道传输（IPC 主 + `es.exe` 回落）、无 Everything 时的本地索引回落、`Ctrl+F` 直达、目录导航、Shell 真实图标；E1/E2 已闭环，A-33-08 矩阵已结项为单点实测（Win11 × Everything 1.4 × 非提升），其余环境改由 `es.exe` 回落承接 | 写扩展 |
-| [`docs/search.md`](./docs/search.md) | **文件搜索用户指南**（v1.5）：Everything 配置（`es.exe` 为可选回落）、本地索引回落的范围与截断提示、语法速查、故障排查 | 最终用户 |
+| [`docs/search-file.md`](./docs/search-file.md) | **文件搜索扩展方案**（v3.24）：双通道传输（IPC 主 + `es.exe` 回落）、无 Everything 时的本地索引回落、`Ctrl+F` 直达、目录导航、Shell 真实图标；E1/E2 已闭环，A-33-08 矩阵已结项为单点实测（Win11 × Everything 1.4 × 非提升），其余环境改由 `es.exe` 回落承接 | 写扩展 |
+| [`docs/search.md`](./docs/search.md) | **文件搜索用户指南**（v1.6）：Everything 配置（`es.exe` 为可选回落）、本地索引回落的范围与截断提示、语法速查、故障排查 | 最终用户 |
 
 **阅读顺序建议**：设计文档 §1–§7（理解模型）→ [`docs/implementation.md`](./docs/implementation.md)（知道先做什么）→ [`docs/protocol.md`](./docs/protocol.md) + [`docs/manifest-schema.md`](./docs/manifest-schema.md)（照着实现）。
 

@@ -237,10 +237,12 @@ fn main() -> eframe::Result {
 ///
 /// **句柄生命周期**：取得句柄后**有意不 CloseHandle**——命名互斥体随进程
 /// 退出由内核释放，「句柄存活 = 实例存活」正是单实例语义；提前关闭会让
-/// 后续双开误判「无实例运行」。第二实例命中 `ERROR_ALREADY_EXISTS` 后弹
-/// `MessageBoxW`（阻塞至用户确认）再 `process::exit(0)`，句柄同样随进程
-/// 释放。开机自启（HKCU Run 键执行 dd-run.exe）复启时命中的就是同一条
-/// 第二实例路径。
+/// 后续双开误判「无实例运行」。第二实例命中 `ERROR_ALREADY_EXISTS` 后**优先
+/// 委托唤出**：`FindWindowW("dd-run-tray")` 拿到运行中实例的托盘窗口，投一条
+/// `WM_LBUTTONUP` 回调消息（= 用户左键点托盘 → 切换面板），随即
+/// `process::exit(0)`——双击图标就能看到面板，且不残留进程。只有托盘降级
+/// （没有隐藏窗口）时才回落到 `MessageBoxW` 提示框。句柄同样随进程释放。
+/// 开机自启（HKCU Run 键执行 dd-run.exe）复启时命中的就是同一条第二实例路径。
 ///
 /// 提示语中英并列（此阶段 GUI 语言尚未解析、i18n 未装配）；创建失败（极少）
 /// 降级为不互斥照常启动——互斥是防误排障的护栏，不应成为启动失败的新单点。
@@ -249,7 +251,8 @@ fn enforce_single_instance() {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::CreateMutexW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND,
+        FindWindowW, MessageBoxW, PostMessageW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND,
+        WM_LBUTTONUP,
     };
 
     fn to_wide(s: &str) -> Vec<u16> {
@@ -263,6 +266,28 @@ fn enforce_single_instance() {
         return;
     }
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        // 2026-12-15：第二实例不再弹模态框。以前是 MessageBoxW（阻塞到用户点确定）
+        // → 自动化/双击场景里既看不到反馈（面板在托盘里）、又白留一个进程。
+        // 现在改成「委托唤出」：把托盘左键那条消息投给运行中实例的托盘窗口，
+        // 等价于用户点了一下托盘图标（切换面板），随即退出。
+        let class = to_wide(dd_gui::tray::TRAY_CLASS);
+        let tray = unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) };
+        if !tray.is_null() {
+            let posted = unsafe {
+                PostMessageW(
+                    tray,
+                    dd_gui::tray::TRAY_MSG,
+                    1, // 图标 id（托盘 wndproc 不校验）
+                    WM_LBUTTONUP as isize,
+                )
+            };
+            log::info!(
+                "[dd-gui] 已有实例在运行（单实例互斥命中）→ 委托唤出面板（PostMessage={posted}），本进程退出"
+            );
+            std::process::exit(0);
+        }
+        // 托盘降级（没有隐藏窗口可投递）才回落到提示框，且不再无限期滞留：
+        // 用户确认即退。
         log::warn!("[dd-gui] 已有 dd-run 实例在运行（单实例互斥命中），弹窗提示后退出");
         let text = to_wide(
             "dd-run 已在运行（请用托盘图标或热键唤起面板），无需重复启动。\n\

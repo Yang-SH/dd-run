@@ -98,17 +98,27 @@ impl PaletteApp {
         // 看门狗也以它为口径）。修复旧实现从不在此写入、看门狗从未工作的问题。
         self.window.panel_open.store(true, Ordering::Relaxed);
         if self.window.cloak_supported {
-            // fallback 闸门（方案 §4.4）：**保持 cloak on**，等新尺寸的内容
-            // 帧画满、`logic()` 下一拍再揭开——第一眼即完整面板，绝不先亮出
-            // 未绘制的表面（真机 2026-12-07 的 220ms 灰白空白）。
-            // P0 无快速路径：每次唤起都走这条兜底；P1 由热键线程提前 cloak off
-            // 并投 `FastPresent`，本函数届时只做状态复位。
-            if let Some(hwnd) = self.window.hwnd {
-                self.set_cloaked(hwnd, true);
+            if self.window.stay_visible {
+                // DDRUN_STAY_VISIBLE（调试/自动化）：不挂闸门、立即 cloak off。
+                // 闸门的作用是「等首帧画满再揭开」，代价是窗口在一小段时间里是
+                // cloak 状态——截图与 AX 自动化都盯不住；这里用首帧完整性换
+                // 可见性（取舍见 `stay_visible_from_env`）。
+                if let Some(hwnd) = self.window.hwnd {
+                    self.set_cloaked(hwnd, false);
+                }
+            } else {
+                // fallback 闸门（方案 §4.4）：**保持 cloak on**，等新尺寸的内容
+                // 帧画满、`logic()` 下一拍再揭开——第一眼即完整面板，绝不先亮出
+                // 未绘制的表面（真机 2026-12-07 的 220ms 灰白空白）。
+                // P0 无快速路径：每次唤起都走这条兜底；P1 由热键线程提前 cloak off
+                // 并投 `FastPresent`，本函数届时只做状态复位。
+                if let Some(hwnd) = self.window.hwnd {
+                    self.set_cloaked(hwnd, true);
+                }
+                self.window.show_cloak_pending = true;
+                self.window.show_cloak_painted_frames = 0;
+                self.window.show_cloak_since = Instant::now();
             }
-            self.window.show_cloak_pending = true;
-            self.window.show_cloak_painted_frames = 0;
-            self.window.show_cloak_since = Instant::now();
         } else {
             // DWM cloak 不可用（老系统/特殊策略）：回退旧 `Visible` 显隐路径，
             // 行为与 v0.3 一致（方案 §7 #12 的运行时降级）。
@@ -826,6 +836,12 @@ impl PaletteApp {
         if focused {
             self.window.ever_focused = true;
         }
+        // DDRUN_STAY_VISIBLE（调试/自动化）：失焦不隐藏。截图 / AX 扫描 / 点击
+        // 注入都会夺焦，标准语义下面板会立刻藏起来并停止重绘——自动化就再也
+        // 看不到它（取舍见 `stay_visible_from_env`）。
+        if self.window.stay_visible {
+            return;
+        }
         if self.window.ever_focused && !focused {
             // 捕获期守卫（2026-09-30 真机）：回落捕获模式下按 Win / Alt+Space
             // 会拉起开始菜单/系统菜单抢焦点 → 失焦自动隐藏 → hide() 复位捕获
@@ -1432,6 +1448,56 @@ mod tests {
         app.hotkeys.hotkey_capturing = false;
         app.handle_focus_loss(&ctx());
         assert!(!app.window.visible, "非捕获期失焦应照常隐藏面板");
+    }
+
+    /// DDRUN_STAY_VISIBLE（2026-12-15 调试/自动化）：失焦不隐藏。
+    /// 标准语义下截图 / AX 扫描 / 点击注入一夺焦，面板就藏起来并停止重绘，
+    /// 自动化再也看不到它；开关打开后失焦路径直接返回。
+    #[test]
+    fn stay_visible_suppresses_focus_loss_hide() {
+        let mut app = make_app();
+        app.window.visible = true;
+        app.window.ever_focused = true;
+        app.window.stay_visible = true;
+
+        app.handle_focus_loss(&ctx());
+
+        assert!(app.window.visible, "常驻可见模式下失焦不得隐藏面板");
+        assert!(
+            app.window.last_focus_loss_hide.is_none(),
+            "未发生隐藏就不该留「刚因失焦隐藏」的时间戳（否则托盘 Toggle 会误判）"
+        );
+
+        // 对照：关掉开关即恢复标准语义。
+        app.window.stay_visible = false;
+        app.handle_focus_loss(&ctx());
+        assert!(!app.window.visible, "开关关闭后失焦照常隐藏");
+    }
+
+    /// DDRUN_STAY_VISIBLE：`show()` 不挂 cloak 亮窗闸门，窗口立即可见。
+    #[test]
+    fn stay_visible_skips_cloak_gate_on_show() {
+        let mut app = make_app();
+        app.window.stay_visible = true;
+        app.window.visible = false;
+        app.window.show_cloak_pending = false;
+
+        app.show(&ctx());
+
+        assert!(app.window.visible, "常驻可见模式下唤起即可见");
+        assert!(
+            !app.window.show_cloak_pending,
+            "常驻可见模式不得挂起亮窗闸门（自动化盯不住 cloak 期间的窗口）"
+        );
+
+        // 对照：标准语义仍挂闸门等首帧。
+        let mut app2 = make_app();
+        app2.window.visible = false;
+        app2.show(&ctx());
+        assert!(
+            app2.window.show_cloak_pending,
+            "默认（未开开关）仍走 cloak 闸门"
+        );
     }
 
     /// B 方案小修（2026-09-29）：捕获态不跨隐藏周期存活——`hide()` 复位捕获

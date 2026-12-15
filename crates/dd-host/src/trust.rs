@@ -375,6 +375,8 @@ pub fn assess_with_publisher(
 /// 2. **钉扎有效**：每次调用重验双哈希；一致且钉扎版本 == 当前宿主版本 → `AutoTrusted`；
 /// 3. **同版篡改**：哈希不符且钉扎版本 == 当前宿主版本 → `Pending` +
 ///    `sidecar_tampered` 告警位（设置页显式告警）——**绝不自动重钉**；
+///    例外：`DDRUN_TRUST_REBUILT=1`（自建包/本地验证）→ 重钉 + WARN，不置告警位
+///    （见 [`allow_repin_rebuilt`]）；
 /// 4. **升级重钉**：哈希不符且钉扎版本 ≠ 当前宿主版本（随应用升级的正常变更）
 ///    → 静默重钉新哈希与新版本，保持零摩擦升级（信任锚 = 应用分发包本身）；
 /// 5. 用户 **Deny** 记录始终优先：哈希一致维持 `Blocked`，不一致 → `Pending`
@@ -386,11 +388,38 @@ pub fn assess_with_publisher(
 pub fn assess_sidecar(ext: &LoadedExtension, host_version: &str) -> Assessment {
     let _transaction = LEDGER_TRANSACTION.lock().unwrap_or_else(|e| e.into_inner());
     let mut ledger = TrustLedger::load();
-    let (assessment, changed) = assess_sidecar_with_ledger(ext, host_version, &mut ledger);
+    let (assessment, changed) = assess_sidecar_with_policy(
+        ext,
+        host_version,
+        &mut ledger,
+        &signing::built_in_verifying_key(),
+        allow_repin_rebuilt(),
+    );
     if changed {
         save_ledger_quiet(&ledger);
     }
     assessment
+}
+
+/// `DDRUN_TRUST_REBUILT`：允许把「同版本重建」的随包 sidecar 重新钉扎（2026-12-15）。
+///
+/// 规则 3（同版篡改）无法区分「被替换」与「自己 `package.sh` 重建了同一个版本」——
+/// 二进制变了、版本号没变，两者指纹相同。发布场景必须 fail-closed（默认关闭），
+/// 但自建包/本地验证每次都会撞上「有 1 个扩展待批准」，文件搜索整块不可用。
+/// 打开本开关后，规则 3 改为**重新钉扎 + WARN 日志**（不置 `sidecar_tampered`，
+/// 设置页不再告警），其余规则（首钉 / 有效 / 升级重钉 / 用户 Deny）不变。
+///
+/// 取值口径同其它 `DDRUN_*` 开关：空串 / `0` / `false` 之外都算开启；进程内只读
+/// 一次（`OnceLock`）。
+fn allow_repin_rebuilt() -> bool {
+    static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLAG.get_or_init(|| {
+        std::env::var_os("DDRUN_TRUST_REBUILT").is_some_and(|raw| {
+            let v = raw.to_string_lossy();
+            let v = v.trim();
+            !(v.is_empty() || v == "0" || v.eq_ignore_ascii_case("false"))
+        })
+    })
 }
 
 /// [`assess_sidecar`] 的可注入核心（单测用内存台账，不触真实 trust.json）。
@@ -415,6 +444,19 @@ pub fn assess_sidecar_with_publisher(
     host_version: &str,
     ledger: &mut TrustLedger,
     publisher: &Option<ed25519_dalek::VerifyingKey>,
+) -> (Assessment, bool) {
+    assess_sidecar_with_policy(ext, host_version, ledger, publisher, false)
+}
+
+/// 完整判定核心：可注入验签公钥 + 「同版本重建允许重钉」开关
+/// （见 [`allow_repin_rebuilt`]；生产入口 [`assess_sidecar`] 由环境变量决定）。
+#[doc(hidden)]
+pub fn assess_sidecar_with_policy(
+    ext: &LoadedExtension,
+    host_version: &str,
+    ledger: &mut TrustLedger,
+    publisher: &Option<ed25519_dalek::VerifyingKey>,
+    allow_repin_rebuilt: bool,
 ) -> (Assessment, bool) {
     let id = ext.manifest.id.clone();
     let mut assessment = Assessment {
@@ -487,13 +529,32 @@ pub fn assess_sidecar_with_publisher(
                 || entry.pinned_host_version == host_version
             {
                 // ③ 同版篡改或用户决策尚无钉扎版本：拦下 + 告警，不自动重钉
-                log::warn!(
-                    "[dd-host] 首方 sidecar {} 与钉扎哈希不符且版本未变或未钉扎——疑似被替换",
-                    ext.manifest.id
-                );
-                assessment.trust = Trust::Pending;
-                assessment.sidecar_tampered = true;
-                (assessment, false)
+                if allow_repin_rebuilt {
+                    // ③′ 自建包：同版本重建（`DDRUN_TRUST_REBUILT`）→ 重钉并明说。
+                    // 不置 `sidecar_tampered`：这是既知的重建，不是「疑似被替换」。
+                    log::warn!(
+                        "[dd-host] 首方 sidecar {} 与钉扎哈希不符（宿主版本 {} 未变）→ \
+                         DDRUN_TRUST_REBUILT 生效，按同版本重建重新钉扎",
+                        ext.manifest.id,
+                        host_version
+                    );
+                    match pin_sidecar(ext, ledger, host_version) {
+                        Ok(()) => (assessment, true),
+                        Err(e) => {
+                            log::warn!("[dd-host] 同版本重钉失败（fail-closed）：{e}");
+                            assessment.trust = Trust::Pending;
+                            (assessment, false)
+                        }
+                    }
+                } else {
+                    log::warn!(
+                        "[dd-host] 首方 sidecar {} 与钉扎哈希不符且版本未变或未钉扎——疑似被替换",
+                        ext.manifest.id
+                    );
+                    assessment.trust = Trust::Pending;
+                    assessment.sidecar_tampered = true;
+                    (assessment, false)
+                }
             } else {
                 // ④ 升级：宿主版本已变 → 静默重钉新哈希
                 log::info!(
@@ -840,6 +901,38 @@ mod tests {
         assert_eq!(a2.trust, Trust::Pending, "同版篡改必须拦下");
         assert!(a2.sidecar_tampered, "告警位应置位（设置页显式告警）");
         assert!(!changed, "篡改判定不得改写台账（不静默重钉）");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// **R-12 ②′**（2026-12-15）：「同版本重建」放行开关——`DDRUN_TRUST_REBUILT`
+    /// 打开后，规则 3 的哈希不符改为重钉（不置告警位），默认仍 fail-closed。
+    #[test]
+    fn r12_same_version_rebuild_repins_when_allowed() {
+        let d = tmp_dir("r12-rebuilt");
+        let ext = disk_ext(&d, "com.ddrun.filesearch", b"{\"a\":1}", b"BIN");
+        let mut ledger = TrustLedger::default();
+        let (a, _) = assess_sidecar_with_ledger(&ext, "0.4.5", &mut ledger);
+        assert_eq!(a.trust, Trust::AutoTrusted);
+
+        // 同一个版本号重新 `package.sh`：二进制变了、清单没变
+        let rebuilt = disk_ext(&d, "com.ddrun.filesearch", b"{\"a\":1}", b"BIN-rebuilt");
+        let (strict, changed) = assess_sidecar_with_ledger(&rebuilt, "0.4.5", &mut ledger);
+        assert_eq!(strict.trust, Trust::Pending, "默认仍 fail-closed");
+        assert!(strict.sidecar_tampered);
+        assert!(!changed);
+
+        let (relaxed, changed) =
+            assess_sidecar_with_policy(&rebuilt, "0.4.5", &mut ledger, &None, true);
+        // 公钥缺失（None）只是一条 WARN，仍走钉扎链 → 重钉可用
+        assert_eq!(relaxed.trust, Trust::AutoTrusted, "开关打开即放行重建包");
+        assert!(!relaxed.sidecar_tampered, "既知重建不该再报「疑似被替换」");
+        assert!(changed, "重钉必须落盘");
+        let entry = ledger.entry("com.ddrun.filesearch").expect("记录仍在");
+        assert_eq!(
+            entry.exe_sha256,
+            sha256_file(&rebuilt.command).unwrap(),
+            "台账应改钉新哈希"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

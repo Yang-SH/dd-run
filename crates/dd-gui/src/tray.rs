@@ -102,8 +102,16 @@ fn tray_tooltip(label: &str) -> String {
 const LOGICAL_ICON_PX: i32 = 16;
 
 /// 托盘回调消息（经典模式：`lParam` = 鼠标消息，`wParam` = 图标 id）。
+///
+/// `pub`（跨 crate 边界：`main.rs` 的 bin 是 lib 外部消费者）：单实例保护用它
+/// 「委托唤出」——第二实例把 `WM_LBUTTONUP` 投给运行中实例的托盘窗口，等价于
+/// 用户左键点托盘（见 `main::enforce_single_instance`）。
 #[cfg(windows)]
-const TRAY_MSG: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+pub const TRAY_MSG: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+
+/// 托盘隐藏窗口的类名（单实例「委托唤出」按它 `FindWindowW`）。
+#[cfg(windows)]
+pub const TRAY_CLASS: &str = "dd-run-tray";
 
 /// 原生菜单命令 id（10C.2 固定 4 项：两项 + 分隔线 + 退出）。
 #[cfg(windows)]
@@ -296,7 +304,7 @@ fn message_loop(tx: Sender<TrayEvent>, ctx: eframe::egui::Context, click_flag: A
     // 2) 隐藏窗口（托盘回调的宿主；不 ShowWindow，不参与任务栏）。
     let (hwnd, _class_name) = unsafe {
         let hinstance = GetModuleHandleW(std::ptr::null());
-        let class_name = to_wide("dd-run-tray");
+        let class_name = to_wide(TRAY_CLASS);
         let mut wc: WNDCLASSW = std::mem::zeroed();
         wc.lpfnWndProc = Some(tray_wndproc);
         wc.hInstance = hinstance;

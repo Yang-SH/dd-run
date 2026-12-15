@@ -138,12 +138,22 @@ pub(crate) fn make_app() -> PaletteApp {
     make_app_with_settings(crate::settings::Settings::default())
 }
 
+/// 隔离开发机的真实 `%APPDATA%\Microsoft\Windows\Recent`：空查询首屏会尾追最近
+/// 文件条目（N11），数量随本机 Recent 目录内容变化——有 `.lnk` 的开发机上，
+/// 断言「可见行数」的用例（如 `aggregate_job` 的流式到达用例，期望 3 得 5）会
+/// 成批假红，CI 的空目录则绿。这里预先注入一份空快照（30 s TTL 内复用），
+/// 让计数只取决于用例自己塞的项；需要验证条目形状的用例直接调
+/// [`crate::aggregator::recent_file_item`] / `enumerate_recent`。
+fn isolate_real_recents(app: &mut PaletteApp) {
+    app.pool.recent_cache = Some((std::time::Instant::now(), Vec::new()));
+}
+
 /// 指定 Settings 的 PaletteApp（N4：验证 warm 保活容量等配置在构造点被消费；
 /// 同 `make_app` 空 channel 注入，不触真实扩展 / 聚合 / 落盘）。
 pub(crate) fn make_app_with_settings(settings: crate::settings::Settings) -> PaletteApp {
     let (_ttx, tray_rx) = mpsc::channel::<TrayEvent>();
     let (_atx, agg_rx) = mpsc::channel::<crate::app::aggregate_job::AggregateEvent>();
-    PaletteApp::new(
+    let mut app = PaletteApp::new(
         crate::hotkey::HotkeyThread::dummy(),
         tray_rx,
         Arc::new(AtomicBool::new(false)),
@@ -153,7 +163,9 @@ pub(crate) fn make_app_with_settings(settings: crate::settings::Settings) -> Pal
         settings,
         Arc::new(AtomicBool::new(false)),
         crate::fast_path::FastCtx::new(Arc::new(AtomicBool::new(false))),
-    )
+    );
+    isolate_real_recents(&mut app);
+    app
 }
 
 /// 指定热键事件通道的 PaletteApp（R-15：外部注入 `ReRegistered` / `Died`
@@ -161,7 +173,7 @@ pub(crate) fn make_app_with_settings(settings: crate::settings::Settings) -> Pal
 pub(crate) fn make_app_with(hotkey_rx: mpsc::Receiver<crate::hotkey::HotkeyEvent>) -> PaletteApp {
     let (_ttx, tray_rx) = mpsc::channel::<TrayEvent>();
     let (_atx, agg_rx) = mpsc::channel::<crate::app::aggregate_job::AggregateEvent>();
-    PaletteApp::new(
+    let mut app = PaletteApp::new(
         crate::hotkey::HotkeyThread::for_events(hotkey_rx),
         tray_rx,
         Arc::new(AtomicBool::new(false)),
@@ -171,7 +183,9 @@ pub(crate) fn make_app_with(hotkey_rx: mpsc::Receiver<crate::hotkey::HotkeyEvent
         crate::settings::Settings::default(),
         Arc::new(AtomicBool::new(false)),
         crate::fast_path::FastCtx::new(Arc::new(AtomicBool::new(false))),
-    )
+    );
+    isolate_real_recents(&mut app);
+    app
 }
 
 /// headless egui Context（无窗口/渲染后端，仅供 request_repaint 等无副作用调用）。
