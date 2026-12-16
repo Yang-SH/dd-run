@@ -17,7 +17,12 @@
 //! 图标来源：`assets/app.ico`（`include_bytes!`，由 `tools/gen_icon.py`
 //! 按 10C.3 几何生成）**运行时物化**到 `cache_dir()/app.ico` 后
 //! `LoadImageW(LR_LOADFROMFILE)` 加载——偏离记档：设计稿原写 winres 嵌入
-//! exe 资源，windows-gnu 工具链无 windres，改为字节内嵌 + 物化（效果等价）。
+//! exe 资源，当时判定 windows-gnu 工具链无 windres，改为字节内嵌 + 物化。
+//! 该判定**已被证伪**（mingw-w64 自带的 `windres.exe` 一直在 PATH 上，CI 的
+//! `choco install mingw` 同样带）：托盘这条链路保持不变（物化后走文件加载，
+//! 与资源表无关），但同一份 `.ico` 现已由 `build.rs` 编进 PE 资源表
+//! （`RT_GROUP_ICON` / `RT_ICON`），供资源管理器 / 任务栏 / 快捷方式取图标
+//! ——2026-12-15 真机反馈「解压后的 exe 是白纸图标」即此资源缺失。
 //! 托盘生命周期 = 进程生命周期：退出直接结束进程，不主动 `NIM_DELETE`
 //! （进程死亡时系统自动移除图标）。
 
