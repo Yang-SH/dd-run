@@ -8,7 +8,7 @@
 
 ## [0.4.5] - 2026-12-16
 
-> **状态：待发布**（版本号 0.4.5 已就位，等待维护者打 tag `v0.4.5` 触发 release 工作流；发布后在此回写 run 号、三平台产物大小与 SHA256 摘要）。版本 0.4.4 → 0.4.5，内容为 0.4.4 之后合入的真机修复、调试/开发开关与文档裁决（含 exe 图标资源、兜底项按输入形态过滤、搜索框 UIA SetValue、单实例委托唤出等）。
+> **状态：已发布**（tag `v0.4.5`，2026-12-16；release run `49722166843`）。版本 0.4.4 → 0.4.5。经 tag 触发 release 工作流出三平台产物与 `SHA256SUMS.txt`（三平台构建与 verify + draft + publish 全 success，Release 非 draft / 非 prerelease）：`dd-run-0.4.5.exe` **10,118,144 B**（v0.4.4 为 9,826,816 B，+291,328 B：`app.ico` 编进 PE 资源约 +275 KB，其余为本轮修复）/ sidecar **1,020,416 B**（与 v0.4.4 相同）、`dd-run-0.4.5-portable.zip` **4,981,786 B**（`613ded272856…`）、Linux x86_64 tar.gz **6,452,476 B**（`a2dd4e30b4b2…`）、macOS aarch64 tar.gz **3,869,316 B**（`e72cb37844d8…`）；exe 与 sidecar 为 zip 内文件，Release 资产口径（4 项：两平台 tar.gz + portable zip + SHA256SUMS）与 v0.4.4 一致。便携包内 exe 实测 PE 资源类型含 `RT_ICON`(3) / `RT_GROUP_ICON`(14)。
 
 - **exe 终于带图标了：`build.rs` 把 `assets/app.ico` 编进 PE 资源（2026-12-15 真机反馈「打包后解压的应用不显示图标」）**：宿主的 `.ico` 此前只走「运行期字节物化 + `LoadImageW(LR_LOADFROMFILE)`」喂托盘，**PE 资源表里从来没有图标**（实测旧产物只有 `RT_MANIFEST`）——而资源管理器、任务栏固定项、桌面快捷方式、属性页取的都是资源表，所以解压出来是系统默认的白纸图标。修法不引新依赖：`crates/dd-gui/build.rs` 在生成 `embedded.rs` 之后再写一份 `1 ICON "assets/app.ico"` 的 `.rc`，调 mingw-w64 自带的 `windres -O coff` 编成 `.o`，用 `cargo:rustc-link-arg-bins` 只挂到 bin（lib/test 不受影响）；先认 `WINDRES` 环境变量、再在 `PATH` 找 `windres.exe`，非 windows-gnu 目标或缺 windres 时 `cargo:warning` 跳过——图标不成为构建的新单点。顺带订正 `tray.rs` 顶部那条「windows-gnu 无 windres」的历史记档（该前提不成立：本机 `G:\mingw64\bin\windres.exe` 与 CI 的 `choco install mingw` 都有）。验证：产物资源类型由 `24` 变为 `3, 14, 24`，`ExtractAssociatedIcon` 取到真实图标（32×32 档）；exe 体积 +约 275 KB（`app.ico` 含 16/20/24/32/48/256 全档）。
 
