@@ -104,7 +104,7 @@ impl PaletteApp {
             match event {
                 None => {} // 本帧无捕获事件
                 Some(crate::platform::capture_hook::CaptureEvent::Ready) => {
-                    // 钩子自验证通过 → 系统级捕获生效（Win 键可录）。
+                    // 钩子安装成功 → 系统级捕获生效（Win 键可录）。
                     self.hotkeys.capture_failed = false;
                 }
                 Some(crate::platform::capture_hook::CaptureEvent::Failed(why)) => {
@@ -313,7 +313,7 @@ impl PaletteApp {
         self.hotkeys.hotkey_apply_failed = false;
         // 回落捕获兜底（2026-11-23）：临时注册接管热键 Alt+Space，令 Windows
         // 把该组合从输入投递链摘除——否则基础捕获下按 Alt+Space 只弹系统菜单、
-        // egui 收不到 Space，永远录不进（本机 LL 钩子被安全软件拦截）。
+        // egui 收不到 Space，永远录不进（回落捕获下）。
         // 当前 slot 0 本就是 Alt+Space 时不注册（由 lifecycle.rs 的 Toggle 分支
         // 翻译候选）；详见 Self::refresh_capture_sink。
         self.refresh_capture_sink();
@@ -323,8 +323,8 @@ impl PaletteApp {
             let (tx, rx) = mpsc::channel();
             match crate::platform::capture_hook::start(tx) {
                 Ok(guard) => {
-                    // 守卫立即接管（任何时候 drop 都会卸钩子）；安装/自回声
-                    // 验证异步进行，结果经 capture_rx 回发（Ready/Failed）。
+                    // 守卫立即接管（任何时候 drop 都会卸钩子）；安装异步进行，
+                    // 结果经 capture_rx 回发（Ready/Failed）。
                     self.hotkeys.capture_hook = Some(guard);
                     self.hotkeys.capture_rx = Some(rx);
                 }

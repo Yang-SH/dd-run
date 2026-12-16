@@ -4,7 +4,11 @@
 
 ## [Unreleased]
 
-（暂无；下一版本条目在此累积）
+- **Ctrl+↓ 搜索历史回填可回到空框（2026-12-16 UI 走查，P1）**：历史游标在最新项（0）时用 `saturating_sub(1)` 仍停在 0，按 Ctrl+↓ 无法清空回填。改为 `checked_sub(1)`（过最新回 `None` 空框），抽成纯函数 `history_nav_target` 并新增 `history_nav_returns_to_empty_past_newest_and_clamps_oldest` 覆盖 ↑ 更旧 / 封顶 / ↓ 更新 / 越过最新回空框。
+- **热键捕获钩子恢复可用：修正卸载导出名 + 移除会假失败的 F15 自回声门禁（2026-12-16 UI 走查，P1）**：两处独立缺陷叠加导致捕获模态恒回落 egui（弹出「系统级捕获不可用」、Win 键录不进）。① 清理钩子时按不存在的 `UnhookWindowsHookExW` 动态查找，`GetProcAddress` 恒失败 → 取消捕获后钩子无法卸载；改为 user32 真实导出名 `UnhookWindowsHookEx`（仍运行时解析），新增 `unhook_export_name_resolves_in_user32` 回归。② `SetWindowsHookExW` 成功后注入 F15 做自回声验证，但 Windows 11 25H2 下当前台本进程窗口且消息循环在泵时，注入按键（`keybd_event` / `SendInput`，同进程或他进程注入）不会触发本进程 LL 钩子回调（最小复现：另一进程再装空钩子并经 `CallNextHookEx` 续链才到达），自回声把可用钩子必判失败；③ 钩子回调内原用 `GetAsyncKeyState` 读修饰键，但本钩子会吞掉修饰键按下事件且回调早于异步键态更新，实测回调内 Ctrl/Shift 恒为 false → `A` 被归类为普通键、组合永不成立；改为回调自维护修饰键位图（左右分位、安装前用异步键态初始化），新增 `held_modifier_bits_track_combo_without_async_key_state`。④ 回调会话判断不再依赖安装线程 `thread_local`（经链上其它进程钩子 `CallNextHookEx` 续链时可能在其他线程上下文进入），改读全局活动会话。真实 debug 窗口复测：打开捕获模态后经外部空钩子续链注入 Ctrl+Shift+A，模态显示 `Ctrl + Shift + A`，保存后配置 `hotkey_mods=6 / hotkey_vk=65`、日志「全局热键注册成功：Ctrl+Shift+A」。测试改为 `start_reports_ready_after_hook_install`。
+- **设置备份说明与实际一致（2026-12-16 UI 走查，P2）**：常规页导出说明原写「不含热键」，实际导出含 `hotkey_mods` / `hotkey_vk` / `command_hotkeys` 字段而导入时保留本机现值。中英文说明改为「热键与命令热键导入时保留本机现值」，与既有导入语义和文档口径一致。
+- **宿主内部剪贴板复制不再套用扩展 Toast（2026-12-16 UI 走查，P2）**：文本片段 Enter 复制成功曾提示「扩展 com.ddrun.host 已写入剪贴板」。`ClipboardRequest` / `ClipboardOutcome` 增加来源 `ClipboardOrigin`（`Extension` / `Host`）：片段等宿主内部复制成功提示「已复制到剪贴板」，失败用新增 `toast.copy_fail`（中英文），扩展 `host/set_clipboard` 仍保持原扩展口径与日志。
+- **清空应用屏蔽名单后不再残留空扩展配置（2026-12-16 UI 走查，P3）**：删除最后一项后原实现写入 `{"com.ddrun.apps":{"blocklist":""}}`；现在空名单会删除 `blocklist` 键，并在 `com.ddrun.apps` 无其它键时移除整个扩展项（`ext_settings` 回到空对象）；新增 `clearing_blocklist_removes_empty_extension_entry` 回归。
 
 ## [0.4.5] - 2026-12-16
 

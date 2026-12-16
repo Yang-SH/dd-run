@@ -204,6 +204,12 @@ const I18N: &[(&str, &str, &str)] = &[
         "扩展 {id} 剪贴板写入失败：{e}",
         "Extension {id} failed to write the clipboard: {e}",
     ),
+    // UI 走查回归（2026-12-16）：宿主内部复制（文本片段等）失败，不再套用扩展口径
+    (
+        "toast.copy_fail",
+        "复制到剪贴板失败：{e}",
+        "Failed to copy to clipboard: {e}",
+    ),
     // R-15：全局热键未注册（启动注册失败 / 热键线程死亡 → 错误 toast + 热键卡徽标）
     (
         "toast.hotkey_unregistered",
@@ -660,8 +666,8 @@ const I18N: &[(&str, &str, &str)] = &[
     ("set.backup.name", "导入 / 导出设置", "Import / export settings"),
     (
         "set.backup.desc",
-        "导出为数据目录下的 dd-settings-backup.json（不含开机自启 / 面板尺寸 / 热键 / 信任台账），拷贝到其他机器后在此导入覆盖",
-        "Exports dd-settings-backup.json to the data directory (excludes autostart / panel size / hotkey / trust ledger); copy it to another machine and import here to overwrite",
+        "导出为数据目录下的 dd-settings-backup.json（不含开机自启 / 面板尺寸 / 信任台账；热键与命令热键导入时保留本机现值），拷贝到其他机器后在此导入覆盖",
+        "Exports dd-settings-backup.json to the data directory (excludes autostart / panel size / trust ledger; hotkey and command hotkeys keep this machine's values on import); copy it to another machine and import here to overwrite",
     ),
     ("set.backup.export", "导出", "Export"),
     ("set.backup.import", "导入并覆盖", "Import and overwrite"),
