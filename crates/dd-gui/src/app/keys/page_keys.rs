@@ -340,14 +340,7 @@ impl PaletteApp {
                 };
                 if nav_live && !self.view.search_history.is_empty() {
                     let n = self.view.search_history.len();
-                    let new_nav = if ctrl_up {
-                        Some(match self.view.history_nav {
-                            None => 0,
-                            Some(i) => (i + 1).min(n - 1),
-                        })
-                    } else {
-                        self.view.history_nav.map(|i| i.saturating_sub(1))
-                    };
+                    let new_nav = history_nav_target(self.view.history_nav, n, ctrl_up);
                     self.view.history_nav = new_nav;
                     let filled = new_nav
                         .and_then(|i| self.view.search_history.get(i).cloned())
@@ -537,6 +530,23 @@ fn path_back(query: &str) -> String {
     }
 }
 
+/// N20 搜索历史游标步进（纯函数，单测锚点）：
+/// ↑（`ctrl_up`）= 更旧：空框从最新（0）起步，已有游标向更旧 +1，封顶 `len - 1`；
+/// ↓ = 更新：游标 -1，**越过最新（0）回空框（`None`）**。
+fn history_nav_target(cur: Option<usize>, len: usize, ctrl_up: bool) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    if ctrl_up {
+        Some(match cur {
+            None => 0,
+            Some(i) => (i + 1).min(len - 1),
+        })
+    } else {
+        cur.and_then(|i| i.checked_sub(1))
+    }
+}
+
 /// 2026-12-06：确认框内 Enter 的落点——焦点停在「取消」时 Enter 视为取消。
 /// 默认焦点在主按钮（`ui::confirm` 首帧把焦点交给 confirm），因此只有用户
 /// 明确 Tab 到「取消」才会命中本分支；键盘陷阱由此闭合。
@@ -564,6 +574,36 @@ mod confirm_enter_tests {
             "其它对话框按钮不参与确认框判定"
         );
         assert!(!confirm_enter_cancels(None), "无焦点时按确认路径处理");
+    }
+}
+
+#[cfg(test)]
+mod history_nav_tests {
+    use super::history_nav_target;
+
+    /// 回归（UI 走查 2026-12-16）：Ctrl+↓ 从最新历史项（0）必须回空框，
+    /// 旧实现 `saturating_sub` 把 0 钳成 Some(0) 永远回不去。
+    #[test]
+    fn history_nav_returns_to_empty_past_newest_and_clamps_oldest() {
+        assert_eq!(
+            history_nav_target(None, 2, true),
+            Some(0),
+            "空框 ↑ 从最新起步"
+        );
+        assert_eq!(history_nav_target(Some(0), 2, true), Some(1), "↑ 更旧");
+        assert_eq!(
+            history_nav_target(Some(1), 2, true),
+            Some(1),
+            "↑ 到最旧封顶"
+        );
+        assert_eq!(history_nav_target(Some(1), 2, false), Some(0), "↓ 更新");
+        assert_eq!(
+            history_nav_target(Some(0), 2, false),
+            None,
+            "↓ 越过最新回空框"
+        );
+        assert_eq!(history_nav_target(None, 2, false), None, "空框 ↓ 不动");
+        assert_eq!(history_nav_target(None, 0, true), None, "无历史不设游标");
     }
 }
 

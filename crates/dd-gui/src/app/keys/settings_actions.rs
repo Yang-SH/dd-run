@@ -5,6 +5,35 @@
 
 use super::*;
 
+/// 写入/清除应用屏蔽名单（纯逻辑，单测锚点）：非空写入逗号串；空串删除
+/// `blocklist` 键，若 `com.ddrun.apps` 对象因此为空则一并移除该扩展项
+/// （UI 走查 2026-12-16：删掉最后一项后不再残留空对象/空串）。
+fn set_apps_blocklist(
+    ext_settings: &mut std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, String>,
+    >,
+    joined: &str,
+) {
+    let joined = joined.trim();
+    if joined.is_empty() {
+        let remove_entry = if let Some(entry) = ext_settings.get_mut("com.ddrun.apps") {
+            entry.remove("blocklist");
+            entry.is_empty()
+        } else {
+            false
+        };
+        if remove_entry {
+            ext_settings.remove("com.ddrun.apps");
+        }
+    } else {
+        ext_settings
+            .entry("com.ddrun.apps".to_string())
+            .or_default()
+            .insert("blocklist".to_string(), joined.to_string());
+    }
+}
+
 impl PaletteApp {
     /// 设置页开机自启开关（M6 批次 6.3）：注册表先落，成功才持久化；
     /// 失败 Toast 错误并保持原状态。
@@ -73,12 +102,7 @@ impl PaletteApp {
     /// 名单变更统一落盘：写 `ext_settings` + 持久化 + 重聚合脏标记
     ///（离开设置页重聚合 → 内存通道重注入 + 首屏重拉，扩展侧即生效）。
     pub(crate) fn apply_apps_blocklist(&mut self, joined: String) {
-        self.draft
-            .settings
-            .ext_settings
-            .entry("com.ddrun.apps".to_string())
-            .or_default()
-            .insert("blocklist".to_string(), joined);
+        set_apps_blocklist(&mut self.draft.settings.ext_settings, &joined);
         self.save_settings_with_feedback();
         self.draft.engines_dirty = true;
     }
@@ -950,5 +974,48 @@ impl PaletteApp {
         // 重建列表（否则屏幕上会先只剩最早完成的那一个扩展的条目、选中跟着
         // 跳到它，再被整表替换回原位）；Done 时一次性换新（见 finish_aggregation）。
         self.pool.refresh_coalesce = !self.view.stack.root().list.items().is_empty();
+    }
+}
+
+#[cfg(test)]
+mod apps_blocklist_tests {
+    use super::set_apps_blocklist;
+    use std::collections::BTreeMap;
+
+    type ExtSettings = BTreeMap<String, BTreeMap<String, String>>;
+
+    /// 回归（UI 走查 2026-12-16）：删掉屏蔽名单最后一项后 `ext_settings`
+    /// 必须回到空对象，不残留 `{"com.ddrun.apps":{"blocklist":""}}`；
+    /// 同扩展下若有其它键则只删 `blocklist`。
+    #[test]
+    fn clearing_blocklist_removes_empty_extension_entry() {
+        let mut ext = ExtSettings::new();
+        set_apps_blocklist(&mut ext, "");
+        assert!(ext.is_empty(), "空名单不创建空扩展项");
+
+        set_apps_blocklist(&mut ext, "卸载, update");
+        assert_eq!(
+            ext.get("com.ddrun.apps")
+                .and_then(|m| m.get("blocklist"))
+                .map(String::as_str),
+            Some("卸载, update")
+        );
+
+        set_apps_blocklist(&mut ext, "");
+        assert!(ext.is_empty(), "删除最后一项后整个扩展项移除");
+
+        ext.insert(
+            "com.ddrun.apps".to_string(),
+            BTreeMap::from([
+                ("blocklist".to_string(), "x".to_string()),
+                ("other".to_string(), "keep".to_string()),
+            ]),
+        );
+        set_apps_blocklist(&mut ext, "  ");
+        assert_eq!(
+            ext.get("com.ddrun.apps").cloned(),
+            Some(BTreeMap::from([("other".to_string(), "keep".to_string())])),
+            "只删除 blocklist，其它扩展设置保留"
+        );
     }
 }

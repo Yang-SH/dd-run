@@ -1,5 +1,6 @@
 //! 扩展宿主请求（ShowToast/Clipboard/OpenUrl 等）与 8 种结果裁决落地。
 
+use crate::app::clipboard_worker::ClipboardOrigin;
 use crate::app::toast_state::ConfirmDialog;
 use crate::app::PaletteApp;
 use crate::result;
@@ -17,6 +18,15 @@ const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
 /// S-07 纯决策（单测锚点）：文本是否允许写入剪贴板。
 fn clipboard_text_allowed(text: &str) -> bool {
     text.len() <= MAX_CLIPBOARD_BYTES
+}
+
+/// UI 走查回归（2026-12-16）：剪贴板写入结果按来源选 toast 文案键
+///（成功 / 失败）——扩展写入与宿主内部复制（文本片段等）口径不同。
+fn clipboard_toast_keys(origin: ClipboardOrigin) -> (&'static str, &'static str) {
+    match origin {
+        ClipboardOrigin::Extension => ("toast.clipboard_written", "toast.clipboard_fail"),
+        ClipboardOrigin::Host => ("ctx.copied", "toast.copy_fail"),
+    }
 }
 
 // ── N14：Ctrl+Enter 分派（纯逻辑，单测锚点）────────────────────────────
@@ -115,6 +125,7 @@ impl PaletteApp {
                         let _ = tx.send(crate::app::clipboard_worker::ClipboardRequest {
                             ext_id: ext_id.to_string(),
                             text: params.text,
+                            origin: ClipboardOrigin::Extension,
                         });
                         log::debug!("[dd-gui] host/set_clipboard（ext={ext_id}）入队：{len} 字节");
                     }
@@ -361,12 +372,12 @@ impl PaletteApp {
                 let _ = tx.send(crate::app::clipboard_worker::ClipboardRequest {
                     ext_id: crate::aggregator::HOST_CUSTOM_EXT_ID.to_string(),
                     text: sn.text,
+                    origin: ClipboardOrigin::Host,
                 });
             }
             None => {
                 self.show_error_toast(
-                    self.tr("toast.clipboard_fail")
-                        .replace("{id}", "snippet")
+                    self.tr("toast.copy_fail")
                         .replace("{e}", "clipboard worker unavailable"),
                 );
             }
@@ -479,27 +490,56 @@ impl PaletteApp {
 }
 
 impl PaletteApp {
-    /// R-07：消费剪贴板工作线程的写入结果——成功沿用 S-07 既有口径
-    ///（info 日志 + 轻量 toast），失败经 `show_error_toast` 反馈（与 R-16
-    /// 同一套失败提示基建，i18n 键 `toast.clipboard_fail`）。
-    /// 在 `poll_host_requests` 同帧调用（ui 循环，见 app/mod.rs）。
+    /// R-07：消费剪贴板工作线程的写入结果——扩展写入沿用 S-07 既有口径
+    ///（info 日志 + 轻量 toast），宿主内部复制（文本片段等）提示「已复制到剪贴板」；
+    /// 失败经 `show_error_toast` 反馈（扩展用 `toast.clipboard_fail`，内部用
+    /// `toast.copy_fail`）。在 `poll_host_requests` 同帧调用（ui 循环，见 app/mod.rs）。
     pub(crate) fn poll_clipboard_results(&mut self) {
         while let Ok(outcome) = self.view.clipboard_rx.try_recv() {
             match outcome {
-                crate::app::clipboard_worker::ClipboardOutcome::Written { ext_id, len } => {
-                    // S-07：不再静默——info 落**扩展 id + 长度**（可溯源），
-                    // 并给一次轻量 toast（覆盖用户复制中的账号/地址前可见）。
-                    log::info!("[dd-gui] host/set_clipboard（ext={ext_id}）成功：{len} 字节");
-                    let msg = self.tr("toast.clipboard_written").replace("{id}", &ext_id);
-                    self.show_toast(msg, Some(2_000));
+                crate::app::clipboard_worker::ClipboardOutcome::Written {
+                    ext_id,
+                    len,
+                    origin,
+                } => {
+                    let (ok_key, _) = clipboard_toast_keys(origin);
+                    match origin {
+                        ClipboardOrigin::Extension => {
+                            // S-07：不再静默——info 落**扩展 id + 长度**（可溯源），
+                            // 并给一次轻量 toast（覆盖用户复制中的账号/地址前可见）。
+                            log::info!(
+                                "[dd-gui] host/set_clipboard（ext={ext_id}）成功：{len} 字节"
+                            );
+                            let msg = self.tr(ok_key).replace("{id}", &ext_id);
+                            self.show_toast(msg, Some(2_000));
+                        }
+                        ClipboardOrigin::Host => {
+                            log::info!("[dd-gui] 复制到剪贴板成功：{len} 字节");
+                            self.show_toast(self.tr(ok_key), Some(2_000));
+                        }
+                    }
                 }
-                crate::app::clipboard_worker::ClipboardOutcome::Failed { ext_id, error } => {
-                    log::warn!("[dd-gui] host/set_clipboard（ext={ext_id}）失败：{error}");
-                    let msg = self
-                        .tr("toast.clipboard_fail")
-                        .replace("{id}", &ext_id)
-                        .replace("{e}", &error);
-                    self.show_error_toast(msg);
+                crate::app::clipboard_worker::ClipboardOutcome::Failed {
+                    ext_id,
+                    error,
+                    origin,
+                } => {
+                    let (_, fail_key) = clipboard_toast_keys(origin);
+                    match origin {
+                        ClipboardOrigin::Extension => {
+                            log::warn!("[dd-gui] host/set_clipboard（ext={ext_id}）失败：{error}");
+                            let msg = self
+                                .tr(fail_key)
+                                .replace("{id}", &ext_id)
+                                .replace("{e}", &error);
+                            self.show_error_toast(msg);
+                        }
+                        ClipboardOrigin::Host => {
+                            log::warn!("[dd-gui] 复制到剪贴板失败：{error}");
+                            let msg = self.tr(fail_key).replace("{e}", &error);
+                            self.show_error_toast(msg);
+                        }
+                    }
                 }
             }
         }
@@ -529,6 +569,20 @@ mod tests {
         // 40 万个汉字 ≈ 1.2 MB，拒绝）
         assert!(clipboard_text_allowed(&"账".repeat(100_000)));
         assert!(!clipboard_text_allowed(&"账".repeat(400_000)));
+    }
+
+    #[test]
+    fn clipboard_toast_keys_separate_extension_and_host_copy() {
+        assert_eq!(
+            clipboard_toast_keys(ClipboardOrigin::Extension),
+            ("toast.clipboard_written", "toast.clipboard_fail"),
+            "扩展 host/set_clipboard 仍走扩展口径"
+        );
+        assert_eq!(
+            clipboard_toast_keys(ClipboardOrigin::Host),
+            ("ctx.copied", "toast.copy_fail"),
+            "片段等宿主内部复制提示已复制到剪贴板，不冒充扩展写入"
+        );
     }
 
     /// N13：屏蔽名单片段追加——追加 / 去重（大小写不敏感幂等） / 空名单与

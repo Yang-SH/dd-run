@@ -10,18 +10,35 @@
 
 use std::sync::mpsc::{self, Receiver, Sender};
 
+/// 请求来源：扩展 `host/set_clipboard` 走扩展口径提示；宿主内部复制（文本
+/// 片段等）走本地复制口径提示（避免出现「扩展 com.ddrun.host 已写入剪贴板」）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClipboardOrigin {
+    Extension,
+    Host,
+}
+
 /// 一条待写入请求（UI 线程 → 工作线程）。
 pub(crate) struct ClipboardRequest {
     pub(crate) ext_id: String,
     pub(crate) text: String,
+    pub(crate) origin: ClipboardOrigin,
 }
 
 /// 写入结果（工作线程 → UI 线程）。
 pub(crate) enum ClipboardOutcome {
     /// 写入成功（S-07 既有反馈口径：info 日志 + 轻量 toast）
-    Written { ext_id: String, len: usize },
-    /// 写入失败（toast 失败提示，文案键 `toast.clipboard_fail`）
-    Failed { ext_id: String, error: String },
+    Written {
+        ext_id: String,
+        len: usize,
+        origin: ClipboardOrigin,
+    },
+    /// 写入失败（toast 失败提示，文案键按来源区分）
+    Failed {
+        ext_id: String,
+        error: String,
+        origin: ClipboardOrigin,
+    },
 }
 
 /// 启动常驻工作线程，返回 (请求发送端, 结果接收端)。
@@ -55,10 +72,12 @@ pub(crate) fn run_worker_loop(
             Ok(()) => ClipboardOutcome::Written {
                 ext_id: req.ext_id,
                 len: req.text.len(),
+                origin: req.origin,
             },
             Err(error) => ClipboardOutcome::Failed {
                 ext_id: req.ext_id,
                 error,
+                origin: req.origin,
             },
         };
         // UI 端已关闭（进程退出中）时丢弃结果即可，不算错误
@@ -75,11 +94,12 @@ fn real_write(text: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{run_worker_loop, ClipboardOutcome, ClipboardRequest};
+    use super::{run_worker_loop, ClipboardOrigin, ClipboardOutcome, ClipboardRequest};
     use std::sync::mpsc;
 
     /// R-07：请求入队 → 工作线程消费 → 成功/失败结果回传 UI 线程
-    /// （假写入注入：含 "bad" 触发失败、其余成功）。
+    /// （假写入注入：含 "bad" 触发失败、其余成功）；origin 原样透传
+    /// （扩展写入 vs 宿主内部复制的 toast 口径不同）。
     #[test]
     fn r07_clipboard_worker_roundtrip() {
         let (req_tx, req_rx) = mpsc::channel::<ClipboardRequest>();
@@ -98,27 +118,39 @@ mod tests {
             .send(ClipboardRequest {
                 ext_id: "ext.a".into(),
                 text: "hello 剪贴板".into(),
+                origin: ClipboardOrigin::Extension,
             })
             .unwrap();
         req_tx
             .send(ClipboardRequest {
                 ext_id: "ext.b".into(),
                 text: "bad".into(),
+                origin: ClipboardOrigin::Host,
             })
             .unwrap();
         drop(req_tx); // 关闭请求端 → 工作线程自然退出
 
         match out_rx.recv().unwrap() {
-            ClipboardOutcome::Written { ext_id, len } => {
+            ClipboardOutcome::Written {
+                ext_id,
+                len,
+                origin,
+            } => {
                 assert_eq!(ext_id, "ext.a");
                 assert_eq!(len, "hello 剪贴板".len(), "成功结果携带实际字节数");
+                assert_eq!(origin, ClipboardOrigin::Extension, "扩展来源透传");
             }
             ClipboardOutcome::Failed { .. } => panic!("成功写入不应回传 Failed"),
         }
         match out_rx.recv().unwrap() {
-            ClipboardOutcome::Failed { ext_id, error } => {
+            ClipboardOutcome::Failed {
+                ext_id,
+                error,
+                origin,
+            } => {
                 assert_eq!(ext_id, "ext.b");
                 assert_eq!(error, "clipboard busy");
+                assert_eq!(origin, ClipboardOrigin::Host, "宿主来源透传");
             }
             ClipboardOutcome::Written { .. } => panic!("失败写入不应回传 Written"),
         }

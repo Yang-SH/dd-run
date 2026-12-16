@@ -11,10 +11,12 @@
 //! **零依赖探针实证本机 LL 钩子模式完全可用**（同款 static channel + 独立
 //! 线程 pump，8/8 事件全通）→ 分叉点即「UI 侧同步等待」。v3 改为：
 //! - `start()` **立即返回**（零阻塞）：安装全部在后台线程；
-//! - **自回声验证**：安装成功后线程自动注入一次 `F15`（F15 不在捕获
-//!   白名单、无任何系统副作用），验证钩子真的收到本注入——收到才报
-//!   [`CaptureEvent::Ready`]，否则 [`CaptureEvent::Failed`]；杜绝
-//!   「SetWindowsHookExW 成功但钩子永不触发」（安全软件剥离）的假成功；
+//! - `SetWindowsHookExW` 成功后直接 [`CaptureEvent::Ready`]（重试一次仍失败才
+//!   [`CaptureEvent::Failed`]）；**不再做 F15 自回声验证**——2026-12-16 真机
+//!   最小复现确认：Windows 11 25H2 下当本进程窗口处于前台且消息循环在泵时，
+//!   `keybd_event` / `SendInput` 注入的按键不会触发本进程的 LL 钩子回调
+//!   （同进程或他进程注入皆然；另一进程再装空钩子并由其 `CallNextHookEx`
+//!   续链时才可到达），自回声会把可用钩子必判失败并强制回落；
 //! - **双路径接力**：安装期间/失败后 egui 基础路径持续可用（Ctrl/Alt 组合
 //!   永远可录，M6 行为）；`Ready` 后钩子路径接管（Win 也可录）；
 //! - **取消安全**：`Guard::drop` 清发送端 + `WM_QUIT`；泵循环每轮检测
@@ -22,12 +24,10 @@
 //!   （钩子泄漏 = 模态吞键 = 全系统键盘失灵，绝不可发生）。
 //!
 //! **安全约束**（钩子回调拖慢会卡顿全系统）：
-//! - 回调只做「读修饰位 + channel 投递 + 返回 1」，无 IO / 无锁竞争；
+//! - 回调只做「维护修饰位图 + channel 投递 + 返回 1」，无 IO / 无锁竞争；
 //! - 捕获生命周期由 `CaptureHookGuard` 的 Drop 严格兜底（hide / Esc / 完成 /
 //!   30s 超时 / Failed 五条路径全部触发卸载，见 keys.rs）。
 
-#[cfg(windows)]
-use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::Mutex;
@@ -35,12 +35,6 @@ use std::sync::Mutex;
 /// 捕获超时：钩子是全局模态（吞全键盘），超时自动取消防用户键盘「失灵」。
 /// 裸 Esc 始终可取消，本值为双保险兜底。
 pub const CAPTURE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// 自回声验证主键：VK_F15（0x7E）。不在捕获白名单（0x70..=0x7B）→ 即使
-/// `GetAsyncKeyState` 读到 Alt 修饰也**不会**产生 `Combo` 事件，对 UI 零副作用；
-/// 无任何系统绑定，注入完全无害。
-#[cfg(windows)]
-const SELFTEST_VK: u32 = 0x7E;
 
 /// 钩子发送端（static 存放，供回调读取；同一时刻至多一个捕获钩子）。
 static CAPTURE_TX: Mutex<Option<(u64, mpsc::Sender<CaptureEvent>)>> = Mutex::new(None);
@@ -52,10 +46,6 @@ static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 #[cfg(windows)]
 static SESSION_LOCK: Mutex<()> = Mutex::new(());
 
-/// 自回声命中旗标：hook_proc 看到 `SELFTEST_VK` keydown 即置位。
-#[cfg(windows)]
-static SELFTEST_HIT: AtomicBool = AtomicBool::new(false);
-
 /// 钩子线程 id 与所属会话；守卫只向自己的会话投递 WM_QUIT。
 #[cfg(windows)]
 static THREAD_ID: Mutex<Option<(u64, u32)>> = Mutex::new(None);
@@ -63,15 +53,14 @@ static THREAD_ID: Mutex<Option<(u64, u32)>> = Mutex::new(None);
 thread_local! {
     static OWN_HOOK: std::cell::Cell<*mut core::ffi::c_void> =
         const { std::cell::Cell::new(std::ptr::null_mut()) };
-    static OWN_SESSION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// 捕获钩子 → 宿主 UI 的捕获事件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureEvent {
-    /// 钩子**安装并自回声验证通过**——此后 `Combo` / `Cancel` 才有意义。
+    /// 钩子已安装（`SetWindowsHookExW` 成功）——此后 `Combo` / `Cancel` 才有意义。
     Ready,
-    /// 安装 / 自回声验证失败（已含重试）。UI 应回落 egui 基础捕获路径。
+    /// 安装失败（已含重试）。UI 应回落 egui 基础捕获路径。
     Failed(&'static str),
     /// 组合键成立（含 ≥1 个 Ctrl/Alt/Win 修饰）。`mods` = MOD_* 位
     /// （ALT=1 / CONTROL=2 / SHIFT=4 / WIN=8），`vk` = 原生虚拟键码。
@@ -126,13 +115,15 @@ pub(crate) fn classify_capture_key(vk: u32, mods: u32) -> CaptureKeyAction {
     CaptureKeyAction::Combo { mods, vk }
 }
 
-// windows-sys 0.61.2 缺失 `UnhookWindowsHookExW`（SetWindowsHookExW 有、
-// Unhook 无——上游遗漏）。**不能**手写 `#[link(name="user32")]` extern 补声明：
-// Strawberry mingw 的 `libuser32.a` 导入库同样不含该符号（nm 计 0，2026-09-29
-// release 链接实测 `undefined reference`）。故走运行时 `GetProcAddress`
-// 动态解析（user32.dll 必有此导出，WinXP+）。
+// `user32.dll` 的真实导出名是 `UnhookWindowsHookEx`（无 W 后缀；只有
+// SetWindowsHookExW 带 W）。2026-12-16 UI 走查定位：此前误按
+// `UnhookWindowsHookExW` 动态查找导致 GetProcAddress 恒失败 → 钩子卸不掉
+// （取消捕获后残留钩子继续吞键/泄漏）。仍走运行时 `GetProcAddress` 动态解析，避免
+// 依赖链接期导入库符号（2026-09-29 曾因错名触发 `undefined reference`）。
+#[cfg(windows)]
+const UNHOOK_EXPORT_NAME: &std::ffi::CStr = c"UnhookWindowsHookEx";
 
-/// 运行时解析并调用 `UnhookWindowsHookExW`（见上注释）。
+/// 运行时解析并调用 `UnhookWindowsHookEx`（见上注释）。
 #[cfg(windows)]
 unsafe fn unhook_windows_hook(hook: *mut core::ffi::c_void) -> bool {
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
@@ -142,9 +133,9 @@ unsafe fn unhook_windows_hook(hook: *mut core::ffi::c_void) -> bool {
     if user32.is_null() {
         return false;
     }
-    let proc_addr = unsafe { GetProcAddress(user32, c"UnhookWindowsHookExW".as_ptr().cast()) };
+    let proc_addr = unsafe { GetProcAddress(user32, UNHOOK_EXPORT_NAME.as_ptr().cast()) };
     let Some(proc_addr) = proc_addr else {
-        log::warn!("[dd-gui] GetProcAddress(UnhookWindowsHookExW) 失败——钩子延迟至进程退出回收");
+        log::warn!("[dd-gui] GetProcAddress(UnhookWindowsHookEx) 失败——钩子延迟至进程退出回收");
         return false;
     };
     // SAFETY：签名与 user32 导出一致（单指针入参返回 BOOL）。
@@ -152,7 +143,7 @@ unsafe fn unhook_windows_hook(hook: *mut core::ffi::c_void) -> bool {
         unsafe { std::mem::transmute(proc_addr) };
     let removed = unsafe { f(hook) } != 0;
     if !removed {
-        log::warn!("[dd-gui] UnhookWindowsHookExW 返回失败，等待线程退出回收");
+        log::warn!("[dd-gui] UnhookWindowsHookEx 返回失败，等待线程退出回收");
     }
     removed
 }
@@ -178,7 +169,9 @@ fn unhook_own_hook(expected: *mut core::ffi::c_void) -> bool {
     removed
 }
 
-/// `GetAsyncKeyState` 高位 = 物理按下（钩子回调内调用，µs 级）。
+/// `GetAsyncKeyState` 高位 = 物理按下（µs 级）。仅在安装钩子前用于初始化
+/// 已按住的修饰键；**不可在钩子回调内读修饰键**：本钩子吞掉修饰键按下事件，
+/// 且回调发生在异步键态更新之前，实测 `GetAsyncKeyState(VK_CONTROL)` 恒 false。
 #[cfg(windows)]
 fn async_down(vk: u16) -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
@@ -186,12 +179,91 @@ fn async_down(vk: u16) -> bool {
     unsafe { GetAsyncKeyState(vk as i32) & 0x8000u16 as i16 != 0 }
 }
 
-/// LL 钩子回调（系统在安装线程泵消息期间同步调用——必须快）。
+// 回调内自维护的修饰键按下位图（左/右各占一位，避免松开一侧误清另一侧）。
+#[cfg(any(windows, test))]
+const HELD_LCTRL: u32 = 1 << 0;
+#[cfg(any(windows, test))]
+const HELD_RCTRL: u32 = 1 << 1;
+#[cfg(any(windows, test))]
+const HELD_LSHIFT: u32 = 1 << 2;
+#[cfg(any(windows, test))]
+const HELD_RSHIFT: u32 = 1 << 3;
+#[cfg(any(windows, test))]
+const HELD_LALT: u32 = 1 << 4;
+#[cfg(any(windows, test))]
+const HELD_RALT: u32 = 1 << 5;
+#[cfg(any(windows, test))]
+const HELD_LWIN: u32 = 1 << 6;
+#[cfg(any(windows, test))]
+const HELD_RWIN: u32 = 1 << 7;
+
+/// 修饰键 vk → 位图位；非修饰键返回 None。通用 vk（Shift/Control/Menu）
+/// 归到左侧位，低级钩子通常直接给 L/R 具体码。
+#[cfg(any(windows, test))]
+fn modifier_bit(vk: u32) -> Option<u32> {
+    match vk {
+        0x10 | 0xA0 => Some(HELD_LSHIFT),
+        0xA1 => Some(HELD_RSHIFT),
+        0x11 | 0xA2 => Some(HELD_LCTRL),
+        0xA3 => Some(HELD_RCTRL),
+        0x12 | 0xA4 => Some(HELD_LALT),
+        0xA5 => Some(HELD_RALT),
+        0x5B => Some(HELD_LWIN),
+        0x5C => Some(HELD_RWIN),
+        _ => None,
+    }
+}
+
+/// 按本次 keydown/keyup 更新修饰键位图（纯函数，单测锚定）。
+#[cfg(any(windows, test))]
+fn update_held_modifiers(mask: u32, vk: u32, down: bool) -> u32 {
+    match modifier_bit(vk) {
+        Some(bit) if down => mask | bit,
+        Some(bit) => mask & !bit,
+        None => mask,
+    }
+}
+
+/// 修饰键位图 → settings/MOD_* 编码（纯函数）。
+#[cfg(any(windows, test))]
+fn mods_from_held_mask(mask: u32) -> u32 {
+    mods_from_keys(
+        mask & (HELD_LCTRL | HELD_RCTRL) != 0,
+        mask & (HELD_LALT | HELD_RALT) != 0,
+        mask & (HELD_LSHIFT | HELD_RSHIFT) != 0,
+        mask & (HELD_LWIN | HELD_RWIN) != 0,
+    )
+}
+
+/// 当前捕获会话内回调维护的修饰键状态（同一时刻至多一个捕获钩子）。
+#[cfg(windows)]
+static HELD_MODIFIERS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// 安装钩子前用异步键态初始化修饰键位图（用户在打开捕获前已按住修饰键时）。
+#[cfg(windows)]
+fn initial_held_mask() -> u32 {
+    let mut mask = 0;
+    for (vk, bit) in [
+        (0xA2u16, HELD_LCTRL),
+        (0xA3, HELD_RCTRL),
+        (0xA0, HELD_LSHIFT),
+        (0xA1, HELD_RSHIFT),
+        (0xA4, HELD_LALT),
+        (0xA5, HELD_RALT),
+        (0x5B, HELD_LWIN),
+        (0x5C, HELD_RWIN),
+    ] {
+        if async_down(vk) {
+            mask |= bit;
+        }
+    }
+    mask
+}
+
+/// LL 钩子回调（系统同步调用——必须快）。
 #[cfg(windows)]
 unsafe extern "system" fn hook_proc(code: i32, wparam: usize, lparam: isize) -> isize {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
-    };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_RWIN};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, KBDLLHOOKSTRUCT, WM_KEYDOWN, WM_SYSKEYDOWN,
     };
@@ -200,19 +272,11 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: usize, lparam: isize) -> 
     if code < 0 {
         return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
     }
-    // F10 陈旧会话自检：本线程会话不再是 ACTIVE_SESSION 时立即自卸。
-    // 不是最新会话（start() 被快速重启、旧线程收尾慢于新会话安装），立即自卸
-    // 钩子并放行事件——旧钩子既不再吞键，也不再向新会话通道投递，根除
-    // 「短暂双钩子并存 + 旧事件灌入新会话」竞态。自卸必须走
-    // `unhook_windows_hook` 辅助（windows-sys 缺 UnhookWindowsHookExW 符号，
-    // 见上方 91-95 行注记）；句柄读写仅在本线程（TLS），无锁竞争。
-    // 卸载后本线程随泵循环退出（发送端被 Drop 清空 / WM_QUIT），TLS 随线程消亡。
-    let session = OWN_SESSION.with(|cell| cell.get());
-    if session == 0 || ACTIVE_SESSION.load(Ordering::Acquire) != session {
-        let hook = OWN_HOOK.with(|cell| cell.get());
-        if !hook.is_null() {
-            unhook_own_hook(hook);
-        }
+    // 会话自检：只认当前活动会话；0 = 已取消，直接放行。不能依赖
+    // thread_local 安装线程标记——LL 钩子经链上其它进程钩子 `CallNextHookEx`
+    // 续链时，回调可能在进程内其它线程上下文进入，TLS 会误判陈旧而丢事件。
+    let session = ACTIVE_SESSION.load(Ordering::Acquire);
+    if session == 0 {
         return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
     }
     let down = wparam == WM_KEYDOWN as usize || wparam == WM_SYSKEYDOWN as usize;
@@ -220,10 +284,12 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: usize, lparam: isize) -> 
     let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
     let vk = kb.vkCode;
 
-    // 自回声主键（仅 keydown 置位）：无论修饰如何都不产生 Combo（F15 不在
-    // 白名单），对 UI 零副作用——只作为「钩子真的在收事件」的实证。
-    if vk == SELFTEST_VK && down {
-        SELFTEST_HIT.store(true, Ordering::Relaxed);
+    // 修饰键状态必须由回调自己维护：先更新位图（keyup 也要清），再分类主键。
+    // 不能读 GetAsyncKeyState：吞掉修饰键按下且回调早于异步键态更新，实测恒 0。
+    if modifier_bit(vk).is_some() {
+        let _ = HELD_MODIFIERS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |mask| {
+            Some(update_held_modifiers(mask, vk, down))
+        });
     }
 
     // Win 键恒吞（keydown + keyup）：根因修复——开始菜单不弹、焦点不丢。
@@ -233,12 +299,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: usize, lparam: isize) -> 
     if !down {
         return 1; // 模态捕获：吞掉全部 keyup
     }
-    let ctrl = async_down(VK_CONTROL);
-    let alt = async_down(VK_MENU);
-    let shift = async_down(VK_SHIFT);
-    let win = async_down(VK_LWIN) || async_down(VK_RWIN);
-
-    let mods = mods_from_keys(ctrl, alt, shift, win);
+    let mods = mods_from_held_mask(HELD_MODIFIERS.load(Ordering::Acquire));
     match classify_capture_key(vk, mods) {
         CaptureKeyAction::Cancel => send_capture_event(session, CaptureEvent::Cancel),
         CaptureKeyAction::Combo { mods, vk } => {
@@ -345,14 +406,13 @@ fn finish_capture_session(session: u64) {
 
 /// 安装捕获钩子（**异步，立即返回**）：
 /// - 线程创建失败（spawn Err）→ Err（极罕见）；其余结果经 `tx` 异步回发：
-///   `Ready`（安装 + 自回声通过）/ `Failed(摘要)`；
+///   `Ready`（`SetWindowsHookExW` 成功）/ `Failed(摘要)`（两连安装失败）；
 /// - 宿主侧在 `Ready` 前保持 egui 基础捕获（Ctrl/Alt 组合永远可录）；
 /// - 宿主 drop 返回的 [`CaptureHookGuard`] 即取消安装/卸载钩子（任何时候）。
 #[cfg(windows)]
 pub fn start(tx: mpsc::Sender<CaptureEvent>) -> Result<CaptureHookGuard, String> {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::keybd_event;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         PeekMessageW, SetWindowsHookExW, MSG, PM_REMOVE, WH_KEYBOARD_LL, WM_QUIT,
     };
@@ -387,14 +447,9 @@ pub fn start(tx: mpsc::Sender<CaptureEvent>) -> Result<CaptureHookGuard, String>
                 return;
             }
 
-            let mut hook = unsafe {
-                SetWindowsHookExW(
-                    WH_KEYBOARD_LL,
-                    Some(hook_proc),
-                    GetModuleHandleW(std::ptr::null()),
-                    0,
-                )
-            };
+            let hmod = unsafe { GetModuleHandleW(std::ptr::null()) };
+            HELD_MODIFIERS.store(initial_held_mask(), Ordering::Release);
+            let mut hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), hmod, 0) };
             if hook.is_null() {
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 hook = unsafe {
@@ -419,45 +474,12 @@ pub fn start(tx: mpsc::Sender<CaptureEvent>) -> Result<CaptureHookGuard, String>
                 return;
             }
             OWN_HOOK.with(|cell| cell.set(hook));
-            OWN_SESSION.with(|cell| cell.set(session));
 
-            SELFTEST_HIT.store(false, Ordering::Relaxed);
-            unsafe {
-                keybd_event(SELFTEST_VK as u8, 0, 0, 0);
-                keybd_event(SELFTEST_VK as u8, 0, 2, 0);
-            }
-            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1200);
-            let mut quit = false;
-            let mut hit = false;
-            while std::time::Instant::now() < deadline {
-                quit = unsafe { pump_messages() };
-                if quit || !capture_session_active(session) {
-                    break;
-                }
-                if SELFTEST_HIT.load(Ordering::Relaxed) {
-                    hit = true;
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            if quit || !capture_session_active(session) {
-                unhook_own_hook(hook);
-                finish_capture_session(session);
-                return;
-            }
-            if !hit {
-                send_capture_event(
-                    session,
-                    CaptureEvent::Failed("钩子自回声验证失败（事件未达）"),
-                );
-                unhook_own_hook(hook);
-                finish_capture_session(session);
-                log::error!("[dd-gui] 捕获钩子自回声验证失败——回落 egui 捕获");
-                return;
-            }
-
+            // 钩子已安装即接管；不做注入自回声（见模块注释：Windows 11
+            // 前台本进程时注入键不会触发本进程 LL 钩子，自回声必假失败）。
+            let _ = unsafe { pump_messages() };
             send_capture_event(session, CaptureEvent::Ready);
-            log::info!("[dd-gui] 热键捕获：LL 钩子已安装并自验证通过（系统级，Win 键可录）");
+            log::info!("[dd-gui] 热键捕获：LL 钩子已安装（系统级，Win 键可录）");
             loop {
                 if unsafe { pump_messages() } || !capture_session_active(session) {
                     unhook_own_hook(hook);
@@ -503,6 +525,36 @@ mod tests {
         assert_eq!(mods_from_keys(false, false, false, false), 0b0000);
         // 纯 Shift 不含 Ctrl/Alt/Win → 组合判定掩码 0b1011 下为 0（不成立）。
         assert_eq!(mods_from_keys(false, false, true, false) & 0b1011, 0);
+    }
+
+    /// 回归（2026-12-16 实测）：钩子吞掉修饰键导致 `GetAsyncKeyState` 在回调内
+    /// 恒为 false；改由回调自维护位图后，Ctrl+Shift 按下、A 按下必须得到 Ctrl+Shift。
+    /// 松开一侧修饰键不影响另一侧，Win 键单独映射到 WIN 位。
+    #[test]
+    fn held_modifier_bits_track_combo_without_async_key_state() {
+        let mut mask = 0;
+        mask = update_held_modifiers(mask, 0xA2, true); // 左 Ctrl 按下
+        mask = update_held_modifiers(mask, 0xA0, true); // 左 Shift 按下
+        mask = update_held_modifiers(mask, 0x41, true); // A 按下不改位图
+        assert_eq!(mods_from_held_mask(mask), 0b0110, "Ctrl+Shift");
+        assert_eq!(
+            classify_capture_key(0x41, mods_from_held_mask(mask)),
+            CaptureKeyAction::Combo {
+                mods: 0b0110,
+                vk: 0x41
+            }
+        );
+        mask = update_held_modifiers(mask, 0xA0, false); // 松开左 Shift
+        assert_eq!(mods_from_held_mask(mask), 0b0010, "仍保留 Ctrl");
+        mask = update_held_modifiers(mask, 0xA3, true); // 右 Ctrl 也按下
+        mask = update_held_modifiers(mask, 0xA2, false); // 松开左 Ctrl
+        assert_eq!(mods_from_held_mask(mask), 0b0010, "右 Ctrl 仍按住");
+        mask = update_held_modifiers(mask, 0xA3, false);
+        assert_eq!(mods_from_held_mask(mask), 0, "全部松开");
+        mask = update_held_modifiers(0, 0x5B, true); // 左 Win
+        assert_eq!(mods_from_held_mask(mask), 0b1000, "Win");
+        mask = update_held_modifiers(mask, 0xA4, true); // 左 Alt
+        assert_eq!(mods_from_held_mask(mask), 0b1001, "Win+Alt");
     }
 
     #[test]
@@ -570,13 +622,46 @@ mod tests {
         *THREAD_ID.lock().unwrap() = None;
     }
 
+    /// `SetWindowsHookExW` 成功即回 Ready（不再依赖注入自回声；后者在
+    /// 本进程前台时会被 Windows 11 25H2 跳过导致假失败）。
+    #[cfg(windows)]
+    #[test]
+    fn start_reports_ready_after_hook_install() {
+        let (tx, rx) = mpsc::channel();
+        let guard = start(tx).expect("spawn hook thread");
+        let ev = rx.recv_timeout(std::time::Duration::from_secs(3));
+        drop(guard);
+        assert!(
+            matches!(ev, Ok(CaptureEvent::Ready)),
+            "hook install should report Ready, got {ev:?}"
+        );
+    }
+
+    /// 回归（UI 走查 2026-12-16）：卸载钩子必须按真实导出名
+    /// `UnhookWindowsHookEx` 解析成功（旧名多一个 W 后缀恒为 null）。
+    #[cfg(windows)]
+    #[test]
+    fn unhook_export_name_resolves_in_user32() {
+        use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+        // SAFETY：只读查询已加载模块的导出表，无副作用。
+        unsafe {
+            let user32 = GetModuleHandleA(c"user32".as_ptr().cast());
+            assert!(!user32.is_null(), "user32 应已加载");
+            let proc_addr = GetProcAddress(user32, UNHOOK_EXPORT_NAME.as_ptr().cast());
+            assert!(
+                !proc_addr.is_none(),
+                "user32 应按 {UNHOOK_EXPORT_NAME:?} 解析到 UnhookWindowsHookEx"
+            );
+        }
+    }
+
     /// 主键白名单：与 egui 路径 `capture_vk` 的映射集一致。
     #[test]
     fn capture_vk_allowed_set_matches_egui_path() {
         for vk in [0x1B, 0x20, 0x30, 0x39, 0x41, 0x5A, 0x70, 0x7B] {
             assert!(capture_vk_allowed(vk), "白名单内被误拒：{vk:#x}");
         }
-        // F15（自回声键）必须在白名单**外**——保证自回声注入对 UI 零副作用。
+        // F15（自回声键历史用键）必须在白名单**外**——任何扩展键都不应形成组合。
         for vk in [0x11, 0x12, 0x5B, 0x5C, 0xA0, 0x25, 0x2D, 0x14, 0x6A, 0x7E] {
             assert!(!capture_vk_allowed(vk), "白名单外被误放：{vk:#x}");
         }
