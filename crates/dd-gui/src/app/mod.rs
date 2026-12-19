@@ -22,6 +22,8 @@ pub(crate) mod keys;
 pub(crate) mod lifecycle;
 pub(crate) mod page;
 pub(crate) mod pool;
+/// N11 补缺：最近文件条目图标解析（Shell 文件类型图标后台抽取 + Root 回填）。
+pub(crate) mod recent_icons;
 pub(crate) mod refresh;
 pub(crate) mod toast_state;
 pub(crate) mod update_check;
@@ -489,6 +491,9 @@ pub(crate) struct ExtPool {
     pub(crate) overflow_warned: HashSet<String>,
     /// N11：Recent 枚举 30 s 门控快照（空查询首屏「最近文件」分组）。
     pub(crate) recent_cache: Option<(Instant, Vec<crate::aggregator::RecentEntry>)>,
+    /// N11 补缺：最近文件条目图标解析器（Shell 文件类型图标 → PNG 落盘缓存；
+    /// 未命中时后台单线程抽取，结果由 `poll_recent_icons` 原地回填 Root 列表）。
+    pub(crate) recent_icons: recent_icons::RecentIconResolver,
     /// 首屏聚合事件接收端（C2 三段式流：Meta → Ext×N → Done）。
     pub(crate) aggregate_rx: Option<Receiver<AggregateEvent>>,
     /// 聚合是否仍在进行（列表区显示加载态——C2 起仅**零项期**显示骨架，
@@ -948,6 +953,7 @@ impl PaletteApp {
             pool: ExtPool {
                 overflow_warned: HashSet::new(),
                 recent_cache: None,
+                recent_icons: recent_icons::RecentIconResolver::new(),
                 aggregate_rx: Some(aggregate_rx),
                 aggregating: true,
                 aggregation_started_at: None,
@@ -1272,6 +1278,9 @@ impl eframe::App for PaletteApp {
         // ——面板初始隐藏 ⇒ 冷启动计时会一直等到用户按下热键才触发，
         // 实测值里混入了"用户何时按 Win+Alt+Space"的人肉延迟（1936–3214 ms 乱跳的真因）。
         self.poll_aggregate();
+        // N11 补缺：最近文件图标后台结果回填（在途期间由本方法预约 30ms 后
+        // 的下一次 logic 轮询，清空即停；隐藏期同样落地）。
+        self.poll_recent_icons(ctx);
         // 聚合未完成时持续请求重绘以驱动本回调（隐藏窗口下否则可能不产生帧）。
         if self.pool.aggregate_rx.is_some() {
             ctx.request_repaint();

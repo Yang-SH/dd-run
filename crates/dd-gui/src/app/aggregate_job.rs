@@ -328,11 +328,13 @@ impl PaletteApp {
                 if !std::path::Path::new(&entry.path).exists() {
                     continue; // 失效过滤（方案 §4.6 验收口径）
                 }
-                final_items.push(aggregator::recent_file_item(
-                    &entry,
-                    crate::text::t(lang, "cat.recent"),
-                    lang,
-                ));
+                let mut item =
+                    aggregator::recent_file_item(&entry, crate::text::t(lang, "cat.recent"), lang);
+                // N11 补缺：最近文件图标由宿主解析器回填（Shell 文件类型图标；
+                // 会话/磁盘缓存命中首帧即带图，未命中在途/失败保持 None 占位，
+                // 后台结果到达后由 `poll_recent_icons` 原地补写）。
+                item.icon = self.pool.recent_icons.icon_for(&entry.path);
+                final_items.push(item);
             }
             items = final_items;
         }

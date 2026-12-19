@@ -10,7 +10,7 @@
 //! 本节是 M1–M2 的"逻辑自动化"部分：所有过滤/选中/循环语义
 //! 都在这里单测覆盖，egui 层只做渲染与按键转发。
 
-use dd_protocol::model::{CommandItem, CommandRef, Icon};
+use dd_protocol::model::{CommandItem, CommandRef, Icon, IconKind};
 
 /// 一个可展示的列表项（对应设计文档 §4.4 `IListItem` 的核心字段）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -557,6 +557,22 @@ impl PanelState {
             .and_then(|i| self.filtered().nth(i).map(|(_, it)| it))
     }
 
+    /// N11 补缺：后台最近文件图标结果回填——按条目 id（`recent:<路径>`，与装配期
+    /// `recent_file_item` 同一字符串逐字节精确匹配）只改 `icon` 字段；图标不参与
+    /// 匹配/排序，故不动 `visible`、选中下标与标题高亮，无需重算可见表。命中返回
+    /// `true`。
+    pub(crate) fn set_recent_icon(&mut self, path: &str, png: &str) -> bool {
+        let id = format!("recent:{path}");
+        let Some(item) = self.items.iter_mut().find(|it| it.id == id) else {
+            return false;
+        };
+        item.icon = Some(Icon {
+            kind: IconKind::Path,
+            value: png.to_string(),
+        });
+        true
+    }
+
     /// 按 `(ext_id, id)` 身份恢复选中（C2 流式聚合：增量到达触发列表重建，
     /// 下标会漂移、身份不变）。命中 → 选中并返回 `true`；未命中（项被过滤
     /// 或尚未到达）→ 保持替换后的默认选中，返回 `false`。
@@ -953,6 +969,64 @@ mod tests {
             command: CommandRef::Invoke,
             more_commands: Vec::new(),
         }
+    }
+
+    /// N11 补缺：后台图标回填只改目标 `recent:<路径>` 项的 icon，不碰 `visible`
+    /// 与选中下标；路径不匹配返回 false 且不改动任何项。
+    #[test]
+    fn n11_set_recent_icon_patches_only_target_item() {
+        let recent_path = r"C:\Users\Demo\AppData\Roaming\Microsoft\Windows\Recent\Report.txt.lnk";
+        let mut items = sample_items();
+        items.push(PanelItem {
+            id: format!("recent:{recent_path}"),
+            ext_id: "com.ddrun.host".into(),
+            title: "Report".into(),
+            subtitle: "2026-12-18 10:00".into(),
+            section: "最近文件".into(),
+            icon: None,
+            tags: Vec::new(),
+            result_category: Some("文件".into()),
+            pinyin: String::new(),
+            command: CommandRef::Invoke,
+            more_commands: Vec::new(),
+        });
+        let mut s = PanelState::new(items);
+        s.move_down();
+        s.move_down();
+        s.move_down();
+        let visible_before = s.visible.clone();
+        let selected_before = s.selected_index();
+        let png = r"C:\Users\Demo\AppData\Roaming\dd-run\cache\file-icons-v2\file-0123456789abcdef-32.png";
+
+        assert!(
+            !s.set_recent_icon(r"C:\Users\Demo\Other.lnk", png),
+            "路径不匹配不得误伤任何项"
+        );
+        assert!(s.items.iter().all(|it| it.icon.is_none()), "不匹配零改动");
+
+        assert!(s.set_recent_icon(recent_path, png), "精确 id 命中");
+        let hit = s
+            .items
+            .iter()
+            .find(|it| it.id == format!("recent:{recent_path}"))
+            .unwrap();
+        assert_eq!(
+            hit.icon,
+            Some(Icon {
+                kind: IconKind::Path,
+                value: png.to_string()
+            }),
+            "目标项 icon 变为 IconKind::Path"
+        );
+        assert!(
+            s.items
+                .iter()
+                .filter(|it| it.id != format!("recent:{recent_path}"))
+                .all(|it| it.icon.is_none()),
+            "其余条目图标不变"
+        );
+        assert_eq!(s.visible, visible_before, "visible 索引表不变（无需重算）");
+        assert_eq!(s.selected_index(), selected_before, "选中下标不变");
     }
 
     /// 内联文件行：非空查询下与命令行**同榜排序**（合并），空查询不显示。
