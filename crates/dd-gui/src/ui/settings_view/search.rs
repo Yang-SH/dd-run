@@ -58,7 +58,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.search.apps.desc"))
                                     .size(12.0)
-                                    .line_height(Some(16.0))
+                                    .line_height(Some(theme::DESC_LINE_H))
                                     .color(p.text3),
                             )
                             .wrap(),
@@ -97,7 +97,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.search.steam.desc"))
                                     .size(12.0)
-                                    .line_height(Some(16.0))
+                                    .line_height(Some(theme::DESC_LINE_H))
                                     .color(p.text3),
                             )
                             .wrap(),
@@ -141,7 +141,7 @@ impl PaletteApp {
                                     "set.search.inline_files.desc",
                                 ))
                                 .size(12.0)
-                                .line_height(Some(16.0))
+                                .line_height(Some(theme::DESC_LINE_H))
                                 .color(p.text3),
                             )
                             .wrap(),
@@ -182,7 +182,7 @@ impl PaletteApp {
                                     "set.search.everything.desc",
                                 ))
                                 .size(12.0)
-                                .line_height(Some(16.0))
+                                .line_height(Some(theme::DESC_LINE_H))
                                 .color(p.text3),
                             )
                             .wrap(),
@@ -267,7 +267,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.search.index.desc"))
                                     .size(12.0)
-                                    .line_height(Some(16.0))
+                                    .line_height(Some(theme::DESC_LINE_H))
                                     .color(p.text3),
                             )
                             .wrap(),
@@ -389,7 +389,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.history.desc"))
                                     .size(12.0)
-                                    .line_height(Some(16.0))
+                                    .line_height(Some(theme::DESC_LINE_H))
                                     .color(p.text3),
                             )
                             .wrap(),
@@ -473,7 +473,7 @@ impl PaletteApp {
                         egui::Label::new(
                             egui::RichText::new(crate::text::t(lang, "set.keys.desc"))
                                 .size(12.0)
-                                .line_height(Some(16.0))
+                                .line_height(Some(theme::DESC_LINE_H))
                                 .color(p.text3),
                         )
                         .wrap(),
@@ -500,7 +500,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.esc.desc"))
                                     .size(12.0)
-                                    .line_height(Some(16.0))
+                                    .line_height(Some(theme::DESC_LINE_H))
                                     .color(p.text3),
                             )
                             .wrap(),
@@ -535,7 +535,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.backspace.desc"))
                                     .size(12.0)
-                                    .line_height(Some(16.0))
+                                    .line_height(Some(theme::DESC_LINE_H))
                                     .color(p.text3),
                             )
                             .wrap(),
@@ -571,7 +571,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.click.desc"))
                                     .size(12.0)
-                                    .line_height(Some(16.0))
+                                    .line_height(Some(theme::DESC_LINE_H))
                                     .color(p.text3),
                             )
                             .wrap(),
@@ -603,7 +603,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.anim.desc"))
                                     .size(12.0)
-                                    .line_height(Some(16.0))
+                                    .line_height(Some(theme::DESC_LINE_H))
                                     .color(p.text3),
                             )
                             .wrap(),
@@ -684,7 +684,7 @@ impl PaletteApp {
                         egui::Label::new(
                             egui::RichText::new(self.tr("set.search.desc"))
                                 .size(12.0)
-                                .line_height(Some(16.0))
+                                .line_height(Some(theme::DESC_LINE_H))
                                 .color(p.text3),
                         )
                         .wrap(),

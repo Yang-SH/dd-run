@@ -145,7 +145,8 @@ impl PaletteApp {
         );
         title_job.sections[0].format.line_height = Some(28.0);
         if crate::theme::has_cjk(&title_text) {
-            title_job.sections[0].format.extra_letter_spacing = 20.0 * 0.05;
+            // T4：0.05em 字距收口到 theme::title_tracking（与 semibold_title 同源）。
+            title_job.sections[0].format.extra_letter_spacing = crate::theme::title_tracking(20.0);
         }
         let title_galley = ui.ctx().fonts_mut(|f| f.layout_job(title_job));
         ui.painter().galley(
@@ -252,7 +253,7 @@ impl PaletteApp {
             let pressed_now = hovered_now && resp.is_pointer_button_down_on();
             let radius = egui::CornerRadius::same(4);
             // B7 悬停语言：选中项不铺 hover（避免盖过选中语义，沿用原分支）；
-            // 未选项 hover = row_hover、按下 = row_pressed。
+            // 未选项 hover = control_hover、按下 = row_pressed。
             // F-08：未选 hover 填充 0.10s 插值（透明 → control_hover）。
             let ht = theme::anim_bool(
                 nav_ui.ctx(),
@@ -260,24 +261,30 @@ impl PaletteApp {
                 hovered_now && !selected,
                 theme::FASTER,
             );
-            if selected {
-                nav_ui
-                    .painter()
-                    .rect_filled(item_rect, radius, p.row_selected);
-            } else if pressed_now {
+            // M2b：选中填充与 accent 指示条 0.10s 过渡（FASTER）。目标值仍由
+            // 既有分支决定：未选按下直出 row_pressed；其余把 hover 混合层再向
+            // row_selected 插值（关闭动效 / 快照下直出 0/1，与旧分支逐字节一致）。
+            let st = theme::anim_bool(
+                nav_ui.ctx(),
+                nav_id(cat).with("sel"),
+                selected,
+                theme::FASTER,
+            );
+            if pressed_now && !selected {
                 nav_ui
                     .painter()
                     .rect_filled(item_rect, radius, p.row_pressed);
-            } else if ht > 0.001 {
+            } else if ht > 0.001 || st > 0.001 {
+                let hover_layer = theme::mix(egui::Color32::TRANSPARENT, p.control_hover, ht);
                 nav_ui.painter().rect_filled(
                     item_rect,
                     radius,
-                    theme::mix(egui::Color32::TRANSPARENT, p.control_hover, ht),
+                    theme::mix(hover_layer, p.row_selected, st),
                 );
             }
-            if selected {
+            if st > 0.004 {
                 // 左缘 4×20 accent 指示条（radius 2，垂直居中）——S-08 与
-                // 导航图标/文字档位同步加粗加长。
+                // 导航图标/文字档位同步加粗加长。M2b：随 `st` 淡入淡出。
                 let indicator = egui::Rect::from_min_size(
                     egui::pos2(item_rect.left(), item_rect.center().y - NAV_BAR_H / 2.0),
                     egui::vec2(NAV_BAR_W, NAV_BAR_H),
@@ -285,7 +292,7 @@ impl PaletteApp {
                 nav_ui.painter().rect_filled(
                     indicator,
                     egui::CornerRadius::same(2),
-                    p.accent_stroke,
+                    theme::mix(egui::Color32::TRANSPARENT, p.accent_stroke, st),
                 );
             }
             // S-08：图标 20（内边距 12 + 槽位 20 居中）；文字距 16（左+48）；

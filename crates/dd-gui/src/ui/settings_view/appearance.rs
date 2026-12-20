@@ -41,7 +41,7 @@ impl PaletteApp {
                         egui::Label::new(
                             egui::RichText::new(crate::text::t(lang, "set.theme.desc"))
                                 .size(12.0)
-                                .line_height(Some(16.0))
+                                .line_height(Some(theme::DESC_LINE_H))
                                 .color(p.text3),
                         )
                         .wrap(),
@@ -159,7 +159,7 @@ impl PaletteApp {
                             // M1：描述键由注册表派生（`Backdrop::desc_key`）
                             egui::RichText::new(crate::text::t(lang, material.desc_key()))
                                 .size(12.0)
-                                .line_height(Some(16.0))
+                                .line_height(Some(theme::DESC_LINE_H))
                                 .color(p.text3),
                         )
                         .wrap(),
@@ -171,7 +171,7 @@ impl PaletteApp {
                 card.label(
                     egui::RichText::new(crate::text::t(lang, "set.bgimg.active_hint"))
                         .size(12.0)
-                        .line_height(Some(16.0))
+                        .line_height(Some(theme::DESC_LINE_H))
                         .color(p.text3),
                 );
                 card.add_space(2.0);
@@ -188,7 +188,7 @@ impl PaletteApp {
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.material.desc"))
                     .size(12.0)
-                    .line_height(Some(16.0))
+                    .line_height(Some(theme::DESC_LINE_H))
                     .color(p.text3),
             );
             card.add_space(6.0);
@@ -230,7 +230,7 @@ impl PaletteApp {
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.color.desc"))
                     .size(12.0)
-                    .line_height(Some(16.0))
+                    .line_height(Some(theme::DESC_LINE_H))
                     .color(p.text3),
             );
             card.add_space(6.0);
@@ -323,7 +323,7 @@ impl PaletteApp {
                 egui::Label::new(
                     egui::RichText::new(crate::text::t(lang, "set.opacity.desc"))
                         .size(12.0)
-                        .line_height(Some(16.0))
+                        .line_height(Some(theme::DESC_LINE_H))
                         .color(p.text3),
                 )
                 .wrap(),
@@ -354,7 +354,7 @@ impl PaletteApp {
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.corner.desc"))
                     .size(12.0)
-                    .line_height(Some(16.0))
+                    .line_height(Some(theme::DESC_LINE_H))
                     .color(p.text3),
             );
             card.add_space(6.0);
@@ -398,7 +398,7 @@ impl PaletteApp {
             card.label(
                 egui::RichText::new(crate::text::t(lang, "set.border.desc"))
                     .size(12.0)
-                    .line_height(Some(16.0))
+                    .line_height(Some(theme::DESC_LINE_H))
                     .color(p.text3),
             );
             card.add_space(6.0);
@@ -519,7 +519,7 @@ impl PaletteApp {
                         egui::Label::new(
                             egui::RichText::new(crate::text::t(lang, "set.bgimg.desc"))
                                 .size(12.0)
-                                .line_height(Some(16.0))
+                                .line_height(Some(theme::DESC_LINE_H))
                                 .color(p.text3),
                         )
                         .wrap(),
@@ -633,7 +633,7 @@ impl PaletteApp {
                 egui::Label::new(
                     egui::RichText::new(crate::text::t(lang, "set.bgimg.opacity.desc"))
                         .size(12.0)
-                        .line_height(Some(16.0))
+                        .line_height(Some(theme::DESC_LINE_H))
                         .color(p.text3),
                 )
                 .wrap(),
@@ -665,7 +665,7 @@ impl PaletteApp {
                 egui::Label::new(
                     egui::RichText::new(crate::text::t(lang, "set.bgimg.tint.desc"))
                         .size(12.0)
-                        .line_height(Some(16.0))
+                        .line_height(Some(theme::DESC_LINE_H))
                         .color(p.text3),
                 )
                 .wrap(),
@@ -758,7 +758,7 @@ impl PaletteApp {
                         egui::Label::new(
                             egui::RichText::new(crate::text::t(lang, "set.density.desc"))
                                 .size(12.0)
-                                .line_height(Some(16.0))
+                                .line_height(Some(theme::DESC_LINE_H))
                                 .color(p.text3),
                         )
                         .wrap(),
@@ -865,7 +865,7 @@ impl PaletteApp {
                             egui::Label::new(
                                 egui::RichText::new(crate::text::t(lang, "set.reset.desc"))
                                     .size(12.0)
-                                    .line_height(Some(16.0))
+                                    .line_height(Some(theme::DESC_LINE_H))
                                     .color(p.text3),
                             )
                             .wrap(),

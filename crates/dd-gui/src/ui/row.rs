@@ -32,6 +32,9 @@ pub(crate) fn draw_item_row(
     // A-4/A-01：键盘导航可见时，选中行绘制焦点环（只绘制、不 request_focus，
     // 否则会抢走搜索框输入焦点）。
     focus_ring: bool,
+    // U1：是否允许右列回落到类别徽标（非空查询的扁平列表 = true；空查询分组态
+    // = false——组标题已给出来源层级，行内再画「命令 / 网页」是重复噪声）。
+    show_category: bool,
 ) -> egui::Response {
     let p = theme::Palette::of(ui.visuals().dark_mode);
 
@@ -41,20 +44,28 @@ pub(crate) fn draw_item_row(
     // v4.17a：`hover_enabled=false` = 鼠标自面板唤起后尚未动过（指针停在唤起
     // 前的残留位置）→ 不画 hover，避免与"第一项 keyboard 选中"抢视觉。
     let hovered_now = hover_enabled && ui.rect_contains_pointer(row_rect);
-    let fill = if selected {
-        // 选中行：玻璃填充 + 左侧 accent 竖条（材质档 = 比 hover 重一档的
-        // 玻璃，回退档 = 实色 row_selected；与 hover 同为半透明/同族色，鼠标
-        // 扫动时选择逐行移动是平滑过渡而非「不透明块跳变」——P2 v5 治闪烁）。
-        // selected 行即使被 hover 也不画 hover（fill 分支已优先 selected）——
-        // 避免键盘选中被鼠标覆盖（设计稿 §6.1 视觉一致性）。
-        fills.selected
-    } else if hovered_now {
-        // 非选中行 hover：材质感知玻璃（P2 v5，`theme::row_fills`——
-        // 云母加权 / 亚克力减重 / 回退实色）。
-        fills.hover
-    } else {
-        egui::Color32::TRANSPARENT
-    };
+    // M1：选中 / hover 填充 0.10s 过渡（FASTER）。目标值仍由既有状态机决定
+    // （selected 优先于 hover；hovered_now 已含 hover_enabled——键盘主导 /
+    // 唤起未动鼠标 / 模态时目标归零，残留 hover 自然淡出）。关闭动效与快照
+    // （ui_animations=false）下 anim_bool 直出 0/1，mix 在端点精确返回原色。
+    // 动画 id 与既有 `("hit", &item.id)` 同基座派生，跨帧稳定。
+    let sel_t = theme::anim_bool(
+        ui.ctx(),
+        ui.id().with(("row-sel", &item.id)),
+        selected,
+        theme::FASTER,
+    );
+    let hover_t = theme::anim_bool(
+        ui.ctx(),
+        ui.id().with(("row-hover", &item.id)),
+        hovered_now && !selected,
+        theme::FASTER,
+    );
+    // 选中行：玻璃填充 + 左侧 accent 竖条（材质档 = 比 hover 重一档的
+    // 玻璃，回退档 = 实色 row_selected；与 hover 同为半透明/同族色）。
+    // selected 行即使被 hover 也不画 hover（设计稿 §6.1 视觉一致性）。
+    let base = theme::mix(egui::Color32::TRANSPARENT, fills.hover, hover_t);
+    let fill = theme::mix(base, fills.selected, sel_t);
 
     let framed = egui::Frame::default()
         .fill(fill)
@@ -100,7 +111,7 @@ pub(crate) fn draw_item_row(
                 let invalid_direct = invalid_direct_trail(item).is_some();
                 // 右列口径统一在 `trail_full_for` 里：失效直达 → 提示行副标题 →
                 // 文件项所在文件夹 → 类别标签。
-                let trail_full: Option<String> = trail_full_for(item);
+                let trail_full: Option<String> = trail_full_for(item, show_category);
                 // 右列宽：路径 / 提示副标题 / 窗口应用名上限 = 可用宽 × 45%（下限
                 // 120px，窄面板下不退化 成空串）；类别标签沿用 90px 截断。
                 let trail_cap = if file_item || hint_item || is_window_item(item) {
@@ -134,9 +145,16 @@ pub(crate) fn draw_item_row(
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 );
                 if highlight.is_empty() {
+                    // T1：无命中分支与有命中分支（`title_job`）同用 semibold 族——
+                    // 空查询清空前后拉丁行名字重不再 400↔600 跳变；中文经小字号
+                    // 语义族（阈值 21）仍回落 regular，观感不变。量宽同用 `font_title`。
                     title_ui.add(
-                        egui::Label::new(egui::RichText::new(&item.title).size(m.title_pt))
-                            .truncate(),
+                        egui::Label::new(
+                            egui::RichText::new(&item.title)
+                                .font(font_title.clone())
+                                .size(m.title_pt),
+                        )
+                        .truncate(),
                     );
                 } else {
                     // N6：命中字符段用强调色（`Palette::accent_stroke`——随
@@ -186,7 +204,8 @@ pub(crate) fn draw_item_row(
 
     // 选中指示条：行左缘 3px accent（`.row.selected::before`：left 0 / top-bottom 8 / 圆角 2）。
     // 画在 Frame 背景之后（x 0..3 区域无内容，不与文字重叠）。
-    if selected {
+    // M1：竖条随 `sel_t` 淡入淡出（几何不变；mix 预乘插值 = 色 × 不透明度）。
+    if sel_t > 0.004 {
         ui.painter().rect_filled(
             egui::Rect::from_min_max(
                 egui::pos2(frame_resp.rect.left(), frame_resp.rect.top() + 8.0),
@@ -196,7 +215,8 @@ pub(crate) fn draw_item_row(
                 ),
             ),
             egui::CornerRadius::same(2),
-            p.accent_stroke, // B2：线状小元素用 accent_stroke（暗色 brand[100]）
+            // B2：线状小元素用 accent_stroke（暗色 brand[100]）
+            theme::mix(egui::Color32::TRANSPARENT, p.accent_stroke, sel_t),
         );
     }
     // A-4/A-01：键盘移动选中后的焦点环（不取 egui 焦点）。
@@ -278,7 +298,10 @@ fn is_window_item(item: &PanelItem) -> bool {
 
 /// 行内右列文本口径（纯函数，可单测）：失效直达 → 提示行副标题 →
 /// 文件项所在文件夹 → 窗口行应用名 → 类别标签；全都不适用 → None（右列为空）。
-fn trail_full_for(item: &PanelItem) -> Option<String> {
+/// U1：`show_category=false`（空查询分组态，组标题已给出来源层级）时丢弃最后
+/// 的类别徽标回落；前四类有信息量的右列（失效直达 / 提示 / 文件目录 / 窗口
+/// 进程名）照旧输出。
+fn trail_full_for(item: &PanelItem, show_category: bool) -> Option<String> {
     if let Some(prefix) = invalid_direct_trail(item) {
         // 失效直达行：只给本地化前缀（「路径不存在」），完整原因留在 tooltip。
         return Some(prefix);
@@ -295,6 +318,9 @@ fn trail_full_for(item: &PanelItem) -> Option<String> {
         // 窗口行：显示所属应用/进程名（UWP 框架窗口为影子应用显示名，如
         // 「设置」）。原先此处恒为「窗口」，与段头重复。
         return (!item.subtitle.is_empty()).then(|| item.subtitle.clone());
+    }
+    if !show_category {
+        return None;
     }
     item.result_category.clone()
 }
@@ -517,7 +543,7 @@ mod tests {
         hint.subtitle = "按 Enter 重试，或按 Ctrl+F 打开文件搜索页".into();
         hint.result_category = Some("文件".into());
         assert_eq!(
-            trail_full_for(&hint).as_deref(),
+            trail_full_for(&hint, true).as_deref(),
             Some("按 Enter 重试，或按 Ctrl+F 打开文件搜索页"),
             "提示行右列 = 副标题"
         );
@@ -526,20 +552,20 @@ mod tests {
         let mut bare = PanelItem::new("文件搜索没有响应");
         bare.tags.push("hint".into());
         bare.result_category = Some("文件".into());
-        assert_eq!(trail_full_for(&bare), None);
+        assert_eq!(trail_full_for(&bare, true), None);
 
         // 普通命令行不受影响：仍取类别标签（副标题不进右列）
         let mut cmd = PanelItem::new("打开设置");
         cmd.subtitle = "打开设置页".into();
         cmd.result_category = Some("命令".into());
-        assert_eq!(trail_full_for(&cmd).as_deref(), Some("命令"));
+        assert_eq!(trail_full_for(&cmd, true).as_deref(), Some("命令"));
 
         // 文件行口径不变：父目录
         let mut hit = PanelItem::new("report-2026.pdf");
         hit.tags.push("files".into());
         hit.subtitle = "C:\\Users\\me\\Documents\\report-2026.pdf".into();
         assert_eq!(
-            trail_full_for(&hit).as_deref(),
+            trail_full_for(&hit, true).as_deref(),
             Some("C:\\Users\\me\\Documents")
         );
     }
@@ -553,20 +579,20 @@ mod tests {
         win.subtitle = "设置".into();
         win.result_category = Some("窗口".into());
         assert!(is_window_item(&win));
-        assert_eq!(trail_full_for(&win).as_deref(), Some("设置"));
+        assert_eq!(trail_full_for(&win, true).as_deref(), Some("设置"));
 
         // 普通命令行即使同标题也不按窗口行处理
         let mut cmd = PanelItem::new("设置");
         cmd.subtitle = "设置".into();
         cmd.result_category = Some("命令".into());
         assert!(!is_window_item(&cmd));
-        assert_eq!(trail_full_for(&cmd).as_deref(), Some("命令"));
+        assert_eq!(trail_full_for(&cmd, true).as_deref(), Some("命令"));
 
         // 窗口行副标题异常为空 → 右列留空，不回退成「窗口」
         let mut bare = PanelItem::new("未命名窗口");
         bare.ext_id = "com.ddrun.windows".into();
         bare.result_category = Some("窗口".into());
-        assert_eq!(trail_full_for(&bare), None);
+        assert_eq!(trail_full_for(&bare, true), None);
     }
 
     #[test]
@@ -605,6 +631,69 @@ mod tests {
         );
         assert!(out.contains('\u{2026}'), "应含中段省略号");
         assert_eq!(out.chars().count(), 24, "总长度应为 24（含 1 省略号）");
+    }
+
+    #[test]
+    fn grouped_mode_drops_category_badge_but_keeps_informative_trail() {
+        // U1：分组态（show_category=false）——类别徽标丢弃；文件目录 / 窗口进程名 /
+        // 提示行副标题 / 失效直达前缀四类有信息量的右列照旧。
+        let mut cmd = PanelItem::new("查找文件");
+        cmd.result_category = Some("命令".into());
+        assert_eq!(
+            trail_full_for(&cmd, true).as_deref(),
+            Some("命令"),
+            "扁平态保留类别徽标"
+        );
+        assert_eq!(trail_full_for(&cmd, false), None, "分组态丢弃类别徽标");
+
+        let mut file = PanelItem::new("report-2026.pdf");
+        file.tags.push("files".into());
+        file.subtitle = "C:\\Users\\me\\Documents\\report-2026.pdf".into();
+        file.result_category = Some("命令".into());
+        assert_eq!(
+            trail_full_for(&file, false).as_deref(),
+            Some("C:\\Users\\me\\Documents"),
+            "分组态仍显文件所在目录"
+        );
+
+        let mut win = PanelItem::new("设置");
+        win.ext_id = "com.ddrun.windows".into();
+        win.subtitle = "设置".into();
+        win.result_category = Some("窗口".into());
+        assert_eq!(
+            trail_full_for(&win, false).as_deref(),
+            Some("设置"),
+            "分组态仍显窗口进程名"
+        );
+
+        let mut hint = PanelItem::new("文件搜索没有响应");
+        hint.tags.push("hint".into());
+        hint.subtitle = "按 Enter 重试，或按 Ctrl+F 打开文件搜索页".into();
+        hint.result_category = Some("文件".into());
+        assert_eq!(
+            trail_full_for(&hint, false).as_deref(),
+            Some("按 Enter 重试，或按 Ctrl+F 打开文件搜索页"),
+            "分组态仍显提示行副标题"
+        );
+
+        let invalid = crate::state::PanelItem {
+            id: "custom:gone".into(),
+            ext_id: "com.ddrun.host".into(),
+            title: "缺失".into(),
+            subtitle: r"路径不存在 C:\x.txt".into(),
+            section: String::new(),
+            icon: None,
+            tags: vec!["gone".into(), "invalid".into()],
+            result_category: Some("命令".into()),
+            pinyin: String::new(),
+            command: dd_protocol::model::CommandRef::Invoke,
+            more_commands: Vec::new(),
+        };
+        assert_eq!(
+            trail_full_for(&invalid, false).as_deref(),
+            Some("路径不存在"),
+            "分组态仍显失效直达红字"
+        );
     }
 }
 

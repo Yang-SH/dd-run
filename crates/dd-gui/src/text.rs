@@ -92,14 +92,17 @@ const I18N: &[(&str, &str, &str)] = &[
     ("ui.tooltip.settings", "设置（Ctrl+,）", "Settings (Ctrl+,)"),
     ("ui.tooltip.back", "返回（Esc）", "Back (Esc)"),
     ("ui.tooltip.close", "关闭", "Close"),
+    ("ui.tooltip.clear", "清除搜索内容", "Clear query"),
     // ── 主面板：搜索占位 / 空态 ──
     // v0.1.4（2026-09-19）：根页 placeholder 追加 `Ctrl+F` 提示——该快捷键
     // 无提示不可发现（方案 docs/search-file-ctrl-f-icons-plan.md §3.4）。
     // 仅根页生效：嵌套页 placeholder 由 `ph.filter*` 承担，不重复提示。
+    // T3（2026-12-20）：改为一句完整提示句——「…（」两标点相邻在 40px 输入框里
+    // 把提示切成碎块；保留 Ctrl+F 的可发现性，拉丁快捷键两侧留半角空格。
     (
         "ph.root",
-        "搜索命令…（Ctrl+F 搜文件）",
-        "Search commands… (Ctrl+F for files)",
+        "搜索命令，或按 Ctrl+F 搜文件",
+        "Search commands, or press Ctrl+F for files",
     ),
     ("ph.filter", "筛选命令…", "Filter commands…"),
     ("ph.filter_in", "在「{title}」中筛选…", "Filter in \"{title}\"…"),
@@ -1159,5 +1162,77 @@ mod tests {
         assert_eq!(t(Lang::FollowSystem, "lang.follow_system"), "跟随系统");
         // 未知 key 原样返回（开发期兜底，表完整性单测保证正常路径不发生）。
         assert_eq!(t(Lang::EnUs, "no.such.key"), "no.such.key");
+    }
+
+    /// T3（2026-12-20）：中文文案规范守卫（表驱动，全表生效，只防回归）。
+    /// 规则口径（方案 §4 T3）：
+    /// 1. zh-CN 值中汉字与 ASCII 字母/数字不得直接相邻（中文与拉丁/数字之间
+    ///    留半角空格；全角标点如「、」「：」紧贴拉丁不在此列——标点本就无空格），
+    ///    判前先剔除 `{name}` 占位符（否则「扩展 {id} 已…」类句子会误报）；
+    /// 2. 任一文案不得出现 ASCII `...`（省略号统一用 `…`）；
+    /// 3. 不得出现连续两个半角空格——对原始串判，不可在剔除占位符后判
+    ///    （剔除后占位符两侧空格会相邻，造成假阳性）；
+    /// 4. 全角圆括号 `（` `）` 必须成对。
+    #[test]
+    fn i18n_copy_follows_chinese_typography_rules() {
+        // 只判汉字（CJK 统一表意文字）：全角标点（、：，。）与拉丁紧贴是正确
+        // 中文排版（如「通透、GPU 开销」），不纳入相邻禁则。
+        fn is_cjk(c: char) -> bool {
+            matches!(c as u32, 0x4E00..=0x9FFF)
+        }
+        // 剔除 `{name}` 占位符（`{` 到最近的 `}` 整段删掉，含花括号）。
+        fn strip_placeholders(s: &str) -> String {
+            let mut out = String::with_capacity(s.len());
+            let mut in_ph = false;
+            for c in s.chars() {
+                match c {
+                    '{' if !in_ph => in_ph = true,
+                    '}' if in_ph => in_ph = false,
+                    _ if !in_ph => out.push(c),
+                    _ => {}
+                }
+            }
+            out
+        }
+        for (key, zh, en) in I18N {
+            // 规则 1（仅 zh 列，先剔占位符再判相邻）。
+            let stripped = strip_placeholders(zh);
+            let chars: Vec<char> = stripped.chars().collect();
+            for w in chars.windows(2) {
+                let bad = (is_cjk(w[0]) && w[1].is_ascii_alphanumeric())
+                    || (w[0].is_ascii_alphanumeric() && is_cjk(w[1]));
+                assert!(
+                    !bad,
+                    "T3 规则 1：{key} 的 zh 文案出现 CJK 与 ASCII 字母/数字直接相邻：{zh}"
+                );
+            }
+            // 规则 2/3/4（两列都判）。
+            for (lang, text) in [("zh", *zh), ("en", *en)] {
+                assert!(
+                    !text.contains("..."),
+                    "T3 规则 2：{key} 的 {lang} 文案含 ASCII \"...\"（省略号请用 …）：{text}"
+                );
+                assert!(
+                    !text.contains("  "),
+                    "T3 规则 3：{key} 的 {lang} 文案含连续两个半角空格：{text}"
+                );
+                let mut depth: i32 = 0;
+                for c in text.chars() {
+                    match c {
+                        '（' => depth += 1,
+                        '）' => depth -= 1,
+                        _ => {}
+                    }
+                    assert!(
+                        depth >= 0,
+                        "T3 规则 4：{key} 的 {lang} 文案出现无配对的「）」：{text}"
+                    );
+                }
+                assert_eq!(
+                    depth, 0,
+                    "T3 规则 4：{key} 的 {lang} 文案全角圆括号未成对：{text}"
+                );
+            }
+        }
     }
 }

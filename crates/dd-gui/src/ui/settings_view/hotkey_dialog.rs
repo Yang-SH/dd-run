@@ -84,7 +84,7 @@ impl PaletteApp {
                             ui.label(
                                 egui::RichText::new(crate::text::t(lang, "set.hotkey.dialog_sub"))
                                     .size(12.0)
-                                    .line_height(Some(16.0))
+                                    .line_height(Some(theme::DESC_LINE_H))
                                     .color(p.text3),
                             );
                         }
@@ -166,7 +166,7 @@ impl PaletteApp {
                         ui.label(
                             egui::RichText::new(crate::text::t(lang, "set.hotkey.hint"))
                                 .size(12.0)
-                                .line_height(Some(16.0))
+                                .line_height(Some(theme::DESC_LINE_H))
                                 .color(p.text3),
                         );
                         if self.hotkeys.hotkey_apply_failed {
@@ -186,7 +186,7 @@ impl PaletteApp {
                                         "set.hotkey.warn_takeover",
                                     ))
                                     .size(12.0)
-                                    .line_height(Some(16.0))
+                                    .line_height(Some(theme::DESC_LINE_H))
                                     .color(p.accent_stroke),
                                 );
                             } else if Self::is_system_reserved_combo(mods, vk) {
@@ -197,7 +197,7 @@ impl PaletteApp {
                                         "set.hotkey.warn_reserved",
                                     ))
                                     .size(12.0)
-                                    .line_height(Some(16.0))
+                                    .line_height(Some(theme::DESC_LINE_H))
                                     .color(p.danger_text),
                                 );
                             }

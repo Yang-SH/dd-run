@@ -59,7 +59,7 @@ impl PaletteApp {
                         egui::Label::new(
                             egui::RichText::new(crate::text::t(lang, "set.ext.desc"))
                                 .size(12.0)
-                                .line_height(Some(16.0))
+                                .line_height(Some(theme::DESC_LINE_H))
                                 .color(p.text3),
                         )
                         .wrap(),
@@ -339,7 +339,7 @@ impl PaletteApp {
                         egui::Label::new(
                             egui::RichText::new(crate::text::t(lang, "set.apps.blocklist.desc"))
                                 .size(12.0)
-                                .line_height(Some(16.0))
+                                .line_height(Some(theme::DESC_LINE_H))
                                 .color(p.text3),
                         )
                         .wrap(),

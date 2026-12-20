@@ -217,6 +217,7 @@ impl PaletteApp {
                     page_busy,
                     animations,
                     self.window.backdrop_active,
+                    self.tr("ui.tooltip.clear"),
                 );
                 let query_changed = query != prev_query; // v3.3：渲染后变化检测（set_query 会 move query）
                 {
@@ -687,6 +688,9 @@ impl PaletteApp {
                                 self.view.stack.current().list.title_highlight(*idx),
                                 // A-4：键盘导航可见性（选中行焦点环；不抢搜索框焦点）。
                                 self.window.keyboard_nav_visible,
+                                // U1：分组态（空查询）不画与组标题重复的类别徽标；
+                                // 扁平（非空查询）照旧回落到类别标签。
+                                flat,
                             );
                             row_rects.push((*idx, resp.rect));
                             if Some(*idx) == selected {
@@ -932,6 +936,7 @@ pub(crate) fn draw_searchbar(
     busy: bool,
     animations: bool,
     glass: bool,
+    clear_label: &str,
 ) -> egui::Response {
     let p = theme::Palette::of(ui.visuals().dark_mode);
 
@@ -985,15 +990,23 @@ pub(crate) fn draw_searchbar(
 
     // 5) TextEdit：在 child_ui（限定 40px 高度）里扩展宽度撑满，高度由
     //    font(14px, body1) 自定 ~20px，居中显示。补拉在飞时右侧预留 16px
-    //    给 spinner，文本不再占满整行（避免与 spinner 重叠）。
+    //    给 spinner；有文字（非 busy）时右侧预留 4px 间隙 + 24px 清除按钮（M3）：
+    //    文本不再占满整行（避免与尾部件重叠），末端光标不被按钮盖住。二者互斥。
+    let trailing_w = if busy {
+        16.0
+    } else if !query.is_empty() {
+        28.0
+    } else {
+        0.0
+    };
     let resp = content_ui.add(
         egui::TextEdit::singleline(query)
             // N20：稳定 id——page_keys 的 Ctrl+↑/↓ 回填需读光标在行首判定。
             .id(egui::Id::new(QUERY_BOX_ID_STR))
             .frame(egui::Frame::new()) // 空 Frame：无底无边框，外观由外层 Frame 承担
             .hint_text(egui::RichText::new(placeholder).color(p.text4))
-            .desired_width(if busy {
-                (content_ui.available_width() - 16.0).max(40.0)
+            .desired_width(if trailing_w > 0.0 {
+                (content_ui.available_width() - trailing_w).max(40.0)
             } else {
                 f32::INFINITY
             })
@@ -1031,6 +1044,34 @@ pub(crate) fn draw_searchbar(
         sp_ui.add(egui::Spinner::new().size(16.0).color(p.accent_stroke));
     }
 
+    // 5.3) 清除按钮（M3）：有文字且不在补拉时出现在右端 24×24 热区（`shrink 2`
+    //      让 20 视觉底与搜索框右内边距对齐；与 spinner 互斥）。点击 → 清空并
+    //      把焦点还给输入框（光标归零）→ 请求重绘；UIA 名称（悬停 tooltip 同源）
+    //      由 draw_icon_button 的 a11y_label 承担。
+    if !query.is_empty() && !busy {
+        let clear_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - 12.0 - 24.0, rect.center().y - 12.0),
+            egui::vec2(24.0, 24.0),
+        );
+        let mut clear_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(clear_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        if crate::ui::widgets::draw_icon_button(
+            &mut clear_ui,
+            &p,
+            24.0,
+            '\u{E711}',
+            2.0,
+            clear_label,
+        ) {
+            query.clear();
+            resp.request_focus();
+            ui.ctx().request_repaint();
+        }
+    }
+
     // 5.5) 中文输入法候选框位置修正：手动报告 IME 光标区域。
     // egui TextEdit 内部也会设置 ime，但实测 Microsoft Pinyin 候选窗会漂到屏幕左上角；
     // 在聚焦时显式覆盖为搜索框响应矩形，强制 winit 更新 set_ime_cursor_area。
@@ -1052,6 +1093,33 @@ pub(crate) fn draw_searchbar(
                 should_interrupt_composition: false,
             });
         });
+    }
+
+    // 6.0) 悬停底边（M3）：未聚焦且可交互时，搜索框底边 1px border_strong，0.10s
+    //      淡入淡出（与聚焦下划线同走 animations 口径，关闭动效直出终态）。聚焦时
+    //      hovered 目标已为 0，且 2px accent 下划线绘制在其上方，不会叠出双线。
+    let hovered = ui.rect_contains_pointer(rect) && ui.is_enabled() && !resp.has_focus();
+    let hover_t = if animations {
+        ui.ctx()
+            .animate_bool_with_time(egui::Id::new("dd-searchbar-hover"), hovered, theme::FASTER)
+    } else {
+        f32::from(hovered)
+    };
+    if hover_t > 0.001 {
+        let hover_bar = egui::Rect::from_min_max(
+            egui::pos2(rect.left(), rect.bottom() - 1.0),
+            egui::pos2(rect.right(), rect.bottom()),
+        );
+        ui.painter().rect_filled(
+            hover_bar,
+            egui::CornerRadius {
+                nw: 0,
+                ne: 0,
+                sw: theme::SEARCHBAR_RADIUS,
+                se: theme::SEARCHBAR_RADIUS,
+            },
+            theme::mix(egui::Color32::TRANSPARENT, p.border_strong, hover_t),
+        );
     }
 
     // 6) 聚焦指示（filled-darker）：输入框**底边** 2px accent_stroke，随底部
