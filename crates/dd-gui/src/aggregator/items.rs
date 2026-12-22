@@ -270,8 +270,25 @@ pub struct RecentEntry {
     pub modified: std::time::SystemTime,
 }
 
+/// 最近文件「系统激活记录」识别（2026-12-22 真机反馈）：Windows 11 自带的
+/// Xbox Game Bar / 照片 / 截图工具等 Store 组件每次弹提示、连接手柄或截图，都会在
+/// `Recent` 目录落一条无目标的 `ms-*.lnk`（`ms-gamingoverlay--startuptips-…`、
+/// `ms-gamebar--gamepadConnect-…`、`ms-screenclip---…`、`ms-photospareprocess-viewer`）。
+/// 它们不是用户文档，列进「最近文件」只会刷屏 → 按去扩展名后的文件名 `ms-` 前缀
+/// （ASCII 大小写不敏感）排除；`ms` 后不带连字符（如 `msReport.lnk`）不误伤。
+fn is_recent_system_activation_record(file_name: &str) -> bool {
+    let stem = std::path::Path::new(file_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(file_name);
+    stem.as_bytes()
+        .get(..3)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"ms-"))
+}
+
 /// N11：枚举 Recent 目录 `*.lnk`，mtime 降序前 `limit` 条。目录不存在/读取
 /// 失败 → 空表（首屏无该分组，不产生错误态）；扩展名大小写不敏感。
+/// 过滤（非 `.lnk`、`ms-*` 系统激活记录）先于 `limit` 截断，真实文件可补位。
 pub fn enumerate_recent(dir: &std::path::Path, limit: usize) -> Vec<RecentEntry> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -285,6 +302,8 @@ pub fn enumerate_recent(dir: &std::path::Path, limit: usize) -> Vec<RecentEntry>
                 .map(|x| x.eq_ignore_ascii_case("lnk"))
                 .unwrap_or(false)
         })
+        // 2026-12-22：排除 Windows Store 组件的 ms-* 无目标激活记录。
+        .filter(|e| !is_recent_system_activation_record(&e.file_name().to_string_lossy()))
         .filter_map(|e| {
             let modified = e.metadata().ok()?.modified().ok()?;
             Some(RecentEntry {

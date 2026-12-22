@@ -1124,6 +1124,53 @@ mod n11_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// 2026-12-22：Recent 里的 `ms-*` 系统激活记录（Game Bar / 照片 / 截图工具）
+    /// 不得占用「最近文件」名额；`ms` 不带连字符不误伤；过滤先于 cap，真实文件补位。
+    #[test]
+    fn n11_enumerate_recent_filters_ms_system_activation_records() {
+        let dir = std::env::temp_dir().join(format!("ddrun-n11-ms-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = SystemTime::UNIX_EPOCH;
+        let mut written: Vec<(String, u64)> = Vec::new();
+        // 12 条更新的系统激活记录（含大写变体、真实样本名）。
+        let system = [
+            "ms-gamingoverlay---.lnk",
+            "ms-gamingoverlay--startuptips-TitleId=2118001915&ProcessId=1960&WindowId=590576.lnk",
+            "MS-GameBar--gamepadConnect-CorrelationId={47d3424e-2321-40f9-a0eb-9274f54d00f5}&VID=11720&PID=12550.lnk",
+            "ms-photospareprocess-viewer.lnk",
+            "ms-screenclip---source=PrintScreen.lnk",
+            "MS-GAMINGOVERLAY--STARTUPTIPS-TITLEID=1&PROCESSID=2&WINDOWID=3.LNK",
+        ];
+        for (i, name) in system.iter().enumerate() {
+            written.push((name.to_string(), 3600 * (i as u64 + 10)));
+        }
+        for i in 0..6u64 {
+            written.push((
+                format!("ms-gamingoverlay--startuptips-TitleId=9&ProcessId={i}&WindowId=0.lnk"),
+                3600 * (i + 1),
+            ));
+        }
+        // 两条较旧的真实最近文件，必须被保留并补满结果（limit 10 > 2）。
+        written.push(("report.docx.lnk".to_string(), 3600 * 2));
+        written.push(("msReport.lnk".to_string(), 3600));
+        for (name, secs) in &written {
+            let p = dir.join(name);
+            std::fs::write(&p, b"").unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_times(std::fs::FileTimes::new().set_modified(base + Duration::from_secs(*secs)))
+                .unwrap();
+        }
+        let out = enumerate_recent(&dir, 10);
+        let names: Vec<&str> = out.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["report.docx.lnk", "msReport.lnk"],
+            "ms-* 系统激活记录全部剔除（大小写不敏感、先于 cap），真实文件按 mtime 降序保留"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn n11_recent_file_item_shape() {
         let e = RecentEntry {
