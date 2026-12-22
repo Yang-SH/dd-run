@@ -18,6 +18,7 @@ use crate::ext_client::ExtClient;
 use crate::settings::Lang;
 use crate::state::{pinyin_haystack, PanelItem};
 use dd_protocol::messages::GetItemsResult;
+use dd_protocol::model::{Icon, IconKind};
 use eframe::egui;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
@@ -455,6 +456,16 @@ impl PaletteApp {
     }
 }
 
+/// 内联文件分组宿主虚拟行（「查看更多文件结果」/ 搜索失败重试行）的图标：
+/// `E721` 已在 `ui/fluent.rs` 登记为 Fluent `search.png`，按主题 tint。
+/// 不给 `icon: None`——那会落成 20px 空方框占位（2026-12-22 真机反馈）。
+fn inline_host_row_icon() -> Icon {
+    Icon {
+        kind: IconKind::Glyph,
+        value: "\u{E721}".to_string(),
+    }
+}
+
 /// 把扩展结果转为根页内联文件条目：仅保留 `files.open.*` 且非目录项，
 /// 截断 [`INLINE_RESULT_LIMIT`] 条，末尾追加「查看更多文件结果」。
 ///
@@ -490,7 +501,7 @@ pub(crate) fn inline_items_from_result(res: &GetItemsResult, lang: Lang) -> Vec<
         title,
         subtitle: crate::text::t(lang, "inline.more_files_desc").to_string(),
         section: section.clone(),
-        icon: None,
+        icon: Some(inline_host_row_icon()),
         tags: Vec::new(),
         result_category: Some(section),
         command: dd_protocol::model::CommandRef::Invoke,
@@ -511,7 +522,7 @@ pub(crate) fn failed_item(lang: Lang) -> PanelItem {
         title,
         subtitle: crate::text::t(lang, "inline.search_failed_desc").to_string(),
         section: section.clone(),
-        icon: None,
+        icon: Some(inline_host_row_icon()),
         // `hint`：告诉 `ui/row.rs` 这是宿主提示行——右列改显本行副标题（操作提示），
         // 否则用户只能看到「文件搜索没有响应」而看不到「按 Enter 重试」。
         tags: vec!["hint".into()],
@@ -576,6 +587,13 @@ mod tests {
             .iter()
             .all(|it| it.id.starts_with("files.open.")));
         assert_eq!(out[INLINE_RESULT_LIMIT].id, INLINE_MORE_ITEM_ID);
+        assert!(
+            matches!(
+                out[INLINE_RESULT_LIMIT].icon.as_ref(),
+                Some(Icon { kind: IconKind::Glyph, value }) if value == "\u{E721}"
+            ),
+            "查看更多行须带已登记的搜索图标，避免空方框占位"
+        );
         assert!(
             !out[INLINE_RESULT_LIMIT].subtitle.contains(r"C:\"),
             "查看更多不使用原始查询/路径副标题"
@@ -659,6 +677,13 @@ mod tests {
         assert_eq!(it.ext_id, HOST_CUSTOM_EXT_ID);
         assert!(!it.title.is_empty());
         assert!(!it.subtitle.contains('\\'), "提示行副标题不得是路径");
+        assert!(
+            matches!(
+                it.icon.as_ref(),
+                Some(Icon { kind: IconKind::Glyph, value }) if value == "\u{E721}"
+            ),
+            "失败重试行同样须带搜索图标"
+        );
         assert!(
             it.tags.iter().any(|t| t == "hint"),
             "提示行须带 hint 标签（ui/row.rs 据此把副标题放右列）"
