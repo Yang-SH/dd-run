@@ -286,9 +286,53 @@ fn is_recent_system_activation_record(file_name: &str) -> bool {
         .is_some_and(|p| p.eq_ignore_ascii_case(b"ms-"))
 }
 
+/// Shell Link 头（[MS-SHLLINK] §2.1）判定所需的最少字节：`LinkFlags` 位于偏移 20、宽 4 字节。
+const LNK_HEAD_FLAGS_END: usize = 24;
+/// `LinkFlags` 偏移（`HeaderSize` 4 + `LinkCLSID` 16）。
+const LNK_LINK_FLAGS_OFFSET: usize = 20;
+/// Shell Link 头固定 `HeaderSize`（0x4C）与 `LinkCLSID`（`00021401-0000-0000-C000-000000000046`）。
+const LNK_HEADER_SIZE: u32 = 0x4C;
+const LNK_CLSID: [u8; 16] = [
+    0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46,
+];
+/// `LinkFlags` 里描述「文件/目录目标」的位：`HasLinkInfo`（本地/网络路径信息）| `HasRelativePath` |
+/// `HasWorkingDir`。真实用户文件/文件夹经 `SHAddToRecentDocs` 落出的 `.lnk` 必带其中之一。
+const LNK_FLAG_FILE_TARGET_MASK: u32 = 0x0000_0002 | 0x0000_0008 | 0x0000_0010;
+
+/// 最近文件「无目标激活记录」识别（2026-12-22 真机反馈）：应用被通知/自定义协议激活时
+/// （如 WorkBuddy 任务通知在 `Recent` 落一条 `workbuddy--task-notification-sessionId=…`），
+/// Windows 写出的 `.lnk` 只记录激活来源，`LinkFlags` 仅有
+/// `HasLinkTargetIDList | IsUnicode | DisableKnownFolderTracking`（0x0020_0081），没有
+/// LinkInfo / 相对路径 / 工作目录，也就没有可打开的文件目标——列进「最近文件」纯属噪音。
+/// 判据只看结构不看名字，任意应用/任意激活参数都覆盖；真实文件/文件夹不会命中。
+/// 头部读不全、`HeaderSize`/CLSID 不符（空文件、损坏、无权限）→ 不判为激活记录（保守保留，
+/// 交既有「打开失败报错」兜底）。
+fn is_recent_targetless_activation_record(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; LNK_HEAD_FLAGS_END];
+    if f.read_exact(&mut head).is_err() {
+        return false;
+    }
+    if u32::from_le_bytes([head[0], head[1], head[2], head[3]]) != LNK_HEADER_SIZE
+        || head[4..20] != LNK_CLSID
+    {
+        return false;
+    }
+    let flags = u32::from_le_bytes(
+        head[LNK_LINK_FLAGS_OFFSET..LNK_HEAD_FLAGS_END]
+            .try_into()
+            .unwrap(),
+    );
+    flags & LNK_FLAG_FILE_TARGET_MASK == 0
+}
+
 /// N11：枚举 Recent 目录 `*.lnk`，mtime 降序前 `limit` 条。目录不存在/读取
 /// 失败 → 空表（首屏无该分组，不产生错误态）；扩展名大小写不敏感。
-/// 过滤（非 `.lnk`、`ms-*` 系统激活记录）先于 `limit` 截断，真实文件可补位。
+/// 过滤（非 `.lnk`、`ms-*` 系统激活记录、无文件目标的应用激活记录）先于 `limit`
+/// 截断，真实文件可补位。
 pub fn enumerate_recent(dir: &std::path::Path, limit: usize) -> Vec<RecentEntry> {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -302,8 +346,10 @@ pub fn enumerate_recent(dir: &std::path::Path, limit: usize) -> Vec<RecentEntry>
                 .map(|x| x.eq_ignore_ascii_case("lnk"))
                 .unwrap_or(false)
         })
-        // 2026-12-22：排除 Windows Store 组件的 ms-* 无目标激活记录。
+        // 2026-12-22：排除 Windows Store 组件的 ms-* 无目标激活记录（名称判据）。
         .filter(|e| !is_recent_system_activation_record(&e.file_name().to_string_lossy()))
+        // 2026-12-22：排除无文件目标的应用激活记录（结构判据：WorkBuddy 任务通知等）。
+        .filter(|e| !is_recent_targetless_activation_record(&e.path()))
         .filter_map(|e| {
             let modified = e.metadata().ok()?.modified().ok()?;
             Some(RecentEntry {

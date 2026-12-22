@@ -1171,6 +1171,78 @@ mod n11_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// 2026-12-22：无文件目标的应用激活记录（WorkBuddy 任务通知
+    /// `workbuddy--task-notification-sessionId=…`、同类自定义协议/通知壳）不得占用
+    /// 「最近文件」名额——结构判据（LinkFlags 无 LinkInfo / RelativePath / WorkingDir）；
+    /// 真实文件/文件夹保留，读不出头部的空/损坏 `.lnk` 保守保留；过滤先于 cap。
+    #[test]
+    fn n11_enumerate_recent_filters_targetless_activation_records() {
+        // 最小 Shell Link 头：HeaderSize 0x4C + LinkCLSID + LinkFlags（其余补零）。
+        fn lnk_head(flags: u32) -> Vec<u8> {
+            let mut b = vec![0x4Cu8, 0, 0, 0];
+            b.extend_from_slice(&[
+                0x01, 0x14, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x46,
+            ]);
+            b.extend_from_slice(&flags.to_le_bytes());
+            b.resize(64, 0);
+            b
+        }
+        // 真机样本头：激活记录 = IDList | Unicode | DisableKnownFolderTracking；
+        // 真实文件再加 LinkInfo | RelativePath | WorkingDir；文件夹再加 LinkInfo | RelativePath。
+        const ACTIVATION: u32 = 0x0020_0081;
+        const REAL_FILE: u32 = 0x0020_009B;
+        const REAL_FOLDER: u32 = 0x0020_008B;
+
+        let dir = std::env::temp_dir().join(format!("ddrun-n11-act-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = SystemTime::UNIX_EPOCH;
+        let mut written: Vec<(String, Vec<u8>, u64)> = Vec::new();
+        // 8 条更新的激活记录：WorkBuddy 任务通知（真机样本名 + 大小写/扩展名变体）
+        // 与任意应用的协议激活（名字不限定，结构覆盖）。
+        for (i, name) in [
+            "workbuddy--task-notification-sessionId=4d5e84bc-4dde-4866-abbb-2580d417d57b.lnk",
+            "workbuddy--task-notification-sessionId=e863a64d-1472-405f-85ff-0fc8fd4c66dc.LNK",
+            "WorkBuddy--Task-Notification-sessionId=00000000-0000-0000-0000-000000000000.lnk",
+        ]
+        .iter()
+        .enumerate()
+        {
+            written.push((
+                name.to_string(),
+                lnk_head(ACTIVATION),
+                3600 * (i as u64 + 20),
+            ));
+        }
+        for i in 0..5u64 {
+            written.push((
+                format!("contoso--protocol-activation-id={i}.lnk"),
+                lnk_head(ACTIVATION),
+                3600 * (i + 10),
+            ));
+        }
+        // 更旧的真实文件 / 文件夹 / 空壳（头部读不全，保守保留）。
+        written.push(("report.docx.lnk".to_string(), lnk_head(REAL_FILE), 3600 * 3));
+        written.push(("嘉兴二院.lnk".to_string(), lnk_head(REAL_FOLDER), 3600 * 2));
+        written.push(("legacy-empty.lnk".to_string(), Vec::new(), 3600));
+        for (name, bytes, secs) in &written {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_times(std::fs::FileTimes::new().set_modified(base + Duration::from_secs(*secs)))
+                .unwrap();
+        }
+        let out = enumerate_recent(&dir, 10);
+        let names: Vec<&str> = out.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["report.docx.lnk", "嘉兴二院.lnk", "legacy-empty.lnk"],
+            "无文件目标激活记录全部剔除（先于 cap），真实文件/文件夹与保守保留项按 mtime 降序"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn n11_recent_file_item_shape() {
         let e = RecentEntry {
