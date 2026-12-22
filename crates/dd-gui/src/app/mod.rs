@@ -24,6 +24,8 @@ pub(crate) mod page;
 pub(crate) mod pool;
 /// N11 补缺：最近文件条目图标解析（Shell 文件类型图标后台抽取 + Root 回填）。
 pub(crate) mod recent_icons;
+/// 2026-12-22：最近文件打开常驻工作线程（ShellExecuteW 移出 UI 线程，面板先收起）。
+pub(crate) mod recent_open;
 pub(crate) mod refresh;
 pub(crate) mod toast_state;
 pub(crate) mod update_check;
@@ -441,6 +443,13 @@ pub(crate) struct UiViewState {
     /// 消费 → toast 反馈）。
     pub(crate) clipboard_tx: Option<std::sync::mpsc::Sender<clipboard_worker::ClipboardRequest>>,
     pub(crate) clipboard_rx: Receiver<clipboard_worker::ClipboardOutcome>,
+    /// 2026-12-22：最近文件打开常驻工作线程——请求发送端（线程创建失败时
+    /// `None`，调用方直接提示失败）与结果接收端（`poll_recent_open` 消费 →
+    /// 失败时重新唤起面板 + toast）；`recent_open_pending` = 已入队未回结果数
+    ///（>0 时 `logic()` 预约 30ms 重绘驱动轮询，归零即停）。
+    pub(crate) recent_open_tx: Option<std::sync::mpsc::Sender<recent_open::RecentOpenRequest>>,
+    pub(crate) recent_open_rx: Receiver<recent_open::RecentOpenOutcome>,
+    pub(crate) recent_open_pending: usize,
     /// T9（2026-10-05）：背景图纹理缓存（(路径, mtime) 门控 + 解码失败负缓存，
     /// 见 `ui::backdrop_image::BackdropImageCache`）。
     pub(crate) backdrop_cache: crate::ui::backdrop_image::BackdropImageCache,
@@ -893,6 +902,8 @@ impl PaletteApp {
         let lang_effective = Self::resolve_lang(&settings);
         // R-07：剪贴板常驻工作线程（随 app 生命周期；创建失败降级见模块文档）
         let (clipboard_tx, clipboard_rx) = clipboard_worker::spawn();
+        // 2026-12-22：最近文件打开常驻工作线程（ShellExecuteW 移出 UI 线程）
+        let (recent_open_tx, recent_open_rx) = recent_open::spawn();
         // `settings` 值移入 draft 前先取 warm_capacity（LruWarmSet 容量）。
         let warm_capacity = settings.warm_capacity;
         // 2026-12-08 索引范围：`draft` 是结构体字面量，字段间不能插 `let`，
@@ -1055,6 +1066,9 @@ impl PaletteApp {
                 fluent_glyph_cache: HashMap::new(),
                 clipboard_tx,
                 clipboard_rx,
+                recent_open_tx,
+                recent_open_rx,
+                recent_open_pending: 0,
                 backdrop_cache: crate::ui::backdrop_image::BackdropImageCache::new(),
                 lang_effective,
                 // §5.1：启动后由 `load_usage`（bin 入口装配）填充。
@@ -1281,6 +1295,10 @@ impl eframe::App for PaletteApp {
         // N11 补缺：最近文件图标后台结果回填（在途期间由本方法预约 30ms 后
         // 的下一次 logic 轮询，清空即停；隐藏期同样落地）。
         self.poll_recent_icons(ctx);
+        // 2026-12-22：最近文件打开结果（成功静默；失败重新唤起面板 + toast）。
+        // 放在 logic 而非 ui：乐观收起面板后窗口隐藏，ui 早返回，logic 仍会被
+        // request_repaint 驱动。
+        self.poll_recent_open(ctx);
         // 聚合未完成时持续请求重绘以驱动本回调（隐藏窗口下否则可能不产生帧）。
         if self.pool.aggregate_rx.is_some() {
             ctx.request_repaint();

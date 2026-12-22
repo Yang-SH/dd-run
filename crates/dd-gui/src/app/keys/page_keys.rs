@@ -152,7 +152,7 @@ impl PaletteApp {
                 self.overlay.confirm_exit =
                     Some(crate::app::toast_state::ConfirmExit::new(&dialog));
                 let params = dialog.pending.confirmed_params();
-                self.dispatch_invoke(&dialog.ext_id, params);
+                self.dispatch_invoke(ctx, &dialog.ext_id, params);
                 crate::ui::confirm::restore_focus(ctx, dialog.focus_return);
             }
             return;

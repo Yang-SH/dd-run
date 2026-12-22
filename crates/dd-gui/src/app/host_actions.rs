@@ -346,10 +346,69 @@ impl PaletteApp {
     /// N11：打开最近文件条目（`recent:<路径>` → `platform::open_path` 双击
     /// 等价；失效/失败 → 既有错误 toast——方案 §4.6「失效 lnk 走既有失败
     /// toast」口径）。
-    pub(crate) fn open_recent_file(&mut self, path: &str) {
-        match crate::platform::open_path(path) {
-            Ok(()) => log::debug!("[dd-gui] 打开最近文件：{path}"),
-            Err(e) => self.show_error_toast(self.tr("toast.recent_open_fail").replace("{e}", &e)),
+    ///
+    /// 2026-12-22 真机反馈（打开 txt 卡顿）：`ShellExecuteW(open)` 在 UI 线程
+    /// 同步执行会顶住帧循环（Windows 11 `.txt` 默认关联 Store 版记事本，AppX
+    /// 冷激活实测 400–500ms+）。改为与应用激活同口径的乐观路径：请求入队到
+    /// 常驻工作线程后**立即收起面板**；结果由 [`Self::poll_recent_open`] 消费，
+    /// 失败时重新唤起面板并 toast（不静默）。线程不可用（极端降级）→ 不收起
+    /// 面板、直接报错。
+    pub(crate) fn open_recent_file(&mut self, ctx: &egui::Context, path: &str) {
+        let req = crate::app::recent_open::RecentOpenRequest {
+            path: path.to_string(),
+        };
+        let sent = match self.view.recent_open_tx.as_ref() {
+            Some(tx) => tx.send(req).is_ok(),
+            None => false,
+        };
+        if !sent {
+            log::warn!("[dd-gui] 最近文件打开失败：打开工作线程不可用");
+            self.show_error_toast(
+                self.tr("toast.recent_open_fail")
+                    .replace("{e}", "open worker unavailable"),
+            );
+            return;
+        }
+        self.view.recent_open_pending += 1;
+        log::debug!("[dd-gui] 最近文件打开入队：{path}");
+        // 先收起面板再等后台打开（与 `confirm_selected` 应用激活一致）：用户
+        // 按键即见面板消失，不再等 ShellExecuteW 返回。
+        if self.window.visible {
+            self.hide(ctx);
+        }
+        ctx.request_repaint();
+    }
+
+    /// 2026-12-22：消费最近文件打开工作线程的结果（`logic()` 每帧调用，隐藏期
+    /// 同样落地）。成功只记日志；失败先确保面板可见再复用既有错误 toast；
+    /// 仍有在途请求时预约 30ms 后重绘驱动下一次轮询（清空即停）。
+    pub(crate) fn poll_recent_open(&mut self, ctx: &egui::Context) {
+        loop {
+            match self.view.recent_open_rx.try_recv() {
+                Ok(outcome) => {
+                    self.view.recent_open_pending = self.view.recent_open_pending.saturating_sub(1);
+                    match outcome.result {
+                        Ok(()) => log::debug!("[dd-gui] 最近文件已打开：{}", outcome.path),
+                        Err(e) => {
+                            log::warn!("[dd-gui] 打开最近文件失败（{}）：{e}", outcome.path);
+                            if !self.window.visible {
+                                self.show(ctx);
+                            }
+                            let msg = self.tr("toast.recent_open_fail").replace("{e}", &e);
+                            self.show_error_toast(msg);
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    // 工作线程意外退出：清掉在途计数，避免无限 30ms 重绘空转。
+                    self.view.recent_open_pending = 0;
+                    break;
+                }
+            }
+        }
+        if self.view.recent_open_pending > 0 {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
     }
 

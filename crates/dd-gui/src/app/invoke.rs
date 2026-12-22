@@ -153,7 +153,7 @@ impl PaletteApp {
                     self.hide(ctx);
                 }
                 let params = result::invoke_params(&item.id, &query);
-                self.dispatch_invoke(&item.ext_id, params);
+                self.dispatch_invoke(ctx, &item.ext_id, params);
             }
             CommandRef::Page { page_id } => {
                 let page_id = page_id.clone();
@@ -206,7 +206,12 @@ impl PaletteApp {
 impl PaletteApp {
     /// `invoke` 分派：warm 进程在 → 直接后台执行；不在 → 桩复热（A6）。
     /// M4：熔断（连续崩溃，§11）的扩展**不再尝试 spawn**，等重启/手动重试。
-    pub(crate) fn dispatch_invoke(&mut self, ext_id: &str, params: InvokeParams) {
+    pub(crate) fn dispatch_invoke(
+        &mut self,
+        ctx: &egui::Context,
+        ext_id: &str,
+        params: InvokeParams,
+    ) {
         // N1（2026-10-04）：自定义直达命令走**宿主内部分发**（§3 惯例 ⑤）——
         // 不对应任何扩展进程，无 busy / 熔断面；`params.id` = `custom:{keyword}`。
         if ext_id == crate::aggregator::HOST_CUSTOM_EXT_ID {
@@ -228,9 +233,10 @@ impl PaletteApp {
                 return;
             }
             // N11（2026-11-22）：最近文件宿主条目（id = `recent:<路径>`）→
-            // open_path 直接执行（零信任面；失效 lnk → 既有失败 toast 口径）。
+            // 后台线程 open_path（2026-12-22：先收起面板，避免 ShellExecuteW
+            // 同步阻塞 UI 线程；失败由 poll_recent_open 重新唤起 + toast）。
             if let Some(path) = params.id.strip_prefix("recent:") {
-                self.open_recent_file(path);
+                self.open_recent_file(ctx, path);
                 return;
             }
             // N14 子项：`?` 速查页条目（id = `help:<n>`）——纯展示行，invoke
@@ -422,6 +428,83 @@ mod tests {
             app.pool.inline_files.applied_query.is_none(),
             "痕迹须清空，下一次 sync 才会重新派发"
         );
+    }
+
+    /// 2026-12-22 真机反馈：最近文件打开 txt 时卡顿——`ShellExecuteW` 不得在
+    /// UI 线程同步执行。激活即收起面板 + 请求交给打开工作线程；成功静默，失败
+    /// 由 `poll_recent_open` 重新唤起面板并复用 `toast.recent_open_fail` 反馈。
+    #[cfg(windows)]
+    #[test]
+    fn recent_file_open_hides_panel_immediately_and_reshows_on_failure() {
+        let c = ctx();
+        let mut app = make_app();
+        let (req_tx, req_rx) = mpsc::channel();
+        let (out_tx, out_rx) = mpsc::channel();
+        app.view.recent_open_tx = Some(req_tx);
+        app.view.recent_open_rx = out_rx;
+        app.window.visible = true;
+        let path = r"C:\Users\Demo\Desktop\提示词.txt";
+
+        app.open_recent_file(&c, path);
+        assert!(!app.window.visible, "最近文件激活应第一时间收起面板");
+        assert_eq!(app.view.recent_open_pending, 1, "应登记一条在途打开请求");
+        let req = req_rx.try_recv().expect("打开请求应已交给工作线程");
+        assert_eq!(req.path, path, "请求原样携带路径");
+
+        // 成功：面板保持隐藏、无 toast、在途计数归零
+        out_tx
+            .send(crate::app::recent_open::RecentOpenOutcome {
+                path: path.to_string(),
+                result: Ok(()),
+            })
+            .unwrap();
+        app.poll_recent_open(&c);
+        assert!(!app.window.visible, "打开成功后面板保持收起");
+        assert!(app.overlay.toast.is_none(), "成功不打扰（无 toast）");
+        assert_eq!(app.view.recent_open_pending, 0, "成功结果应清在途计数");
+
+        // 失败：重新唤起面板 + 错误 toast 携带原因
+        app.window.visible = true;
+        app.open_recent_file(&c, path);
+        assert!(!app.window.visible);
+        let req = req_rx.try_recv().expect("第二次请求应已入队");
+        assert_eq!(req.path, path);
+        out_tx
+            .send(crate::app::recent_open::RecentOpenOutcome {
+                path: path.to_string(),
+                result: Err("ShellExecuteW = 2".to_string()),
+            })
+            .unwrap();
+        app.poll_recent_open(&c);
+        assert!(app.window.visible, "打开失败应重新唤起面板呈现反馈");
+        let toast = app.overlay.toast.as_ref().expect("失败应有错误 toast");
+        assert!(
+            toast.message.contains("ShellExecuteW = 2"),
+            "toast 应携带失败原因：{}",
+            toast.message
+        );
+        assert_eq!(app.view.recent_open_pending, 0, "失败结果同样清在途计数");
+    }
+
+    /// 打开工作线程不可用（线程创建失败）：不收起面板、不阻塞，直接报错。
+    #[cfg(windows)]
+    #[test]
+    fn recent_file_open_without_worker_reports_error_and_keeps_panel() {
+        let c = ctx();
+        let mut app = make_app();
+        app.view.recent_open_tx = None;
+        app.window.visible = true;
+
+        app.open_recent_file(&c, r"C:\Users\Demo\Desktop\提示词.txt");
+
+        assert!(app.window.visible, "工作线程不可用时不得收起面板");
+        let toast = app.overlay.toast.as_ref().expect("应提示打开失败");
+        assert!(
+            toast.message.contains("open worker unavailable"),
+            "应说明工作线程不可用：{}",
+            toast.message
+        );
+        assert_eq!(app.view.recent_open_pending, 0, "未入队不登记在途");
     }
 
     /// 乐观隐藏后，扩展返回需要 UI 的结果（如启动失败 `ShowToast`）→ 面板

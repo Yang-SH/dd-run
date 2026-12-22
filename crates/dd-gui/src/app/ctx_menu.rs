@@ -329,7 +329,7 @@ impl PaletteApp {
                     command_id,
                     item.ext_id
                 );
-                self.dispatch_invoke(&item.ext_id, params);
+                self.dispatch_invoke(ctx, &item.ext_id, params);
             }
         }
     }

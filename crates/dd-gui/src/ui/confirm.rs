@@ -144,7 +144,7 @@ impl PaletteApp {
             let taken = self.overlay.confirm.take().expect("对话框仍应在位");
             self.overlay.confirm_exit = Some(ConfirmExit::new(&taken));
             let params = taken.pending.confirmed_params();
-            self.dispatch_invoke(&taken.ext_id, params);
+            self.dispatch_invoke(ctx, &taken.ext_id, params);
             restore_focus(ctx, focus_return);
         } else if cancelled {
             self.begin_confirm_exit();
