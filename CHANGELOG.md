@@ -4,6 +4,7 @@
 
 ## [Unreleased]
 
+- **暗色面板边框降噪（2026-12-22 二轮真机反馈「黑色背景还是有白框」）**：上一轮把暗色外框从错用的亮色 `#d1d1d1` 改到 `border_strong` 暗值 `#666666`，但在近黑面板（实测 `#222528`）上 1px `#666666` 仍是一圈发白的轮廓（真机截图实测外框像素 `#666666`）。新增外框专用 token `Palette::window_border`：暗 `#333333`（Fluent 暗色轻描边同档，与面板底只差一档亮度，仅留极淡轮廓）、亮 `#d1d1d1`（不变）、高对比度映射 `window_text`；材质态「中性」描边 `border_color()` 改取该 token（强调色 / 关两档不变），`border_strong` 继续服务控件/卡片描边不受影响。回归测试同步改断言（暗 `#333333` / 亮 `#d1d1d1`）。零新增依赖、零协议/设置改动。
 - **暗色模式面板白框修复（2026-12-22 真机反馈「暗色模式，面板有一圈白色的框」）**：材质（云母/亚克力）+ 主题「跟随系统」下，Windows 运行中由亮切暗时 egui 会按新 `system_theme` 自动换暗色 Style（面板变暗），但 `DWMWA_USE_IMMERSIVE_DARK_MODE` 与 `DWMWA_BORDER_COLOR` 是 DWM 窗口属性，此前只在首帧 `refresh_backdrop` / 设置页手动切主题 `apply_theme_pref` 时写一次——描边色停留在旧主题的亮色 `#D1D1D1`，围在暗色面板四周就是那圈白框（真机复现：暗色面板实拍 1px `#D1D1D1` 外框；`DwmSetWindowAttribute(34)` 写入 `#666666` 即恢复暗色中性描边）。修复：新增 `WindowState::dwm_dark: Option<bool>` 记录最近一次写入 DWM 的主题明暗；`refresh_backdrop` / `apply_theme_pref` / `apply_border_mode` 统一经 `apply_dwm_theme`（沉浸式暗色 + 中性/强调/关描边）并记录；`ui()` 每帧在 `sync_appearance_epoch` 后调 `sync_backdrop_theme`，比对实际 `ctx.theme()` 与记录值，变化才重写 DWM 属性（幂等；未变零调用；材质未生效不介入，由 `refresh_backdrop` 全量应用）。回归：`backdrop_theme_tests::sync_only_when_active_theme_differs_from_applied`、`neutral_border_color_follows_theme_and_off_stops_drawing`。零新增依赖、零协议/设置改动。
 - **内联文件分组宿主虚拟行显示正确图标（2026-12-22 真机反馈「查看更多文件结果图标显示异常」）**：根页内联文件尾巴「查看更多文件结果」与文件搜索失败重试行此前 `icon: None`，渲染层回落 20×20 圆角空方框占位（真机截图红框处）。`inline_items_from_result` 与 `failed_item` 改为下发已在 `ui/fluent.rs` 登记的 Fluent 搜索图标（`IconKind::Glyph` `E721` → `search.png`，随主题 token tint），并补两行图标断言；协议/设置/依赖零改动。
 

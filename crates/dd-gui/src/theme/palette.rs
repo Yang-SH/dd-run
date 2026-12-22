@@ -117,6 +117,12 @@ pub struct Palette {
     pub panel: Color32,
     /// 下沉层：页脚背景（05 `colorNeutralBackground2`；暗色比面板更暗）
     pub panel_2: Color32,
+    /// 面板外框 1px 描边（`DWMWA_BORDER_COLOR`，材质态「中性」档，2026-12-22）：
+    /// 亮 `#d1d1d1`（= 亮色 `border_strong`）；暗 `#333333`——比控件描边
+    /// `border_strong`（暗 `#666666`）低一档亮度。暗色面板底约 `#222528`，
+    /// `#666666` 在近黑底上仍被真机看成「一圈白框」；外框改取 Fluent 暗色
+    /// 轻描边同类的深灰，只留极淡轮廓分隔，不再发白。
+    pub window_border: Color32,
     /// 强边框：面板/按钮描边（05 `colorNeutralStroke1`）
     pub border_strong: Color32,
     /// 弱边框：页脚顶边、键帽/卡片/Toast 描边（05 `colorNeutralStroke2`）
@@ -204,6 +210,7 @@ impl Palette {
         Self {
             panel: rgb(0x29_29_29),
             panel_2: rgb(0x1f_1f_1f),
+            window_border: rgb(0x33_33_33),
             border_strong: rgb(0x66_66_66),
             border: rgb(0x52_52_52),
             text: rgb(0xff_ff_ff),
@@ -242,6 +249,7 @@ impl Palette {
         Self {
             panel: rgb(0xff_ff_ff),
             panel_2: rgb(0xfa_fa_fa),
+            window_border: rgb(0xd1_d1_d1),
             border_strong: rgb(0xd1_d1_d1),
             border: rgb(0xe0_e0_e0),
             text: rgb(0x24_24_24),
@@ -315,6 +323,7 @@ impl Palette {
         p.text_disabled = hc.gray_text;
         p.border = hc.window_text;
         p.border_strong = hc.window_text;
+        p.window_border = hc.window_text;
         p.stroke_accessible = hc.window_text;
         p.accent = hc.highlight;
         p.accent_hover = hc.highlight;

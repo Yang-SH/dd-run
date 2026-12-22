@@ -554,14 +554,16 @@ impl PaletteApp {
     }
 
     /// P4 描边色单点收口（`refresh_backdrop` / `apply_theme_pref` /
-    /// `apply_border_mode` / `sync_backdrop_theme` 同源）：中性 =
-    /// `border_strong`（随主题明暗）；强调色 = 系统强调色（`DwmGetColorizationColor`，
-    /// 取不到回落 `Palette::accent`——跨主题恒色）；关 = `None` 停画。材质未生效
-    /// 时调用方本就不画描边，本函数不判 `backdrop_active`。
+    /// `apply_border_mode` / `sync_backdrop_theme` 同源）：中性 = `window_border`
+    /// （外框专用，暗 `#333333` 弱描边 / 亮 `#d1d1d1`——暗色不再用 `border_strong`
+    /// 的 `#666666`，那在近黑底上仍像白框，2026-12-22 二轮真机反馈）；强调色 =
+    /// 系统强调色（`DwmGetColorizationColor`，取不到回落 `Palette::accent`——
+    /// 跨主题恒色）；关 = `None` 停画。材质未生效时调用方本就不画描边，本函数
+    /// 不判 `backdrop_active`。
     fn border_color(&self, dark: bool) -> Option<egui::Color32> {
         use crate::settings::BorderMode;
         match self.draft.settings.border_mode {
-            BorderMode::Neutral => Some(theme::Palette::of(dark).border_strong),
+            BorderMode::Neutral => Some(theme::Palette::of(dark).window_border),
             BorderMode::Accent => Some(
                 crate::platform::system_accent_color()
                     .unwrap_or_else(|| theme::Palette::of(dark).accent),
@@ -1041,21 +1043,22 @@ mod backdrop_theme_tests {
         assert!(backdrop_theme_needs_sync(true, None, true));
     }
 
-    /// 中性描边色必须随明暗切换（亮色 #D1D1D1 正是真机那圈白框的颜色）；
-    /// 边框模式「关」时恒停画，不随主题变化。
+    /// 中性描边色必须随明暗切换：暗色取外框专用 `window_border` #333333（近黑
+    /// 面板上不再像白框——亮色 #D1D1D1 与暗底 border_strong #666666 都曾被真机
+    /// 反馈为「白框」）；边框模式「关」时恒停画，不随主题变化。
     #[test]
     fn neutral_border_color_follows_theme_and_off_stops_drawing() {
         let mut app = crate::test_support::make_app();
         app.draft.settings.border_mode = BorderMode::Neutral;
         assert_eq!(
             app.border_color(true),
-            Some(egui::Color32::from_rgb(0x66, 0x66, 0x66)),
-            "暗色主题中性描边 = 暗调 border_strong"
+            Some(egui::Color32::from_rgb(0x33, 0x33, 0x33)),
+            "暗色主题中性描边 = window_border 深灰弱描边"
         );
         assert_eq!(
             app.border_color(false),
             Some(egui::Color32::from_rgb(0xD1, 0xD1, 0xD1)),
-            "亮色主题中性描边 = 亮调 border_strong"
+            "亮色主题中性描边 = window_border（= 亮调 border_strong）"
         );
         app.draft.settings.border_mode = BorderMode::None;
         assert_eq!(app.border_color(true), None);
