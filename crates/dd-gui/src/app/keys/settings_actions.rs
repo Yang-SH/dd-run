@@ -429,10 +429,9 @@ impl PaletteApp {
         if self.window.backdrop_active {
             if let Some(hwnd) = self.window.hwnd {
                 let dark = ctx.theme() == egui::Theme::Dark;
-                crate::platform::set_immersive_dark(hwnd, dark);
                 // M2 + P4：描边色随主题切换——与 refresh_backdrop 同一单点收口
                 // `border_color`（中性档随明暗、强调色档跨主题恒色）。
-                crate::platform::set_window_border(hwnd, self.border_color(dark));
+                self.apply_dwm_theme(hwnd, dark);
             }
         }
         self.save_settings_with_feedback();
@@ -549,16 +548,16 @@ impl PaletteApp {
         if self.window.backdrop_active {
             if let Some(hwnd) = self.window.hwnd {
                 let dark = ctx.theme() == egui::Theme::Dark;
-                crate::platform::set_window_border(hwnd, self.border_color(dark));
+                self.apply_dwm_theme(hwnd, dark);
             }
         }
     }
 
     /// P4 描边色单点收口（`refresh_backdrop` / `apply_theme_pref` /
-    /// `apply_border_mode` 同源）：中性 = `border_strong`（随主题明暗）；
-    /// 强调色 = 系统强调色（`DwmGetColorizationColor`，取不到回落
-    /// `Palette::accent`——跨主题恒色）；关 = `None` 停画。材质未生效时调用方
-    /// 本就不画描边，本函数不判 `backdrop_active`。
+    /// `apply_border_mode` / `sync_backdrop_theme` 同源）：中性 =
+    /// `border_strong`（随主题明暗）；强调色 = 系统强调色（`DwmGetColorizationColor`，
+    /// 取不到回落 `Palette::accent`——跨主题恒色）；关 = `None` 停画。材质未生效
+    /// 时调用方本就不画描边，本函数不判 `backdrop_active`。
     fn border_color(&self, dark: bool) -> Option<egui::Color32> {
         use crate::settings::BorderMode;
         match self.draft.settings.border_mode {
@@ -569,6 +568,38 @@ impl PaletteApp {
             ),
             BorderMode::None => None,
         }
+    }
+
+    /// 主题明暗 → DWM 窗口属性的唯一写点（沉浸式暗色染色 + 1px 描边），
+    /// 并记下最近应用值（`window.dwm_dark`）供 `sync_backdrop_theme` 判变。
+    fn apply_dwm_theme(&mut self, hwnd: isize, dark: bool) {
+        crate::platform::set_immersive_dark(hwnd, dark);
+        crate::platform::set_window_border(hwnd, self.border_color(dark));
+        self.window.dwm_dark = Some(dark);
+    }
+
+    /// 运行期主题明暗变化 → 同步 DWM 窗口着色与描边（2026-12-22 真机反馈：
+    /// 「暗色模式，面板有一圈白色的框」）。
+    ///
+    /// 成因：主题 = 跟随系统时，Windows 运行中切到暗色，egui 依新的
+    /// `system_theme` 自动换暗色 Style（面板内容变暗），但
+    /// `DWMWA_USE_IMMERSIVE_DARK_MODE` 与 `DWMWA_BORDER_COLOR` 是 DWM 窗口属性，
+    /// 此前只在首帧 `refresh_backdrop` / 设置页手动切换（`apply_theme_pref`）
+    /// 时写一次 → 描边色停留在旧主题：亮色 `#D1D1D1` 留在暗面板四周即那圈白框。
+    /// 每帧比对 `ctx.theme()` 与上次应用值，变了才重写（幂等；未变零调用）。
+    pub(crate) fn sync_backdrop_theme(&mut self, ctx: &egui::Context) {
+        let dark = ctx.theme() == egui::Theme::Dark;
+        if !backdrop_theme_needs_sync(self.window.backdrop_active, self.window.dwm_dark, dark) {
+            return;
+        }
+        let Some(hwnd) = self.window.hwnd else {
+            return;
+        };
+        log::info!(
+            "[dd-gui] 主题明暗随系统切换：{} → 同步 DWM 着色与描边",
+            if dark { "暗色" } else { "亮色" }
+        );
+        self.apply_dwm_theme(hwnd, dark);
     }
 
     /// 按当前设置应用 DWM 材质（v4.7 D31 + M1–M4 2026-09-13）。成功 → 面板底
@@ -608,6 +639,7 @@ impl PaletteApp {
                 // M1：面板底回实色；M2：材质场景结束 → 停画描边。
                 theme::apply_panel_tint(ctx, None, self.colorization());
                 crate::platform::set_window_border(hwnd, None);
+                self.window.dwm_dark = None;
                 // 倒计时 3 帧：点击帧（旧透明视觉）→ 第 1 个不透明帧绘制并呈现
                 // → 第 2 个不透明帧呈现后清 DWM 材质。全程无透明帧暴露窗口。
                 self.window.backdrop_clear_countdown = 3;
@@ -622,11 +654,10 @@ impl PaletteApp {
         let active = ok;
         if active {
             let dark = ctx.theme() == egui::Theme::Dark;
-            crate::platform::set_immersive_dark(hwnd, dark);
             // M2 + P4：材质生效 → 1px 描边，颜色按边框模式单点收口（中性随
-            // 主题 / 强调色恒色 / 关 = 停画）；主题切换的同步点在 apply_theme_pref
-            // ——材质切换不经该路径。
-            crate::platform::set_window_border(hwnd, self.border_color(dark));
+            // 主题 / 强调色恒色 / 关 = 停画）；同时记下本次明暗，运行期系统主题
+            // 切换由 `sync_backdrop_theme` 按该记录检测并重写（2026-12-22）。
+            self.apply_dwm_theme(hwnd, dark);
             // M1 + P2：面板底浓淡层随主题、材质与不透明度设置（云母/亚克力互
             // 切、不透明度拖动都要刷新面板底——原实现两档同为全透明无需刷新，
             // M1 起语义不同）。
@@ -647,6 +678,7 @@ impl PaletteApp {
                 // 面板底 + 停描边，视觉与 v4.6 一致。
                 theme::apply_panel_tint(ctx, None, self.colorization());
                 crate::platform::set_window_border(hwnd, None);
+                self.window.dwm_dark = None;
             }
         }
     }
@@ -974,6 +1006,60 @@ impl PaletteApp {
         // 重建列表（否则屏幕上会先只剩最早完成的那一个扩展的条目、选中跟着
         // 跳到它，再被整表替换回原位）；Done 时一次性换新（见 finish_aggregation）。
         self.pool.refresh_coalesce = !self.view.stack.root().list.items().is_empty();
+    }
+}
+
+/// 运行期主题明暗同步判定（纯函数，`sync_backdrop_theme` 的决策核）：
+/// 仅当材质生效（有描边/染色可改）且当前明暗与上次写入 DWM 的值不一致时需要重写。
+/// 材质未生效时由 `refresh_backdrop` 全量应用，本路径不介入。
+fn backdrop_theme_needs_sync(backdrop_active: bool, dwm_dark: Option<bool>, dark: bool) -> bool {
+    backdrop_active && dwm_dark != Some(dark)
+}
+
+#[cfg(test)]
+mod backdrop_theme_tests {
+    use super::backdrop_theme_needs_sync;
+    use crate::settings::BorderMode;
+    use eframe::egui;
+
+    /// 2026-12-22 真机反馈「暗色模式，面板有一圈白色的框」回归：
+    /// 材质生效时，实际明暗与最近一次写入 DWM 的明暗不一致就必须重写属性；
+    /// 一致则零调用；材质未生效时不由本路径介入。
+    #[test]
+    fn sync_only_when_active_theme_differs_from_applied() {
+        // 系统亮 → 暗：上次写的是亮色描边 #D1D1D1，必须按暗色重写（否则白框）。
+        assert!(backdrop_theme_needs_sync(true, Some(false), true));
+        // 暗 → 亮：同样要跟随。
+        assert!(backdrop_theme_needs_sync(true, Some(true), false));
+        // 明暗未变：不重复发 DWM 调用（每帧调用零开销）。
+        assert!(!backdrop_theme_needs_sync(true, Some(true), true));
+        assert!(!backdrop_theme_needs_sync(true, Some(false), false));
+        // 材质未生效：无描边/染色可改，交 refresh_backdrop 全量应用。
+        assert!(!backdrop_theme_needs_sync(false, Some(true), false));
+        assert!(!backdrop_theme_needs_sync(false, None, true));
+        // 异常兜底：材质生效但尚无记录 → 补写一次。
+        assert!(backdrop_theme_needs_sync(true, None, true));
+    }
+
+    /// 中性描边色必须随明暗切换（亮色 #D1D1D1 正是真机那圈白框的颜色）；
+    /// 边框模式「关」时恒停画，不随主题变化。
+    #[test]
+    fn neutral_border_color_follows_theme_and_off_stops_drawing() {
+        let mut app = crate::test_support::make_app();
+        app.draft.settings.border_mode = BorderMode::Neutral;
+        assert_eq!(
+            app.border_color(true),
+            Some(egui::Color32::from_rgb(0x66, 0x66, 0x66)),
+            "暗色主题中性描边 = 暗调 border_strong"
+        );
+        assert_eq!(
+            app.border_color(false),
+            Some(egui::Color32::from_rgb(0xD1, 0xD1, 0xD1)),
+            "亮色主题中性描边 = 亮调 border_strong"
+        );
+        app.draft.settings.border_mode = BorderMode::None;
+        assert_eq!(app.border_color(true), None);
+        assert_eq!(app.border_color(false), None);
     }
 }
 

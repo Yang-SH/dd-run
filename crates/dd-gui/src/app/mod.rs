@@ -698,6 +698,11 @@ pub(crate) struct WindowState {
     /// 材质当前是否已成功生效（面板底为浓淡层）。驱动 `clear_color` 与
     /// panel_fill 浓淡注册；失败回退时保持 false，视觉与 v4.6 一致。
     pub(crate) backdrop_active: bool,
+    /// DWM 着色/描边最近一次应用的主题明暗（`set_immersive_dark` +
+    /// `DWMWA_BORDER_COLOR`，见 `apply_dwm_theme`）。`None` = 材质未生效或未应用。
+    /// `sync_backdrop_theme` 每帧比对它，运行期主题明暗变化时重写 DWM 属性
+    /// （2026-12-22：跟随系统主题切换后暗色面板残留亮色白框）。
+    pub(crate) dwm_dark: Option<bool>,
     /// 材质切换防闪倒计时（v4.7 真机反馈）：切到「无材质」时置 3，`ui()` 末尾
     /// 逐帧递减，归零时才向 DWM 清材质——保证清材质发生时窗口已呈现≥2 帧
     /// 不透明面板，消除「一瞬透明」闪烁。
@@ -1029,6 +1034,7 @@ impl PaletteApp {
                 reset_on_show: true,
                 hwnd: None,
                 backdrop_active: false,
+                dwm_dark: None,
                 backdrop_clear_countdown: 0,
                 chrome_applied: false,
                 settings_sized: false,
@@ -1387,6 +1393,10 @@ impl eframe::App for PaletteApp {
         // 尺寸任一变化 → 递增 READY_EPOCH 并作废就绪帧。放在隐藏分支之前，
         // 保证隐藏期变化也能当帧重画（`ready_dirty`）。
         self.sync_appearance_epoch(ui.ctx());
+        // 2026-12-22 真机反馈「暗色模式，面板有一圈白色的框」：主题 = 跟随系统
+        // 时运行期系统切暗，egui 面板自动换暗色 Style，但 DWM 描边/着色只在首帧
+        // 应用过一次 → 描边色停在亮色 #D1D1D1。每帧比对实际明暗，变了才重写。
+        self.sync_backdrop_theme(ui.ctx());
         if !self.window.visible {
             // 真隐藏路径（`DDRUN_LEGACY_HIDE` 回滚 / DWM 不支持 cloak）：窗口是
             // `Visible(false)`，DWM 里没有「就绪帧」可揭开，隐藏帧画了也没人看到。
