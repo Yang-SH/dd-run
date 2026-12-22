@@ -1324,7 +1324,7 @@ impl PaletteApp {
             });
         });
         if open_logs {
-            self.open_logs_dir();
+            self.open_logs_dir(ui.ctx());
         }
         if export_diag {
             self.export_diagnostic();

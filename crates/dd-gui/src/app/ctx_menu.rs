@@ -2,7 +2,6 @@
 
 use crate::app::PaletteApp;
 use crate::platform::reveal_in_folder;
-use crate::platform::run_as_admin;
 use crate::settings::Lang;
 use crate::state::PanelItem;
 use crate::text::default_action_glyph;
@@ -246,10 +245,15 @@ impl PaletteApp {
                 self.window.scroll_follow = false;
                 self.confirm_selected(ctx);
             }
-            CtxAction::RunAsAdmin { path } => match run_as_admin(path) {
-                Ok(()) => log::debug!("[dd-gui] 以管理员身份运行请求已发起：{path}"),
-                Err(e) => self.show_error_toast(self.tr("ctx.admin_fail").replace("{e}", &e)),
-            },
+            CtxAction::RunAsAdmin { path } => {
+                // 2026-12-22：`ShellExecuteW(verb="runas")`（UAC 同意/拒绝期间
+                // 可能阻塞数秒）移交打开工作线程；结果/失败 toast 由
+                // `poll_open_worker` 落地（`ctx.admin_fail`），不再冻住面板。
+                let task = crate::app::open_worker::OpenTask::RunAsAdmin { path: path.clone() };
+                if !self.enqueue_open(ctx, task) {
+                    self.show_open_worker_unavailable(ctx, "ctx.admin_fail");
+                }
+            }
             CtxAction::RevealInFolder { path } => match reveal_in_folder(path) {
                 Ok(()) => log::debug!("[dd-gui] 已在资源管理器中定位：{path}"),
                 Err(e) => self.show_error_toast(self.tr("ctx.locate_fail").replace("{e}", &e)),

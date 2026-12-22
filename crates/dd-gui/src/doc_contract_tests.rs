@@ -116,7 +116,11 @@ fn show_status_state_parsed_but_rendered_as_info() {
             result: None,
             error: None,
         };
-        app.execute_host_request("com.ddrun.doccontract", &msg);
+        app.execute_host_request(
+            &eframe::egui::Context::default(),
+            "com.ddrun.doccontract",
+            &msg,
+        );
         let toast = app
             .overlay
             .toast

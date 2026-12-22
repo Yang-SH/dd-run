@@ -652,10 +652,13 @@ impl PaletteApp {
                     match keyword {
                         Some(kw) => {
                             log::debug!("[dd-gui] 命令热键槽 {slot} 触发：{kw}");
-                            self.run_custom_command(&format!(
-                                "{prefix}{kw}",
-                                prefix = crate::aggregator::CUSTOM_ITEM_PREFIX
-                            ));
+                            self.run_custom_command(
+                                ctx,
+                                &format!(
+                                    "{prefix}{kw}",
+                                    prefix = crate::aggregator::CUSTOM_ITEM_PREFIX
+                                ),
+                            );
                         }
                         None => {
                             log::warn!("[dd-gui] 命令热键槽 {slot} 无绑定（配置已清空），忽略")

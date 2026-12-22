@@ -9,6 +9,7 @@
 
 use crate::app::PaletteApp;
 use dd_host::manifest::logs_dir;
+use eframe::egui;
 
 /// 日志尾部携带的行数上限（§5.3 口径）。
 const LOG_TAIL_LINES: usize = 200;
@@ -16,16 +17,21 @@ const LOG_TAIL_LINES: usize = 200;
 impl PaletteApp {
     /// ②「打开日志目录」（Explorer / 平台文件管理器）。目录尚未创建（从未
     /// 写过日志/panic）时先创建——用户点了按钮却开出一个不存在目录属最差体验。
-    pub(crate) fn open_logs_dir(&mut self) {
+    ///
+    /// 2026-12-22：`ShellExecuteW` 移交 [`crate::app::open_worker`] 常驻工作线程
+    ///（与最近文件/自定义直达同口径），UI 线程不再同步等待；失败由
+    /// `poll_open_worker` 重新唤起面板 + `toast.diag_dir_open_fail`。
+    pub(crate) fn open_logs_dir(&mut self, ctx: &egui::Context) {
         let Some(dir) = logs_dir() else {
             self.show_error_toast(self.tr("toast.diag_dir_missing").to_string());
             return;
         };
         let _ = std::fs::create_dir_all(&dir);
-        let dir_str = dir.display().to_string();
-        if let Err(e) = crate::platform::open_path(&dir_str) {
-            log::warn!("[dd-gui] 打开日志目录失败：{e}");
-            self.show_error_toast(self.tr("toast.diag_dir_open_fail").replace("{e}", &e));
+        let task = crate::app::open_worker::OpenTask::LogsDir {
+            dir: dir.display().to_string(),
+        };
+        if !self.enqueue_open(ctx, task) {
+            self.show_open_worker_unavailable(ctx, "toast.diag_dir_open_fail");
         }
     }
 

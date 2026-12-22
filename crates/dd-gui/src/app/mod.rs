@@ -20,12 +20,12 @@ pub(crate) mod inline_files;
 pub(crate) mod invoke;
 pub(crate) mod keys;
 pub(crate) mod lifecycle;
+/// 2026-12-22：宿主「打开」动作常驻工作线程（ShellExecuteW / 浏览器移出 UI 线程）。
+pub(crate) mod open_worker;
 pub(crate) mod page;
 pub(crate) mod pool;
 /// N11 补缺：最近文件条目图标解析（Shell 文件类型图标后台抽取 + Root 回填）。
 pub(crate) mod recent_icons;
-/// 2026-12-22：最近文件打开常驻工作线程（ShellExecuteW 移出 UI 线程，面板先收起）。
-pub(crate) mod recent_open;
 pub(crate) mod refresh;
 pub(crate) mod toast_state;
 pub(crate) mod update_check;
@@ -443,13 +443,13 @@ pub(crate) struct UiViewState {
     /// 消费 → toast 反馈）。
     pub(crate) clipboard_tx: Option<std::sync::mpsc::Sender<clipboard_worker::ClipboardRequest>>,
     pub(crate) clipboard_rx: Receiver<clipboard_worker::ClipboardOutcome>,
-    /// 2026-12-22：最近文件打开常驻工作线程——请求发送端（线程创建失败时
-    /// `None`，调用方直接提示失败）与结果接收端（`poll_recent_open` 消费 →
-    /// 失败时重新唤起面板 + toast）；`recent_open_pending` = 已入队未回结果数
-    ///（>0 时 `logic()` 预约 30ms 重绘驱动轮询，归零即停）。
-    pub(crate) recent_open_tx: Option<std::sync::mpsc::Sender<recent_open::RecentOpenRequest>>,
-    pub(crate) recent_open_rx: Receiver<recent_open::RecentOpenOutcome>,
-    pub(crate) recent_open_pending: usize,
+    /// 2026-12-22：宿主「打开」动作常驻工作线程——请求发送端（线程创建失败时
+    /// `None`，调用方直接提示失败）与结果接收端（`poll_open_worker` 消费 →
+    /// 失败时重新唤起面板 + 对应 toast）；`open_worker_pending` = 已入队未回结果
+    /// 数（>0 时 `logic()` 预约 30ms 重绘驱动轮询，归零即停）。
+    pub(crate) open_worker_tx: Option<std::sync::mpsc::Sender<open_worker::OpenRequest>>,
+    pub(crate) open_worker_rx: Receiver<open_worker::OpenOutcome>,
+    pub(crate) open_worker_pending: usize,
     /// T9（2026-10-05）：背景图纹理缓存（(路径, mtime) 门控 + 解码失败负缓存，
     /// 见 `ui::backdrop_image::BackdropImageCache`）。
     pub(crate) backdrop_cache: crate::ui::backdrop_image::BackdropImageCache,
@@ -902,8 +902,8 @@ impl PaletteApp {
         let lang_effective = Self::resolve_lang(&settings);
         // R-07：剪贴板常驻工作线程（随 app 生命周期；创建失败降级见模块文档）
         let (clipboard_tx, clipboard_rx) = clipboard_worker::spawn();
-        // 2026-12-22：最近文件打开常驻工作线程（ShellExecuteW 移出 UI 线程）
-        let (recent_open_tx, recent_open_rx) = recent_open::spawn();
+        // 2026-12-22：宿主「打开」动作常驻工作线程（ShellExecuteW / 浏览器移出 UI 线程）
+        let (open_worker_tx, open_worker_rx) = open_worker::spawn();
         // `settings` 值移入 draft 前先取 warm_capacity（LruWarmSet 容量）。
         let warm_capacity = settings.warm_capacity;
         // 2026-12-08 索引范围：`draft` 是结构体字面量，字段间不能插 `let`，
@@ -1066,9 +1066,9 @@ impl PaletteApp {
                 fluent_glyph_cache: HashMap::new(),
                 clipboard_tx,
                 clipboard_rx,
-                recent_open_tx,
-                recent_open_rx,
-                recent_open_pending: 0,
+                open_worker_tx,
+                open_worker_rx,
+                open_worker_pending: 0,
                 backdrop_cache: crate::ui::backdrop_image::BackdropImageCache::new(),
                 lang_effective,
                 // §5.1：启动后由 `load_usage`（bin 入口装配）填充。
@@ -1295,10 +1295,10 @@ impl eframe::App for PaletteApp {
         // N11 补缺：最近文件图标后台结果回填（在途期间由本方法预约 30ms 后
         // 的下一次 logic 轮询，清空即停；隐藏期同样落地）。
         self.poll_recent_icons(ctx);
-        // 2026-12-22：最近文件打开结果（成功静默；失败重新唤起面板 + toast）。
-        // 放在 logic 而非 ui：乐观收起面板后窗口隐藏，ui 早返回，logic 仍会被
-        // request_repaint 驱动。
-        self.poll_recent_open(ctx);
+        // 2026-12-22：宿主「打开」动作结果（成功记日志；失败重新唤起面板 + 对应 toast）。
+        // 放在 logic 而非 ui：最近文件/自定义直达会乐观收起面板，之后 ui 早返回，
+        // 只有 logic 仍会被 request_repaint 驱动。
+        self.poll_open_worker(ctx);
         // 聚合未完成时持续请求重绘以驱动本回调（隐藏窗口下否则可能不产生帧）。
         if self.pool.aggregate_rx.is_some() {
             ctx.request_repaint();
@@ -1436,7 +1436,7 @@ impl eframe::App for PaletteApp {
         self.poll_page();
         self.poll_inline_files(&ctx);
         self.poll_notifications();
-        self.poll_host_requests(); // M4 P2：host/* 副作用（Toast/剪贴板/开 URL）
+        self.poll_host_requests(&ctx); // M4 P2：host/* 副作用（Toast/剪贴板/开 URL）
         self.poll_clipboard_results(); // R-07：剪贴板写入结果 → toast 反馈
         self.poll_fallback(&ctx); // M4 宿主 fallback：兜底模板拉取结果
         self.tick_refresh();
