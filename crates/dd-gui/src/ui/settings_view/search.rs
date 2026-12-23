@@ -121,172 +121,44 @@ impl PaletteApp {
         let mut inline_toggled = false;
         let mut everything_toggled = false;
         draw_settings_card_frame(ui, p, self.window.backdrop_active, |card| {
-            card.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                // 与其他卡卡头图标对齐的 16px 空槽位
-                ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                ui.add_space(12.0);
-                // 右侧开关 40 宽 + 16 间距预算，左列 allocate_ui 锁宽——长英文
-                // 描述在左列范围内换行，不再占满整行把开关顶到右缘叠画
-                // （同语言卡 v4.15 / 按键卡 D42 修法）。
-                let left_w = (ui.available_width() - 40.0 - 16.0).max(160.0);
-                ui.allocate_ui(egui::vec2(left_w, 40.0), |ui| {
-                    ui.vertical(|ui| {
-                        ui.set_min_height(40.0);
-                        ui.label(
-                            egui::RichText::new(crate::text::t(lang, "set.search.apps.name"))
-                                .size(14.0)
-                                .line_height(Some(20.0))
-                                .font(crate::theme::semibold(14.0))
-                                .color(p.text),
-                        );
-                        // D42/K1：行名→描述统一 +2（原 +4，注释「材质卡口径」系错
-                        // 标——材质卡实际为 +2，见方案 §1.2）。
-                        ui.add_space(2.0);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(crate::text::t(lang, "set.search.apps.desc"))
-                                    .size(12.0)
-                                    .line_height(Some(theme::DESC_LINE_H))
-                                    .color(p.text3),
-                            )
-                            .wrap(),
-                        );
-                    });
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    apps_toggled = draw_switch_fn(
-                        ui,
-                        apps_on,
-                        crate::text::t(lang, "set.search.apps.name"),
-                        p,
-                    );
-                });
-            });
-            // ── 行 2：Steam 游戏（2026-10-07，排版同行 1——同 16px 槽位 +
-            // 12px 间距缩进保证两行文本与开关纵向对齐）──
+            apps_toggled = Self::draw_behavior_toggle_row(
+                card,
+                lang,
+                p,
+                "set.search.apps.name",
+                "set.search.apps.desc",
+                apps_on,
+            );
+            // 行 2：Steam 游戏（同 16px 槽位 + 12px 间距缩进保证两行文本与开关纵向对齐）
             card.add_space(12.0);
-            card.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                ui.add_space(12.0);
-                let left_w = (ui.available_width() - 40.0 - 16.0).max(160.0);
-                ui.allocate_ui(egui::vec2(left_w, 40.0), |ui| {
-                    ui.vertical(|ui| {
-                        ui.set_min_height(40.0);
-                        ui.label(
-                            egui::RichText::new(crate::text::t(lang, "set.search.steam.name"))
-                                .size(14.0)
-                                .line_height(Some(20.0))
-                                .font(crate::theme::semibold(14.0))
-                                .color(p.text),
-                        );
-                        ui.add_space(2.0);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(crate::text::t(lang, "set.search.steam.desc"))
-                                    .size(12.0)
-                                    .line_height(Some(theme::DESC_LINE_H))
-                                    .color(p.text3),
-                            )
-                            .wrap(),
-                        );
-                    });
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    steam_toggled = draw_switch_fn(
-                        ui,
-                        steam_on,
-                        crate::text::t(lang, "set.search.steam.name"),
-                        p,
-                    );
-                });
-            });
-            // ── 行 3：根页内联文件搜索（2026-12-03）──
+            steam_toggled = Self::draw_behavior_toggle_row(
+                card,
+                lang,
+                p,
+                "set.search.steam.name",
+                "set.search.steam.desc",
+                steam_on,
+            );
+            // 行 3：根页内联文件搜索（2026-12-03）
             card.add_space(12.0);
-            card.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                ui.add_space(12.0);
-                let left_w = (ui.available_width() - 40.0 - 16.0).max(160.0);
-                ui.allocate_ui(egui::vec2(left_w, 40.0), |ui| {
-                    ui.vertical(|ui| {
-                        ui.set_min_height(40.0);
-                        ui.label(
-                            egui::RichText::new(crate::text::t(
-                                lang,
-                                "set.search.inline_files.name",
-                            ))
-                            .size(14.0)
-                            .line_height(Some(20.0))
-                            .font(crate::theme::semibold(14.0))
-                            .color(p.text),
-                        );
-                        ui.add_space(2.0);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(crate::text::t(
-                                    lang,
-                                    "set.search.inline_files.desc",
-                                ))
-                                .size(12.0)
-                                .line_height(Some(theme::DESC_LINE_H))
-                                .color(p.text3),
-                            )
-                            .wrap(),
-                        );
-                    });
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    inline_toggled = draw_switch_fn(
-                        ui,
-                        inline_on,
-                        crate::text::t(lang, "set.search.inline_files.name"),
-                        p,
-                    );
-                });
-            });
-            // ── 行 4：文件搜索后端（Everything / 内置索引，2026-12-07）──
+            inline_toggled = Self::draw_behavior_toggle_row(
+                card,
+                lang,
+                p,
+                "set.search.inline_files.name",
+                "set.search.inline_files.desc",
+                inline_on,
+            );
+            // 行 4：文件搜索后端（Everything / 内置索引，2026-12-07）
             card.add_space(12.0);
-            card.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                ui.add_space(12.0);
-                let left_w = (ui.available_width() - 40.0 - 16.0).max(160.0);
-                ui.allocate_ui(egui::vec2(left_w, 40.0), |ui| {
-                    ui.vertical(|ui| {
-                        ui.set_min_height(40.0);
-                        ui.label(
-                            egui::RichText::new(crate::text::t(lang, "set.search.everything.name"))
-                                .size(14.0)
-                                .line_height(Some(20.0))
-                                .font(crate::theme::semibold(14.0))
-                                .color(p.text),
-                        );
-                        ui.add_space(2.0);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(crate::text::t(
-                                    lang,
-                                    "set.search.everything.desc",
-                                ))
-                                .size(12.0)
-                                .line_height(Some(theme::DESC_LINE_H))
-                                .color(p.text3),
-                            )
-                            .wrap(),
-                        );
-                    });
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    everything_toggled = draw_switch_fn(
-                        ui,
-                        everything_on,
-                        crate::text::t(lang, "set.search.everything.name"),
-                        p,
-                    );
-                });
-            });
+            everything_toggled = Self::draw_behavior_toggle_row(
+                card,
+                lang,
+                p,
+                "set.search.everything.name",
+                "set.search.everything.desc",
+                everything_on,
+            );
         });
         if apps_toggled {
             self.apply_search_apps(ui.ctx(), !apps_on);
@@ -300,6 +172,50 @@ impl PaletteApp {
         if everything_toggled {
             self.apply_file_search_use_everything(ui.ctx(), !everything_on);
         }
+    }
+
+    /// 搜索行为卡的单行开关（1-D：四条同构行合并，保持原排版逐像素一致）。
+    fn draw_behavior_toggle_row(
+        card: &mut egui::Ui,
+        lang: crate::settings::Lang,
+        p: &theme::Palette,
+        name_key: &'static str,
+        desc_key: &'static str,
+        on: bool,
+    ) -> bool {
+        let mut toggled = false;
+        card.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+            ui.add_space(12.0);
+            let left_w = (ui.available_width() - 40.0 - 16.0).max(160.0);
+            ui.allocate_ui(egui::vec2(left_w, 40.0), |ui| {
+                ui.vertical(|ui| {
+                    ui.set_min_height(40.0);
+                    ui.label(
+                        egui::RichText::new(crate::text::t(lang, name_key))
+                            .size(14.0)
+                            .line_height(Some(20.0))
+                            .font(crate::theme::semibold(14.0))
+                            .color(p.text),
+                    );
+                    ui.add_space(2.0);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(crate::text::t(lang, desc_key))
+                                .size(12.0)
+                                .line_height(Some(theme::DESC_LINE_H))
+                                .color(p.text3),
+                        )
+                        .wrap(),
+                    );
+                });
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                toggled = draw_switch_fn(ui, on, crate::text::t(lang, name_key), p);
+            });
+        });
+        toggled
     }
 
     /// 搜索栏：「索引范围」卡（2026-12-08）。三个预设档选择即生效；Custom 只
@@ -623,222 +539,35 @@ impl PaletteApp {
             .collect();
         let enabled: Vec<crate::settings::SearchEngine> =
             self.draft.settings.search_engines.clone();
+        let text = EngineCardText {
+            name: self.tr("set.search.name"),
+            desc: self.tr("set.search.desc"),
+            delete: self.tr("set.search.delete"),
+            none: self.tr("set.search.none"),
+            add_engine: self.tr("set.search.add_engine"),
+            presets_done: self.tr("set.search.presets_done"),
+            pick: self.tr("set.search.pick"),
+            add: self.tr("set.search.add"),
+            url_hint: self.tr("set.search.url_hint"),
+        };
+        let add_err = self.draft.engine_add_err.clone();
         let mut remove_name: Option<String> = None;
         let mut preset_picked: Option<String> = None;
         let mut add_custom_url: Option<String> = None;
 
         draw_settings_card_frame(ui, p, self.window.backdrop_active, |card| {
-            card.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                let (icon_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-                ui.painter().text(
-                    icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
-                    egui::Align2::CENTER_CENTER,
-                    '\u{E721}',
-                    egui::FontId::proportional(CARD_ICON),
-                    p.text2,
-                );
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    ui.set_min_height(36.0);
-                    ui.label(
-                        crate::theme::semibold_title(self.tr("set.search.name"), 14.0)
-                            .color(p.text),
-                    );
-                    ui.add_space(2.0);
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(self.tr("set.search.desc"))
-                                .size(12.0)
-                                .line_height(Some(theme::DESC_LINE_H))
-                                .color(p.text3),
-                        )
-                        .wrap(),
-                    );
-                });
-            });
+            draw_engine_header_list(card, p, &enabled, &text, &mut remove_name);
             card.add_space(8.0);
-            // ── 已启用引擎列表：名称 + 模板截断 + 删除（v4.9：名称 14 / 模板 12、
-            // 行高 32；删除 = Fluent 小按钮）──
-            // B6②：行级 hover 底 + 模板全文 tooltip（截断时）。行矩形先分配
-            // （hover 底画在文字下层），内容经 child Ui 定位——与列表行
-            // allocate-first 同一惯用法。
-            for e in &enabled {
-                let (row_rect, _row_resp) = card.allocate_exact_size(
-                    egui::vec2(card.available_width(), 32.0),
-                    egui::Sense::hover(),
-                );
-                // B7 修订：几何判定 + control_hover（亮色 row_hover 与卡底不可辨）
-                let hovered_now = crate::ui::focus::hover_ok(card, row_rect);
-                if hovered_now {
-                    card.painter().rect_filled(
-                        row_rect,
-                        egui::CornerRadius::same(4),
-                        p.control_hover,
-                    );
-                }
-                let mut row_ui = card.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(row_rect)
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
-                row_ui.spacing_mut().item_spacing.x = 0.0;
-                row_ui.add_space(CARD_ICON + 12.0);
-                row_ui.label(egui::RichText::new(&e.name).size(14.0).color(p.text));
-                row_ui.add_space(12.0);
-                // 删除按钮贴右：先按 fluent_button_small 同口径预算按钮宽
-                // （文字 + 左右 8 padding，下限 = 高 24 + 8），模板占剩余宽截断。
-                let del_label = self.tr("set.search.delete");
-                let font12 = egui::FontId::proportional(12.0);
-                let btn_w = (text_width(&row_ui, del_label, font12) + 16.0).max(32.0);
-                let font_mono = egui::FontId::monospace(12.0);
-                let tmpl_avail = (row_ui.available_width() - btn_w - 12.0).max(1.0);
-                let template_truncated = text_width(&row_ui, &e.template, font_mono) > tmpl_avail;
-                let template_resp = row_ui.add_sized(
-                    egui::vec2(tmpl_avail, 16.0),
-                    egui::Label::new(
-                        egui::RichText::new(&e.template)
-                            .size(12.0)
-                            .line_height(Some(16.0))
-                            .color(p.text3)
-                            .monospace(),
-                    )
-                    .truncate()
-                    // A-12：截断文本可 Tab 聚焦，聚焦时同样显示完整模板。
-                    .sense(egui::Sense::focusable_noninteractive()),
-                );
-                row_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(4.0);
-                    if fluent_button_small(ui, del_label, p) {
-                        remove_name = Some(e.name.clone());
-                    }
-                });
-                // tooltip 同样转几何判定（on_hover_text 依赖的 hovered() 链路失效）
-                if template_truncated && (hovered_now || template_resp.has_focus()) {
-                    template_resp.show_tooltip_text(e.template.clone());
-                }
-            }
-            if enabled.is_empty() {
-                card.horizontal(|ui| {
-                    ui.add_space(CARD_ICON + 12.0);
-                    ui.label(
-                        egui::RichText::new(self.tr("set.search.none"))
-                            .size(12.0)
-                            .line_height(Some(16.0))
-                            .color(p.text3),
-                    );
-                });
-            }
+            draw_engine_preset_row(card, p, &addable, &text, &mut preset_picked);
             card.add_space(8.0);
-            // ── 添加预设引擎：下拉框（v4.9 宽 260——旧 180×~18 过窄过矮；
-            // v4.15 起用自绘 draw_fluent_dropdown 与语言下拉同款；D42 起高随
-            // 控件 compact 档 28。宽维持 260 不接 K3 规则：预设名为短名（最长
-            // DuckDuckGo），接规则会收窄到 180、背离 v4.9 加宽初衷；260 =
-            // 规则上限，规格不冲突）──
-            card.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.add_space(CARD_ICON + 12.0);
-                ui.set_min_height(CONTROL_H);
-                ui.label(
-                    egui::RichText::new(self.tr("set.search.add_engine"))
-                        .size(14.0)
-                        .color(p.text2),
-                );
-                ui.add_space(12.0);
-                ui.spacing_mut().interact_size.y = CONTROL_H; // Fluent 控件高（D42 compact 档）
-                                                              // v4.15 二轮反馈：搜索引擎下拉与语言下拉统一 Fluent 2 控件
-                                                              // 口径（替换 egui ComboBox）。labels[0] = 占位文案（「选择预
-                                                              // 设引擎...」/「已全部添加」），预设名从 idx=1 起，拾取偏移 -1。
-                let (dd_labels, dd_enabled): (Vec<&str>, bool) = if addable.is_empty() {
-                    (vec![self.tr("set.search.presets_done")], false)
-                } else {
-                    let mut v = vec![self.tr("set.search.pick")];
-                    v.extend(addable.iter().map(|pr| pr.name.as_str()));
-                    (v, true)
-                };
-                if let Some(idx) = draw_fluent_dropdown(ui, 0, &dd_labels, 260.0, p, dd_enabled) {
-                    if idx > 0 {
-                        preset_picked = Some(addable[idx - 1].name.clone());
-                    }
-                }
-            });
-            card.add_space(8.0);
-            // ── 添加自定义引擎：单 URL 输入框（v4.15 三轮反馈：旧 egui 原生
-            // TextEdit 样式与整体 Fluent 风格不一致，且控件实际高度与 32px
-            // 「添加」按钮基线错位（不在一条线上））。改为自绘 Fluent TextBox：
-            // card 底 / 1px border-strong / 圆角 4 / 高 32 + frameless TextEdit
-            // 内嵌 + 文字垂直居中；聚焦 = 底边 2px accent 下划线（WinUI 文本框
-            // 聚焦口径）。「添加」为标准 32px fluent_button，同线对齐。──
-            card.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.add_space(CARD_ICON + 12.0);
-                let add_label = self.tr("set.search.add");
-                let url_hint = self.tr("set.search.url_hint");
-                let btn_w = fluent_button_width(ui, add_label, CONTROL_H);
-                let url_w = (ui.available_width() - btn_w - 8.0).max(160.0);
-                // 外框几何完全自管（allocate 精确 32 高），与按钮同高同线
-                let (box_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(url_w, CONTROL_H), egui::Sense::hover());
-                let url_edit_id = egui::Id::new("dd-engine-url");
-                let url_focused = ui.ctx().memory(|m| m.has_focus(url_edit_id));
-                let radius = egui::CornerRadius::same(4);
-                // 背景与描边先画（TextEdit 文字绘制在其上层）。
-                // S-15：默认底 `panel`、hover `row_hover`（与 draw_fluent_textbox 同源）。
-                let url_hovered = crate::ui::focus::hover_ok(ui, box_rect);
-                ui.painter().rect_filled(
-                    box_rect,
-                    radius,
-                    if url_hovered { p.row_hover } else { p.panel },
-                );
-                ui.painter().rect_stroke(
-                    box_rect,
-                    radius,
-                    egui::Stroke::new(1.0, p.border_strong),
-                    egui::StrokeKind::Inside,
-                );
-                if url_focused {
-                    // Fluent 聚焦态：底边 2px accent 下划线（内缩 1px 避让描边）。
-                    // B2：线状小元素走 accent_stroke。
-                    ui.painter().rect_filled(
-                        egui::Rect::from_min_max(
-                            egui::pos2(box_rect.left() + 1.0, box_rect.bottom() - 3.0),
-                            egui::pos2(box_rect.right() - 1.0, box_rect.bottom() - 1.0),
-                        ),
-                        egui::CornerRadius::same(1),
-                        p.accent_stroke,
-                    );
-                }
-                // frameless TextEdit 内嵌于自绘外框（egui 0.36 `.frame()` 传入
-                // 即完全接管样式，不再注入 visuals 边框；margin 烘进 Frame）
-                ui.put(
-                    box_rect,
-                    egui::TextEdit::singleline(&mut self.draft.engine_url_buf)
-                        .id(url_edit_id)
-                        .desired_width(url_w - 24.0)
-                        .font(egui::FontId::proportional(CONTROL_FONT_PT))
-                        .text_color(p.text)
-                        .vertical_align(egui::Align::Center)
-                        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)))
-                        .hint_text(egui::RichText::new(url_hint).color(p.text4)),
-                );
-                if fluent_button(ui, add_label, p) {
-                    add_custom_url = Some(self.draft.engine_url_buf.clone());
-                }
-            });
-            if let Some(err) = &self.draft.engine_add_err {
-                card.horizontal(|ui| {
-                    ui.add_space(CARD_ICON + 12.0);
-                    // B6①：报错文案走 Palette::danger（原裸色值 #C42B1C 违反
-                    // 「绘制层不写裸色值」契约且不适配亮色主题）。
-                    ui.label(
-                        egui::RichText::new(err.clone())
-                            .size(12.0)
-                            .line_height(Some(16.0))
-                            .color(p.danger_text),
-                    );
-                });
-            }
+            draw_engine_custom_row(
+                card,
+                p,
+                &mut self.draft.engine_url_buf,
+                add_err.as_deref(),
+                &text,
+                &mut add_custom_url,
+            );
         });
 
         // ── 闭包外应用交互结果 ──
@@ -889,6 +618,242 @@ impl PaletteApp {
                 }
             }
         }
+    }
+}
+
+/// 搜索引擎卡文案（1-D：闭包外取好，避免与 `self.draft` 可变借用冲突）。
+struct EngineCardText {
+    name: &'static str,
+    desc: &'static str,
+    delete: &'static str,
+    none: &'static str,
+    add_engine: &'static str,
+    presets_done: &'static str,
+    pick: &'static str,
+    add: &'static str,
+    url_hint: &'static str,
+}
+
+/// 搜索引擎卡头部 + 已启用列表（1-D：自 draw_search_engine_card 拆出）。
+fn draw_engine_header_list(
+    card: &mut egui::Ui,
+    p: &theme::Palette,
+    enabled: &[crate::settings::SearchEngine],
+    text: &EngineCardText,
+    remove_name: &mut Option<String>,
+) {
+    card.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let (icon_rect, _) =
+            ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
+        ui.painter().text(
+            icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
+            egui::Align2::CENTER_CENTER,
+            '\u{E721}',
+            egui::FontId::proportional(CARD_ICON),
+            p.text2,
+        );
+        ui.add_space(12.0);
+        ui.vertical(|ui| {
+            ui.set_min_height(36.0);
+            ui.label(crate::theme::semibold_title(text.name, 14.0).color(p.text));
+            ui.add_space(2.0);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(text.desc)
+                        .size(12.0)
+                        .line_height(Some(theme::DESC_LINE_H))
+                        .color(p.text3),
+                )
+                .wrap(),
+            );
+        });
+    });
+    card.add_space(8.0);
+    // ── 已启用引擎列表：名称 + 模板截断 + 删除（v4.9：名称 14 / 模板 12、
+    // 行高 32；删除 = Fluent 小按钮）──
+    // B6②：行级 hover 底 + 模板全文 tooltip（截断时）。行矩形先分配
+    // （hover 底画在文字下层），内容经 child Ui 定位——与列表行
+    // allocate-first 同一惯用法。
+    for e in enabled {
+        let (row_rect, _row_resp) = card.allocate_exact_size(
+            egui::vec2(card.available_width(), 32.0),
+            egui::Sense::hover(),
+        );
+        // B7 修订：几何判定 + control_hover（亮色 row_hover 与卡底不可辨）
+        let hovered_now = crate::ui::focus::hover_ok(card, row_rect);
+        if hovered_now {
+            card.painter()
+                .rect_filled(row_rect, egui::CornerRadius::same(4), p.control_hover);
+        }
+        let mut row_ui = card.new_child(
+            egui::UiBuilder::new()
+                .max_rect(row_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        row_ui.spacing_mut().item_spacing.x = 0.0;
+        row_ui.add_space(CARD_ICON + 12.0);
+        row_ui.label(egui::RichText::new(&e.name).size(14.0).color(p.text));
+        row_ui.add_space(12.0);
+        // 删除按钮贴右：先按 fluent_button_small 同口径预算按钮宽
+        // （文字 + 左右 8 padding，下限 = 高 24 + 8），模板占剩余宽截断。
+        let del_label = text.delete;
+        let font12 = egui::FontId::proportional(12.0);
+        let btn_w = (text_width(&row_ui, del_label, font12) + 16.0).max(32.0);
+        let font_mono = egui::FontId::monospace(12.0);
+        let tmpl_avail = (row_ui.available_width() - btn_w - 12.0).max(1.0);
+        let template_truncated = text_width(&row_ui, &e.template, font_mono) > tmpl_avail;
+        let template_resp = row_ui.add_sized(
+            egui::vec2(tmpl_avail, 16.0),
+            egui::Label::new(
+                egui::RichText::new(&e.template)
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.text3)
+                    .monospace(),
+            )
+            .truncate()
+            // A-12：截断文本可 Tab 聚焦，聚焦时同样显示完整模板。
+            .sense(egui::Sense::focusable_noninteractive()),
+        );
+        row_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(4.0);
+            if fluent_button_small(ui, del_label, p) {
+                *remove_name = Some(e.name.clone());
+            }
+        });
+        // tooltip 同样转几何判定（on_hover_text 依赖的 hovered() 链路失效）
+        if template_truncated && (hovered_now || template_resp.has_focus()) {
+            template_resp.show_tooltip_text(e.template.clone());
+        }
+    }
+    if enabled.is_empty() {
+        card.horizontal(|ui| {
+            ui.add_space(CARD_ICON + 12.0);
+            ui.label(
+                egui::RichText::new(text.none)
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.text3),
+            );
+        });
+    }
+}
+
+/// 搜索引擎卡：添加预设行（1-D 拆出）。
+fn draw_engine_preset_row(
+    card: &mut egui::Ui,
+    p: &theme::Palette,
+    addable: &[crate::settings::SearchEngine],
+    text: &EngineCardText,
+    preset_picked: &mut Option<String>,
+) {
+    card.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(CARD_ICON + 12.0);
+        ui.set_min_height(CONTROL_H);
+        ui.label(
+            egui::RichText::new(text.add_engine)
+                .size(14.0)
+                .color(p.text2),
+        );
+        ui.add_space(12.0);
+        ui.spacing_mut().interact_size.y = CONTROL_H; // Fluent 控件高（D42 compact 档）
+                                                      // v4.15 二轮反馈：搜索引擎下拉与语言下拉统一 Fluent 2 控件
+                                                      // 口径（替换 egui ComboBox）。labels[0] = 占位文案（「选择预
+                                                      // 设引擎...」/「已全部添加」），预设名从 idx=1 起，拾取偏移 -1。
+        let (dd_labels, dd_enabled): (Vec<&str>, bool) = if addable.is_empty() {
+            (vec![text.presets_done], false)
+        } else {
+            let mut v = vec![text.pick];
+            v.extend(addable.iter().map(|pr| pr.name.as_str()));
+            (v, true)
+        };
+        if let Some(idx) = draw_fluent_dropdown(ui, 0, &dd_labels, 260.0, p, dd_enabled) {
+            if idx > 0 {
+                *preset_picked = Some(addable[idx - 1].name.clone());
+            }
+        }
+    });
+}
+
+/// 搜索引擎卡：自定义 URL 输入 + 添加 + 错误行（1-D 拆出）。
+fn draw_engine_custom_row(
+    card: &mut egui::Ui,
+    p: &theme::Palette,
+    url_buf: &mut String,
+    add_err: Option<&str>,
+    text: &EngineCardText,
+    add_custom_url: &mut Option<String>,
+) {
+    card.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.add_space(CARD_ICON + 12.0);
+        let add_label = text.add;
+        let url_hint = text.url_hint;
+        let btn_w = fluent_button_width(ui, add_label, CONTROL_H);
+        let url_w = (ui.available_width() - btn_w - 8.0).max(160.0);
+        // 外框几何完全自管（allocate 精确 32 高），与按钮同高同线
+        let (box_rect, _) =
+            ui.allocate_exact_size(egui::vec2(url_w, CONTROL_H), egui::Sense::hover());
+        let url_edit_id = egui::Id::new("dd-engine-url");
+        let url_focused = ui.ctx().memory(|m| m.has_focus(url_edit_id));
+        let radius = egui::CornerRadius::same(4);
+        // 背景与描边先画（TextEdit 文字绘制在其上层）。
+        // S-15：默认底 `panel`、hover `row_hover`（与 draw_fluent_textbox 同源）。
+        let url_hovered = crate::ui::focus::hover_ok(ui, box_rect);
+        ui.painter().rect_filled(
+            box_rect,
+            radius,
+            if url_hovered { p.row_hover } else { p.panel },
+        );
+        ui.painter().rect_stroke(
+            box_rect,
+            radius,
+            egui::Stroke::new(1.0, p.border_strong),
+            egui::StrokeKind::Inside,
+        );
+        if url_focused {
+            // Fluent 聚焦态：底边 2px accent 下划线（内缩 1px 避让描边）。
+            // B2：线状小元素走 accent_stroke。
+            ui.painter().rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(box_rect.left() + 1.0, box_rect.bottom() - 3.0),
+                    egui::pos2(box_rect.right() - 1.0, box_rect.bottom() - 1.0),
+                ),
+                egui::CornerRadius::same(1),
+                p.accent_stroke,
+            );
+        }
+        // frameless TextEdit 内嵌于自绘外框（egui 0.36 `.frame()` 传入
+        // 即完全接管样式，不再注入 visuals 边框；margin 烘进 Frame）
+        ui.put(
+            box_rect,
+            egui::TextEdit::singleline(url_buf)
+                .id(url_edit_id)
+                .desired_width(url_w - 24.0)
+                .font(egui::FontId::proportional(CONTROL_FONT_PT))
+                .text_color(p.text)
+                .vertical_align(egui::Align::Center)
+                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 0)))
+                .hint_text(egui::RichText::new(url_hint).color(p.text4)),
+        );
+        if fluent_button(ui, add_label, p) {
+            *add_custom_url = Some(url_buf.clone());
+        }
+    });
+    if let Some(err) = add_err {
+        card.horizontal(|ui| {
+            ui.add_space(CARD_ICON + 12.0);
+            // B6①：报错文案走 Palette::danger（原裸色值 #C42B1C 违反
+            // 「绘制层不写裸色值」契约且不适配亮色主题）。
+            ui.label(
+                egui::RichText::new(err)
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.danger_text),
+            );
+        });
     }
 }
 

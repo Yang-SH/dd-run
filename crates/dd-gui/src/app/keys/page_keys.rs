@@ -174,11 +174,11 @@ impl PaletteApp {
             (event_frame, preedit_active, ended)
         });
         if compose_ended {
-            self.ime_composing = false;
+            self.view.ime_composing = false;
         } else if preedit_active {
-            self.ime_composing = true;
+            self.view.ime_composing = true;
         }
-        self.ime_composing || ime_event_frame
+        self.view.ime_composing || ime_event_frame
     }
 
     /// 确认对话框活跃时：Enter=确认、Esc=取消，其余键不穿透到列表。

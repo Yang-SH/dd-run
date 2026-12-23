@@ -489,6 +489,10 @@ pub(crate) struct UiViewState {
     /// 用户手输或隐藏即失效）。Ctrl+↑ = 更旧（i+1）、Ctrl+↓ = 更新（i-1，
     /// 越过最新回空框）。
     pub(crate) history_nav: Option<usize>,
+    /// A-06：上次系统 HC 轮询的 egui 时间（秒）；1Hz 节流（1-C：原 PaletteApp 散字段）。
+    pub(crate) hc_poll_at: f64,
+    /// P2-4/N14：IME 是否处于组词态（跨帧，见 `handle_keys` 的归并逻辑）。
+    pub(crate) ime_composing: bool,
 }
 
 /// C1 拆片⑤（dd-run-改进分析.md §3.1）：扩展池——聚合通道与进行态、保活客户端、
@@ -770,12 +774,6 @@ pub struct PaletteApp {
     pub(crate) pool: ExtPool,
     /// 窗口状态（可见性 / 焦点 / 托盘 / 材质 / 尺寸记忆）。
     pub(crate) window: WindowState,
-    /// A-06：上次系统 HC 轮询的 egui 时间（秒）；1Hz 节流。
-    pub(crate) hc_poll_at: f64,
-    /// P2-4/N14：IME 是否处于**组词态**（跨帧）。egui 只给 `Ime` 事件、不给状态，
-    /// 故由 `handle_keys` 每帧归并 Preedit/Commit 维护；`Ctrl+数字` 等「组词中按
-    /// 修饰键」的帧里没有任何 Ime 事件，必须靠这个状态而不是单帧事件来守卫。
-    pub(crate) ime_composing: bool,
 }
 
 /// `DDRUN_LEGACY_HIDE` → 运行时回滚到旧 `Visible` 显隐路径（方案 §11）。
@@ -909,185 +907,231 @@ impl PaletteApp {
         let (clipboard_tx, clipboard_rx) = clipboard_worker::spawn();
         // 2026-12-22：宿主「打开」动作常驻工作线程（ShellExecuteW / 浏览器移出 UI 线程）
         let (open_worker_tx, open_worker_rx) = open_worker::spawn();
-        // `settings` 值移入 draft 前先取 warm_capacity（LruWarmSet 容量）。
-        let warm_capacity = settings.warm_capacity;
-        // 2026-12-08 索引范围：`draft` 是结构体字面量，字段间不能插 `let`，
-        // 待应用值与输入缓冲必须在 `Self {` 之前算好。
-        let index_scope_ui = settings.index_scope;
-        let index_roots_buf = settings.index_roots.join("; ");
+        let warm_capacity = settings.warm_capacity as usize;
         Self {
-            hotkeys: HotkeyState {
-                hotkey,
-                hotkey_pending: None,
-                hotkey_confirm: None,
-                hotkey_seq: 0,
-                hotkey_apply_failed: false,
-                hotkey_capturing: false,
-                capture_hook: None,
-                capture_rx: None,
-                capture_started: None,
-                capture_failed: false,
-                hotkey_unregistered: false,
-                // N17：命令热键槽（generation 发号器 / 捕获目标 / 对话框缓冲）。
-                slots_generation: 0,
-                capture_target: CaptureTarget::Slot0,
-                command_slot_keyword: String::new(),
-                command_slot_err: None,
-                capture_focus_return: None,
-                capture_focus_init: false,
-                focus_restore: None,
-            },
-            draft: SettingsDraft {
-                settings_save_warned: false,
-                exts_dirty: false,
-                settings,
-                engines_dirty: false,
-                lang_dirty: false,
-                engine_url_buf: String::new(),
-                engine_add_err: None,
-                index_scope_ui,
-                index_roots_buf,
-                index_roots_err: None,
-                custom_title_buf: String::new(),
-                custom_keyword_buf: String::new(),
-                custom_target_buf: String::new(),
-                custom_kind_idx: 0,
-                custom_add_err: None,
-                apps_cfg_open: false,
-                apps_blocklist_buf: String::new(),
-                settings_import_armed: None,
-                backup_restore_armed: None,
-                // N18：片段添加表单缓冲（初始空）。
-                snippet_name_buf: String::new(),
-                snippet_keyword_buf: String::new(),
-                snippet_text_buf: String::new(),
-                snippet_err: None,
-                bg_path_buf: String::new(),
-                bg_err: None,
-                settings_category: SettingsCategory::default(),
-            },
-            pool: ExtPool {
-                overflow_warned: HashSet::new(),
-                recent_cache: None,
-                recent_icons: recent_icons::RecentIconResolver::new(),
-                aggregate_rx: Some(aggregate_rx),
-                aggregating: true,
-                aggregation_started_at: None,
-                aggregation_completed_at: None,
-                arrived: Vec::new(),
-                refresh_coalesce: false,
-                sources: Vec::new(),
-                processes: Vec::new(),
-                exts: Vec::new(),
-                inproc_specs: HashMap::new(),
-                trust: HashMap::new(),
-                ledger_state: dd_host::trust::LedgerState::Missing,
-                skipped_manifests: Vec::new(),
-                pending_notified: false,
-                lru: LruWarmSet::new(warm_capacity as usize),
-                cold,
-                inflight: HashSet::new(),
-                last_command_id: None,
-                invoke_rx: None,
-                page_rx: None,
-                last_invoke: None,
-                crash_guards: HashMap::new(),
-                fallback_store: crate::fallback::FallbackStore::new(),
-                fallback_rx: None,
-                cache,
-                // §5.1：默认空表；bin 入口 `load_usage` 从 usage.json 装载。
-                usage: crate::usage::Usage::default(),
-                inline_files: InlineFileState::default(),
-                deferred_page: None,
-            },
-            window: WindowState {
-                tray_events,
-                tray_click_flag,
-                last_focus_loss_hide: None,
-                paint_hide_frame: false,
-                show_cloak_pending: false,
-                show_cloak_painted_frames: 0,
-                show_cloak_since: Instant::now(),
-                cloak_supported: true, // 首帧实际调用后按结果改写（失败即回退 Visible 路径）
-                legacy_hide: legacy_hide_from_env(),
-                stay_visible: stay_visible_from_env(),
-                cloaked: false, // 创建时未 cloak；首帧手动 cloak(on) 后再显形
-                shown_once: false,
-                cloak_readback_ok: true,
-                cloak_check_at: None,
-                ready_frame: None,
-                ready_dirty: false,
-                fast,
-                appearance_fp: 0,
-                keep_state_on_next_show: false,
-                foreground_before_show: None,
-                visible: false,
-                want_focus: true,
-                ever_focused: false,
-                last_hovered_index: None,
-                last_pointer_pos: None,
-                scroll_follow: true, // 键盘是主输入：初始允许滚动跟随
-                keyboard_nav_visible: false,
-                keyboard_leading: false,
-                settings_focus_pending: false,
-                scroll_reset_instant: false,
-                reset_on_show: true,
-                hwnd: None,
-                backdrop_active: false,
-                dwm_dark: None,
-                backdrop_clear_countdown: 0,
-                chrome_applied: false,
-                settings_sized: false,
-                native_resize: false,
-                native_resize_since: None,
-                hide_pending: false,
-                panel_open,
-                drag_candidate: None,
-                mouse_hide: None,
-                shown_size: None,
-                last_work_area: None,
-                resize_pending_since: None,
-            },
-            overlay: OverlayState {
-                toast: None,
-                toast_exit: None,
-                toast_queue: std::collections::VecDeque::new(),
-                confirm: None,
-                confirm_exit: None,
-                ctx_menu: None,
-                ctx_menu_exit: None,
-                want_ctx_menu_for_selected: false,
-                ctx_row_rects: Vec::new(),
-            },
-            view: UiViewState {
-                stack: PageStack::new(PageState::root(Vec::new())),
-                refresh: None,
-                page_query_debounce: None,
-                e2e_input_at: None,
-                e2e_dispatch_at: None,
-                e2e_pending: None,
-                appearance_reset_armed: None,
-                icon_cache: HashMap::new(),
-                icon_failed: HashSet::new(),
-                fluent_glyph_cache: HashMap::new(),
+            hotkeys: Self::init_hotkeys(hotkey),
+            draft: Self::init_draft(settings),
+            pool: Self::init_pool(aggregate_rx, cold, cache, warm_capacity),
+            window: Self::init_window(tray_events, tray_click_flag, fast, panel_open),
+            overlay: Self::init_overlay(),
+            view: Self::init_view(
+                lang_effective,
                 clipboard_tx,
                 clipboard_rx,
                 open_worker_tx,
                 open_worker_rx,
-                open_worker_pending: 0,
-                backdrop_cache: crate::ui::backdrop_image::BackdropImageCache::new(),
-                lang_effective,
-                // §5.1：启动后由 `load_usage`（bin 入口装配）填充。
-                usage_scores: None,
-                // §5.2：检查更新在途接收端（按钮/启动自动检查触发）。
-                update_rx: None,
-                // O17：Available 版本留存与下载进行位（初始无）。
-                update_available: None,
-                update_downloading: false,
-                // N20：搜索历史（bin 装载 load_query_history；游标帧态）。
-                search_history: Vec::new(),
-                history_nav: None,
-            },
+            ),
+        }
+    }
+
+    /// 1-D：PaletteApp::new 拆出的子状态构造器（纯搬移，字段口径与原先逐项一致）。
+    fn init_hotkeys(hotkey: HotkeyThread) -> HotkeyState {
+        HotkeyState {
+            hotkey,
+            hotkey_pending: None,
+            hotkey_confirm: None,
+            hotkey_seq: 0,
+            hotkey_apply_failed: false,
+            hotkey_capturing: false,
+            capture_hook: None,
+            capture_rx: None,
+            capture_started: None,
+            capture_failed: false,
+            hotkey_unregistered: false,
+            // N17：命令热键槽（generation 发号器 / 捕获目标 / 对话框缓冲）。
+            slots_generation: 0,
+            capture_target: CaptureTarget::Slot0,
+            command_slot_keyword: String::new(),
+            command_slot_err: None,
+            capture_focus_return: None,
+            capture_focus_init: false,
+            focus_restore: None,
+        }
+    }
+
+    fn init_draft(settings: crate::settings::Settings) -> SettingsDraft {
+        // 2026-12-08 索引范围：先取值再移动 settings。
+        let index_scope_ui = settings.index_scope;
+        let index_roots_buf = settings.index_roots.join("; ");
+        SettingsDraft {
+            settings_save_warned: false,
+            exts_dirty: false,
+            settings,
+            engines_dirty: false,
+            lang_dirty: false,
+            engine_url_buf: String::new(),
+            engine_add_err: None,
+            index_scope_ui,
+            index_roots_buf,
+            index_roots_err: None,
+            custom_title_buf: String::new(),
+            custom_keyword_buf: String::new(),
+            custom_target_buf: String::new(),
+            custom_kind_idx: 0,
+            custom_add_err: None,
+            apps_cfg_open: false,
+            apps_blocklist_buf: String::new(),
+            settings_import_armed: None,
+            backup_restore_armed: None,
+            // N18：片段添加表单缓冲（初始空）。
+            snippet_name_buf: String::new(),
+            snippet_keyword_buf: String::new(),
+            snippet_text_buf: String::new(),
+            snippet_err: None,
+            bg_path_buf: String::new(),
+            bg_err: None,
+            settings_category: SettingsCategory::default(),
+        }
+    }
+
+    fn init_pool(
+        aggregate_rx: Receiver<AggregateEvent>,
+        cold: ColdStartTimer,
+        cache: Option<FrozenCache>,
+        warm_capacity: usize,
+    ) -> ExtPool {
+        ExtPool {
+            overflow_warned: HashSet::new(),
+            recent_cache: None,
+            recent_icons: recent_icons::RecentIconResolver::new(),
+            aggregate_rx: Some(aggregate_rx),
+            aggregating: true,
+            aggregation_started_at: None,
+            aggregation_completed_at: None,
+            arrived: Vec::new(),
+            refresh_coalesce: false,
+            sources: Vec::new(),
+            processes: Vec::new(),
+            exts: Vec::new(),
+            inproc_specs: HashMap::new(),
+            trust: HashMap::new(),
+            ledger_state: dd_host::trust::LedgerState::Missing,
+            skipped_manifests: Vec::new(),
+            pending_notified: false,
+            lru: LruWarmSet::new(warm_capacity),
+            cold,
+            inflight: HashSet::new(),
+            last_command_id: None,
+            invoke_rx: None,
+            page_rx: None,
+            last_invoke: None,
+            crash_guards: HashMap::new(),
+            fallback_store: crate::fallback::FallbackStore::new(),
+            fallback_rx: None,
+            cache,
+            // §5.1：默认空表；bin 入口 `load_usage` 从 usage.json 装载。
+            usage: crate::usage::Usage::default(),
+            inline_files: InlineFileState::default(),
+            deferred_page: None,
+        }
+    }
+
+    fn init_window(
+        tray_events: Receiver<TrayEvent>,
+        tray_click_flag: Arc<AtomicBool>,
+        fast: Arc<FastCtx>,
+        panel_open: Arc<AtomicBool>,
+    ) -> WindowState {
+        WindowState {
+            tray_events,
+            tray_click_flag,
+            last_focus_loss_hide: None,
+            paint_hide_frame: false,
+            show_cloak_pending: false,
+            show_cloak_painted_frames: 0,
+            show_cloak_since: Instant::now(),
+            cloak_supported: true, // 首帧实际调用后按结果改写（失败即回退 Visible 路径）
+            legacy_hide: legacy_hide_from_env(),
+            stay_visible: stay_visible_from_env(),
+            cloaked: false, // 创建时未 cloak；首帧手动 cloak(on) 后再显形
+            shown_once: false,
+            cloak_readback_ok: true,
+            cloak_check_at: None,
+            ready_frame: None,
+            ready_dirty: false,
+            fast,
+            appearance_fp: 0,
+            keep_state_on_next_show: false,
+            foreground_before_show: None,
+            visible: false,
+            want_focus: true,
+            ever_focused: false,
+            last_hovered_index: None,
+            last_pointer_pos: None,
+            scroll_follow: true, // 键盘是主输入：初始允许滚动跟随
+            keyboard_nav_visible: false,
+            keyboard_leading: false,
+            settings_focus_pending: false,
+            scroll_reset_instant: false,
+            reset_on_show: true,
+            hwnd: None,
+            backdrop_active: false,
+            dwm_dark: None,
+            backdrop_clear_countdown: 0,
+            chrome_applied: false,
+            settings_sized: false,
+            native_resize: false,
+            native_resize_since: None,
+            hide_pending: false,
+            panel_open,
+            drag_candidate: None,
+            mouse_hide: None,
+            shown_size: None,
+            last_work_area: None,
+            resize_pending_since: None,
+        }
+    }
+
+    fn init_overlay() -> OverlayState {
+        OverlayState {
+            toast: None,
+            toast_exit: None,
+            toast_queue: std::collections::VecDeque::new(),
+            confirm: None,
+            confirm_exit: None,
+            ctx_menu: None,
+            ctx_menu_exit: None,
+            want_ctx_menu_for_selected: false,
+            ctx_row_rects: Vec::new(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn init_view(
+        lang_effective: crate::settings::Lang,
+        clipboard_tx: Option<std::sync::mpsc::Sender<clipboard_worker::ClipboardRequest>>,
+        clipboard_rx: Receiver<clipboard_worker::ClipboardOutcome>,
+        open_worker_tx: Option<std::sync::mpsc::Sender<open_worker::OpenRequest>>,
+        open_worker_rx: Receiver<open_worker::OpenOutcome>,
+    ) -> UiViewState {
+        UiViewState {
+            stack: PageStack::new(PageState::root(Vec::new())),
+            refresh: None,
+            page_query_debounce: None,
+            e2e_input_at: None,
+            e2e_dispatch_at: None,
+            e2e_pending: None,
+            appearance_reset_armed: None,
+            icon_cache: HashMap::new(),
+            icon_failed: HashSet::new(),
+            fluent_glyph_cache: HashMap::new(),
+            clipboard_tx,
+            clipboard_rx,
+            open_worker_tx,
+            open_worker_rx,
+            open_worker_pending: 0,
+            backdrop_cache: crate::ui::backdrop_image::BackdropImageCache::new(),
+            lang_effective,
+            // §5.1：启动后由 `load_usage`（bin 入口装配）填充。
+            usage_scores: None,
+            // §5.2：检查更新在途接收端（按钮/启动自动检查触发）。
+            update_rx: None,
+            // O17：Available 版本留存与下载进行位（初始无）。
+            update_available: None,
+            update_downloading: false,
+            // N20：搜索历史（bin 装载 load_query_history；游标帧态）。
+            search_history: Vec::new(),
+            history_nav: None,
             hc_poll_at: 0.0,
             ime_composing: false,
         }
@@ -1358,8 +1402,8 @@ impl PaletteApp {
         // 仅在状态变化时写全局并立刻重绘。隐藏期不排程（无帧），下次
         // 显示的首帧按 `now - hc_poll_at ≥ 1s` 自然补检。
         let now = ui.input(|i| i.time);
-        if now - self.hc_poll_at >= 1.0 {
-            self.hc_poll_at = now;
+        if now - self.view.hc_poll_at >= 1.0 {
+            self.view.hc_poll_at = now;
             let hc = crate::platform::high_contrast_colors();
             if crate::theme::high_contrast() != hc {
                 crate::theme::set_high_contrast(hc);

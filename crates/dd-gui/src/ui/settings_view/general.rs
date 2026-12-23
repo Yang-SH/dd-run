@@ -11,6 +11,26 @@ impl PaletteApp {
     /// 「开机自启」（功能态开关）+「语言」（v4.13 D38，ComboBox 三选）。
     /// 动作入口在 `app/keys.rs`（M6 批次 6.3；语言切换 apply_lang）。
     pub(super) fn draw_general_cards(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+        self.draw_open_view_card(ui, p);
+        ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
+        self.draw_hotkey_card(ui, p);
+        ui.add_space(theme::SETTINGS_CARD_GAP);
+        self.draw_autostart_card(ui, p);
+        ui.add_space(theme::SETTINGS_CARD_GAP);
+        self.draw_lang_card(ui, p);
+        ui.add_space(theme::SETTINGS_CARD_GAP);
+        self.draw_warm_capacity_card(ui, p);
+        // 卡 6–10：自定义命令 / 片段 / 导入导出 / 使用数据 / 关于 / 命令热键。
+        self.draw_custom_commands_card(ui, p);
+        self.draw_snippets_card(ui, p);
+        self.draw_backup_card(ui, p);
+        self.draw_usage_card(ui, p);
+        self.draw_about_card(ui, p);
+        self.draw_command_hotkey_card(ui, p);
+    }
+
+    /// 常规栏「打开面板时显示」卡（1-D：自 draw_general_cards 拆出）。
+    fn draw_open_view_card(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
         let lang = self.view.lang_effective;
         // ── 卡 1：打开面板时显示 ──
         let mut show_all = self.draft.settings.open_view == crate::settings::OpenView::All;
@@ -66,17 +86,11 @@ impl PaletteApp {
         if view_changed {
             self.apply_open_view(ui.ctx(), show_all);
         }
-        ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
+    }
 
-        // ── 卡 2：全局热键 ──
-        // 闭包外快照（闭包内只收集点击结果）；键帽标签拆分 modifiers 与主键。
-        // v4.14 修复热键行溢出：原实现让 combo（标签+键帽）按自然宽度铺开，
-        // 末尾再 `right_to_left` 放按钮——面板窄时（如 340px）"Space" 键帽会
-        // 越过按钮区、视觉上压到 [Reset][Change] 上。修复方式：**预算按钮区
-        // 固定宽度**，把 combo 区域用 `allocate_ui` 限制在剩余宽度内；超出
-        // 键帽在 combo 边界被裁，不侵入按钮区。
-        // 按钮宽度预算在闭包外计算（闭包内 `text_width(ui,…)` 借外层 ui，
-        // 与闭包同时持 `card` 的可变借用冲突——E0502）。
+    /// 常规栏「全局热键」卡（1-D：自 draw_general_cards 拆出）。
+    fn draw_hotkey_card(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+        let lang = self.view.lang_effective;
         let capturing = self.hotkeys.hotkey_capturing;
         // R-15：热键未注册（启动注册失败 / 热键线程死亡）→ 标题行「未注册」徽标。
         let hotkey_unregistered = self.hotkeys.hotkey_unregistered;
@@ -219,9 +233,11 @@ impl PaletteApp {
         if default_clicked {
             self.apply_hotkey_default();
         }
-        ui.add_space(theme::SETTINGS_CARD_GAP);
+    }
 
-        // ── 卡 3：开机自启（功能态开关）──
+    /// 常规栏「开机自启」卡（1-D：自 draw_general_cards 拆出）。
+    fn draw_autostart_card(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+        let lang = self.view.lang_effective;
         let autostart_on = self.draft.settings.autostart;
         let mut autostart_toggled = false;
         draw_settings_card_frame(ui, p, self.window.backdrop_active, |card| {
@@ -276,21 +292,10 @@ impl PaletteApp {
         if autostart_toggled {
             self.apply_autostart(!autostart_on);
         }
+    }
 
-        // ── 卡 4：语言（v4.13 D38 + v4.15 真机反馈修）── ComboBox 三选
-        //（跟随系统/简体中文/English，宽 180 高 28 与搜索引擎 ComboBox 同规格）；
-        // 切换经 apply_lang 即时生效。语言卡自身文案也走 t()（当前生效语言）——
-        // 切换后本卡文案随语言刷新，是 i18n 端到端的第一个验证点。
-        //
-        // v4.15 真机反馈修复：①左侧描述 Label 默认 WrapMode=Extend，长英文
-        // 描述自然延伸覆盖右侧 ComboBox——加 `.wrap()` + 左列 `allocate_ui` 锁宽
-        // = 描述在 `avail - combo_w - 16` 范围内换行、不再侵入下拉；②egui
-        // `ComboBox` 视觉过于 native、控件高度自适应会盖住左侧标题——自绘
-        // `draw_fluent_dropdown` 锁 28 高（D42 compact 档）、统一 Fluent 2 控件
-        // 库口径（圆角 4
-        // / 1px border-strong / 右侧 ▼ ChevronDown / popup_below_widget 自动
-        // 处理外部点击收起）。
-        ui.add_space(theme::SETTINGS_CARD_GAP);
+    /// 常规栏「语言」卡（1-D：自 draw_general_cards 拆出）。
+    fn draw_lang_card(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
         let lang_pref = self.draft.settings.lang;
         let lang_eff = self.view.lang_effective;
         let mut lang_picked: Option<crate::settings::Lang> = None;
@@ -368,11 +373,11 @@ impl PaletteApp {
         if let Some(l) = lang_picked {
             self.apply_lang(l);
         }
+    }
 
-        // ── 卡 5：预热容量（N4，2026-10-03）── ComboBox 数字 1–16 选（排版
-        // 与语言卡同规格：D42 行 40px + 左列锁宽 wrap + 自绘 Fluent 下拉）；
-        // 切换经 apply_warm_capacity 即时生效（缩容立即驱逐 + 落盘）。
-        ui.add_space(theme::SETTINGS_CARD_GAP);
+    /// 常规栏「预热容量」卡（1-D：自 draw_general_cards 拆出）。
+    fn draw_warm_capacity_card(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+        let lang_eff = self.view.lang_effective;
         let warm_labels: Vec<String> = (1..=crate::settings::WARM_CAPACITY_MAX as u32)
             .map(|n| n.to_string())
             .collect();
@@ -465,31 +470,6 @@ impl PaletteApp {
         if let Some(cap) = warm_picked {
             self.apply_warm_capacity(cap);
         }
-
-        // ── 卡 6：自定义命令（N1，2026-10-04）──管理范式复用搜索引擎卡
-        //（列表行 + 删除小按钮 + 底部添加区）；添加/删除即时落盘 + 置聚合
-        // 脏标记（下一次重聚合后首屏「直达」分组同步）。
-        self.draw_custom_commands_card(ui, p);
-
-        // ── 卡 6.5：文本片段（N18，2026-11-22）──面板内搜片段 → Enter 复制
-        // 剪贴板（`;keyword` 全局展开维持缓办——§3.2 输入伪造面）。
-        self.draw_snippets_card(ui, p);
-
-        // ── 卡 7：导入 / 导出设置（N5，2026-10-04）──本机迁移（两步确认
-        // 范式复用「恢复默认外观」卡；导出 = 数据目录备份文件，导入覆盖）。
-        self.draw_backup_card(ui, p);
-
-        // ── 卡 8：使用数据（§5.1，2026-10-25）──frecency 排序依据，仅本机；
-        // 重置 = 清空 usage.json 并回退排序快照。
-        self.draw_usage_card(ui, p);
-
-        // ── 卡 9：关于（§5.2，2026-10-25）──版本展示 + 手动检查更新 +
-        // 「启动时检查」开关（默认关；不做自动安装，原案口径）。
-        self.draw_about_card(ui, p);
-
-        // ── 卡 10：命令热键（N17，2026-11-22）──第二热键基建：≤3 槽全局组合
-        // 键直接触发自定义命令（复用 N1 执行体；面板隐藏态亦生效）。
-        self.draw_command_hotkey_card(ui, p);
     }
 
     /// 常规栏「命令热键」卡（N17，2026-11-22）：第二热键基建——≤3 槽全局
