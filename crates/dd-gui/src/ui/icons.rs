@@ -126,7 +126,7 @@ pub(crate) fn decode_icon_image(bytes: &[u8]) -> Option<egui::ColorImage> {
 ///
 /// 缓存语义不变（M3/M5 口径）：
 /// - `glyph` → 原文直接渲染（图标字体已在 `setup_cjk_fonts` 装入字形回退链）；
-/// - `path` → 查 [`Self::icon_cache`]；未命中则读盘 + [`decode_icon_image`]；
+/// - `path` → 查 `app.view.icon_cache`；未命中则读盘 + [`decode_icon_image`]；
 ///   读盘/解码失败 → 占位 glyph（[`PLACEHOLDER_GLYPH`]）+ 负缓存记档；
 /// - `url` → 留接口暂缓（M5 决策：不做网络下载），弱色占位 glyph（I1）；
 /// - 无 icon → 弱色占位 glyph（I1 修订设计稿 04：原「空列」改为占位符，
