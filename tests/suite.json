@@ -1,56 +1,112 @@
 {
   "schemaVersion": 1,
-  "platforms": ["windows", "linux", "macos"],
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
   "suites": [
     {
       "id": "quality",
       "kind": "command",
       "required": true,
-      "platforms": ["windows", "linux", "macos"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
       "toolchain": {
         "windows": "1.98.0-x86_64-pc-windows-gnu",
         "linux": "stable",
         "macos": "stable"
       },
-      "exitCodeMap": { "0": "PASS", "1": "FAIL", "2": "BLOCKED", "101": "FAIL" },
-      "legacyRefs": ["Build (workspace, all targets)", "Format check", "Clippy (-D warnings)", "Docs consistency (docscan)", "Agent context budget (agent-context)"],
+      "exitCodeMap": {
+        "0": "PASS",
+        "1": "FAIL",
+        "2": "BLOCKED",
+        "101": "FAIL"
+      },
+      "legacyRefs": [
+        "Build (workspace, all targets)",
+        "Format check",
+        "Clippy (-D warnings)",
+        "Docs consistency (docscan)",
+        "Agent context budget (agent-context)"
+      ],
       "commands": [
         {
           "id": "preflight",
           "program": "node",
-          "args": ["tools/preflight.mjs"]
+          "args": [
+            "tools/preflight.mjs"
+          ]
         },
         {
           "id": "build",
           "program": "cargo",
-          "args": ["build", "--workspace", "--all-targets"],
-          "env": { "CARGO_INCREMENTAL": "0" }
+          "args": [
+            "build",
+            "--workspace",
+            "--all-targets"
+          ],
+          "env": {
+            "CARGO_INCREMENTAL": "0"
+          }
         },
         {
           "id": "fmt",
           "program": "cargo",
-          "args": ["fmt", "--all", "--check"]
+          "args": [
+            "fmt",
+            "--all",
+            "--check"
+          ]
         },
         {
           "id": "clippy",
           "program": "cargo",
-          "args": ["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
+          "args": [
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings"
+          ]
         },
         {
           "id": "testing-docs",
           "program": "node",
-          "args": ["tools/test-suite.mjs", "docs", "--check"]
+          "args": [
+            "tools/test-suite.mjs",
+            "docs",
+            "--check"
+          ]
+        },
+        {
+          "id": "arch-guard",
+          "program": "node",
+          "args": [
+            "tools/arch-guard.mjs"
+          ]
         },
         {
           "id": "docscan",
           "program": "node",
-          "args": ["tools/docscan.mjs"],
-          "platforms": ["windows"]
+          "args": [
+            "tools/docscan.mjs"
+          ],
+          "platforms": [
+            "windows"
+          ]
         },
         {
           "id": "agent-context",
           "program": "node",
-          "args": ["tools/agent-context.mjs", "check"]
+          "args": [
+            "tools/agent-context.mjs",
+            "check"
+          ]
         }
       ]
     },
@@ -58,35 +114,88 @@
       "id": "deps",
       "kind": "command",
       "required": true,
-      "platforms": ["linux"],
-      "toolchain": { "linux": "stable" },
-      "exitCodeMap": { "0": "PASS", "1": "FAIL", "2": "BLOCKED", "101": "FAIL" },
-      "legacyRefs": ["Security audit (RustSec advisory-db)", "Unused dependencies", "Licenses & bans (cargo-deny)"],
+      "platforms": [
+        "linux"
+      ],
+      "toolchain": {
+        "linux": "stable"
+      },
+      "exitCodeMap": {
+        "0": "PASS",
+        "1": "FAIL",
+        "2": "BLOCKED",
+        "101": "FAIL"
+      },
+      "legacyRefs": [
+        "Security audit (RustSec advisory-db)",
+        "Unused dependencies",
+        "Licenses & bans (cargo-deny)"
+      ],
       "commands": [
-        { "id": "audit", "program": "cargo", "args": ["audit"] },
-        { "id": "machete", "program": "cargo", "args": ["machete"] },
-        { "id": "deny", "program": "cargo", "args": ["deny", "check", "licenses", "bans"] }
+        {
+          "id": "audit",
+          "program": "cargo",
+          "args": [
+            "audit"
+          ]
+        },
+        {
+          "id": "machete",
+          "program": "cargo",
+          "args": [
+            "machete"
+          ]
+        },
+        {
+          "id": "deny",
+          "program": "cargo",
+          "args": [
+            "deny",
+            "check",
+            "licenses",
+            "bans"
+          ]
+        }
       ]
     },
     {
       "id": "rust-workspace",
       "kind": "command",
       "required": true,
-      "platforms": ["windows", "linux", "macos"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
       "toolchain": {
         "windows": "1.98.0-x86_64-pc-windows-gnu",
         "linux": "stable",
         "macos": "stable"
       },
-      "exitCodeMap": { "0": "PASS", "1": "FAIL", "2": "BLOCKED", "101": "FAIL" },
-      "qualityRefs": ["ci:workspace-test"],
-      "legacyRefs": ["Test (workspace)"],
+      "exitCodeMap": {
+        "0": "PASS",
+        "1": "FAIL",
+        "2": "BLOCKED",
+        "101": "FAIL"
+      },
+      "qualityRefs": [
+        "ci:workspace-test"
+      ],
+      "legacyRefs": [
+        "Test (workspace)"
+      ],
       "commands": [
         {
           "id": "test",
           "program": "cargo",
-          "args": ["test", "--workspace", "--no-fail-fast"],
-          "env": { "CARGO_INCREMENTAL": "0" }
+          "args": [
+            "test",
+            "--workspace",
+            "--no-fail-fast"
+          ],
+          "env": {
+            "CARGO_INCREMENTAL": "0"
+          }
         }
       ]
     },
@@ -94,15 +203,30 @@
       "id": "node-tools",
       "kind": "command",
       "required": true,
-      "platforms": ["windows", "linux", "macos"],
-      "exitCodeMap": { "0": "PASS", "1": "FAIL", "2": "INVALID" },
-      "qualityRefs": ["ci:node-tool-tests"],
-      "legacyRefs": ["Node tool tests"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
+      "exitCodeMap": {
+        "0": "PASS",
+        "1": "FAIL",
+        "2": "INVALID"
+      },
+      "qualityRefs": [
+        "ci:node-tool-tests"
+      ],
+      "legacyRefs": [
+        "Node tool tests"
+      ],
       "commands": [
         {
           "id": "test",
           "program": "node",
-          "args": ["--test", "tools/*.test.mjs"]
+          "args": [
+            "--test",
+            "tools/*.test.mjs"
+          ]
         }
       ]
     },
@@ -110,13 +234,22 @@
       "id": "cli-integration",
       "kind": "command",
       "required": true,
-      "platforms": ["windows", "linux", "macos"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
       "toolchain": {
         "windows": "1.98.0-x86_64-pc-windows-gnu",
         "linux": "stable",
         "macos": "stable"
       },
-      "exitCodeMap": { "0": "PASS", "1": "FAIL", "2": "BLOCKED", "101": "FAIL" },
+      "exitCodeMap": {
+        "0": "PASS",
+        "1": "FAIL",
+        "2": "BLOCKED",
+        "101": "FAIL"
+      },
       "legacyRefs": [
         "Conformance smoke (search sidecar, assembled)",
         "Conformance smoke (calc, in-process)",
@@ -124,24 +257,53 @@
         "Scaffold end-to-end (--ext-new → --conformance)"
       ],
       "commands": [
-        { "id": "all", "program": "node", "args": ["tools/cli-integration.mjs"] }
+        {
+          "id": "all",
+          "program": "node",
+          "args": [
+            "tools/cli-integration.mjs"
+          ]
+        }
       ]
     },
     {
       "id": "visual",
       "kind": "command",
       "required": true,
-      "platforms": ["windows"],
-      "toolchain": { "windows": "1.98.0-x86_64-pc-windows-gnu" },
-      "exitCodeMap": { "0": "PASS", "1": "FAIL", "2": "INVALID", "101": "FAIL" },
-      "requirementRefs": ["altrun:P2-4"],
-      "legacyRefs": ["Snapshot tests (golden comparison)"],
+      "platforms": [
+        "windows"
+      ],
+      "toolchain": {
+        "windows": "1.98.0-x86_64-pc-windows-gnu"
+      },
+      "exitCodeMap": {
+        "0": "PASS",
+        "1": "FAIL",
+        "2": "INVALID",
+        "101": "FAIL"
+      },
+      "requirementRefs": [
+        "altrun:P2-4"
+      ],
+      "legacyRefs": [
+        "Snapshot tests (golden comparison)"
+      ],
       "commands": [
         {
           "id": "snapshot-compare",
           "program": "cargo",
-          "args": ["test", "-p", "dd-gui", "--lib", "snapshot", "--", "--ignored"],
-          "env": { "CARGO_INCREMENTAL": "0" }
+          "args": [
+            "test",
+            "-p",
+            "dd-gui",
+            "--lib",
+            "snapshot",
+            "--",
+            "--ignored"
+          ],
+          "env": {
+            "CARGO_INCREMENTAL": "0"
+          }
         }
       ]
     },
@@ -150,14 +312,30 @@
       "kind": "command",
       "required": false,
       "sideEffects": true,
-      "platforms": ["windows"],
-      "exitCodeMap": { "0": "PASS", "1": "FAIL", "2": "BLOCKED" },
-      "requirementRefs": ["search:A-33-05", "search:A-33-06", "search:A-33-07", "search:A-33-10"],
+      "platforms": [
+        "windows"
+      ],
+      "exitCodeMap": {
+        "0": "PASS",
+        "1": "FAIL",
+        "2": "BLOCKED"
+      },
+      "requirementRefs": [
+        "search:A-33-05",
+        "search:A-33-06",
+        "search:A-33-07",
+        "search:A-33-10"
+      ],
       "commands": [
         {
           "id": "bench",
           "program": "python",
-          "args": ["tools/search_acceptance.py", "bench", "-n", "1000"]
+          "args": [
+            "tools/search_acceptance.py",
+            "bench",
+            "-n",
+            "1000"
+          ]
         }
       ]
     },
@@ -166,46 +344,115 @@
       "kind": "manual",
       "required": false,
       "sideEffects": true,
-      "platforms": ["windows"],
+      "platforms": [
+        "windows"
+      ],
       "ref": "docs/user-session-walkthrough-checklist.md",
-      "requirementRefs": ["walkthrough:A19", "stability:V-14"]
+      "requirementRefs": [
+        "walkthrough:A19",
+        "stability:V-14"
+      ]
     },
     {
       "id": "bench",
       "kind": "workflow",
       "required": false,
-      "platforms": ["linux"],
+      "platforms": [
+        "linux"
+      ],
       "ref": ".github/workflows/ci.yml",
-      "selectors": ["bench"]
+      "selectors": [
+        "bench"
+      ]
     },
     {
       "id": "fuzz",
       "kind": "workflow",
       "required": false,
-      "platforms": ["linux"],
+      "platforms": [
+        "linux"
+      ],
       "ref": ".github/workflows/fuzz.yml",
-      "selectors": ["fuzz"]
+      "selectors": [
+        "fuzz"
+      ]
     },
     {
       "id": "release",
       "kind": "workflow",
       "required": false,
       "sideEffects": true,
-      "platforms": ["windows", "linux", "macos"],
+      "platforms": [
+        "windows",
+        "linux",
+        "macos"
+      ],
       "ref": ".github/workflows/release.yml",
-      "selectors": ["release", "release-linux", "release-macos", "publish"]
+      "selectors": [
+        "release",
+        "release-linux",
+        "release-macos",
+        "publish"
+      ]
     }
   ],
   "views": {
-    "core": { "suites": ["rust-workspace", "node-tools"] },
-    "integration": { "suites": ["cli-integration"] },
-    "acceptance": { "suites": ["search-acceptance", "gui-acceptance"] },
-    "pr-common": { "suites": ["quality", "rust-workspace", "node-tools", "cli-integration"] },
-    "pr-windows": { "extends": ["pr-common"], "suites": ["visual"] },
-    "pr-linux": { "extends": ["pr-common"], "suites": ["deps"] },
-    "pr-macos": { "extends": ["pr-common"], "suites": [] },
+    "core": {
+      "suites": [
+        "rust-workspace",
+        "node-tools"
+      ]
+    },
+    "integration": {
+      "suites": [
+        "cli-integration"
+      ]
+    },
+    "acceptance": {
+      "suites": [
+        "search-acceptance",
+        "gui-acceptance"
+      ]
+    },
+    "pr-common": {
+      "suites": [
+        "quality",
+        "rust-workspace",
+        "node-tools",
+        "cli-integration"
+      ]
+    },
+    "pr-windows": {
+      "extends": [
+        "pr-common"
+      ],
+      "suites": [
+        "visual"
+      ]
+    },
+    "pr-linux": {
+      "extends": [
+        "pr-common"
+      ],
+      "suites": [
+        "deps"
+      ]
+    },
+    "pr-macos": {
+      "extends": [
+        "pr-common"
+      ],
+      "suites": []
+    },
     "full": {
-      "suites": ["quality", "deps", "rust-workspace", "node-tools", "cli-integration", "visual"]
+      "suites": [
+        "quality",
+        "deps",
+        "rust-workspace",
+        "node-tools",
+        "cli-integration",
+        "visual"
+      ]
     }
   }
 }
