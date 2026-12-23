@@ -1048,12 +1048,10 @@ version = "0.4.5"
 name = "dd-ext"
 version = "0.4.5"
 dependencies = [
- "anyhow",
  "chrono",
  "dd-protocol",
  "image",
  "log",
- "serde",
  "serde_json",
  "windows-sys 0.61.2",
 ]
