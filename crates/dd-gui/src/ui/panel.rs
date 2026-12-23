@@ -1139,20 +1139,34 @@ pub(crate) fn draw_searchbar(
     // A-08：TextEdit 默认只带 hint text，UIA 侧读不到名称——补 label。
     crate::ui::focus::a11y_name(&resp, placeholder);
 
-    // 5.1) UIA `SetValue` 补位（egui 的 TextEdit 不消费该动作，见函数文档）：
-    //      整段替换后保焦点、把光标放到末尾——否则下一次键入会插到开头。
+    // 5.1) UIA `SetValue` 补位（egui 的 TextEdit 不消费该动作，见函数文档）。
+    apply_searchbar_set_value(ui, &resp, query);
+    draw_searchbar_trailing(ui, rect, &p, query, busy, clear_label, &resp);
+    draw_searchbar_ime(ui, &content_ui, &resp, query);
+    draw_searchbar_underlines(ui, rect, &p, &resp, animations);
+    resp
+}
+
+/// UIA `SetValue` 补位：整段替换后保焦点、光标置尾并请求重绘。
+fn apply_searchbar_set_value(ui: &egui::Ui, resp: &egui::Response, query: &mut String) {
     if apply_accesskit_set_value(ui.ctx(), resp.id, query) {
         resp.request_focus();
         // 光标置尾（同 R-23 截断处置）——不置的话下一次键入会插到文本开头。
-        if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), resp.id) {
-            let tail = egui::text::CCursor::new(query.chars().count());
-            st.cursor
-                .set_char_range(Some(egui::text_selection::CCursorRange::one(tail)));
-            egui::TextEdit::store_state(ui.ctx(), resp.id, st);
-        }
+        move_text_cursor_to_end(ui.ctx(), resp.id, query.chars().count());
         ui.ctx().request_repaint();
     }
+}
 
+/// 搜索框尾部：补拉 spinner 与清除按钮（二者互斥）。
+fn draw_searchbar_trailing(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    p: &theme::Palette,
+    query: &mut String,
+    busy: bool,
+    clear_label: &str,
+    resp: &egui::Response,
+) {
     // 5.2) 补拉在飞 spinner（搜索框右端，Fluent 进度环语义）：仅在 busy 时
     // 绘制；egui Spinner 自带按需重绘（动画期 ~30fps，空闲不耗帧）。
     if busy {
@@ -1184,7 +1198,7 @@ pub(crate) fn draw_searchbar(
         );
         if crate::ui::widgets::draw_icon_button(
             &mut clear_ui,
-            &p,
+            p,
             24.0,
             '\u{E711}',
             2.0,
@@ -1195,16 +1209,15 @@ pub(crate) fn draw_searchbar(
             ui.ctx().request_repaint();
         }
     }
+}
 
+/// 中文输入法候选框位置修正：聚焦时手动报告 IME 光标区域。
+fn draw_searchbar_ime(ui: &egui::Ui, content_ui: &egui::Ui, resp: &egui::Response, query: &str) {
     // 5.5) 中文输入法候选框位置修正：手动报告 IME 光标区域。
     // egui TextEdit 内部也会设置 ime，但实测 Microsoft Pinyin 候选窗会漂到屏幕左上角；
     // 在聚焦时显式覆盖为搜索框响应矩形，强制 winit 更新 set_ime_cursor_area。
     if resp.has_focus() {
-        let text_w = text_width(
-            &content_ui,
-            query.as_str(),
-            egui::FontId::proportional(14.0),
-        );
+        let text_w = text_width(content_ui, query, egui::FontId::proportional(14.0));
         let cursor_x = (resp.rect.min.x + text_w).min(resp.rect.right() - 2.0);
         let cursor_y = resp.rect.center().y;
         let cursor_rect =
@@ -1218,7 +1231,16 @@ pub(crate) fn draw_searchbar(
             });
         });
     }
+}
 
+/// 悬停底边与聚焦下划线（M3 / G-13 / T8）。
+fn draw_searchbar_underlines(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    p: &theme::Palette,
+    resp: &egui::Response,
+    animations: bool,
+) {
     // 6.0) 悬停底边（M3）：未聚焦且可交互时，搜索框底边 1px border_strong，0.10s
     //      淡入淡出（与聚焦下划线同走 animations 口径，关闭动效直出终态）。聚焦时
     //      hovered 目标已为 0，且 2px accent 下划线绘制在其上方，不会叠出双线。
@@ -1282,8 +1304,6 @@ pub(crate) fn draw_searchbar(
             color,
         );
     }
-
-    resp
 }
 
 #[cfg(test)]
