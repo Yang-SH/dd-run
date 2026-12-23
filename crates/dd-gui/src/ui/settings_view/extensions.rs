@@ -249,6 +249,9 @@ fn draw_extension_row(
     if clicks.block {
         actions.trust_action = Some((row.id.clone(), Decision::Deny));
     }
+    if clicks.apps_cfg {
+        actions.apps_cfg_clicked = true;
+    }
 }
 
 /// 扩展单行左列：名称 / 版本·id / 来源与信任状态（1-D 拆出）。

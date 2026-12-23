@@ -14,7 +14,7 @@
 //! （窗口隐藏时 egui 可能停止重绘）。**失败降级**：托盘创建失败只记日志、
 //! 线程退出（热键仍可用）——区别于热键的 fail-fast，托盘缺失不致命。
 //!
-//! 图标来源：`assets/app.ico`（`include_bytes!`，由 `tools/gen_icon.py`
+//! 图标来源：`assets/app.ico`（`include_bytes!`，已入库的预生成资产，
 //! 按 10C.3 几何生成）**运行时物化**到 `cache_dir()/app.ico` 后
 //! `LoadImageW(LR_LOADFROMFILE)` 加载——偏离记档：设计稿原写 winres 嵌入
 //! exe 资源，当时判定 windows-gnu 工具链无 windres，改为字节内嵌 + 物化。
@@ -126,7 +126,7 @@ mod menu_id {
     pub const EXIT: u32 = 3;
 }
 
-/// 内嵌应用图标（`tools/gen_icon.py` 按 10C.3 几何生成；BMP 条目 16–48px，
+/// 内嵌应用图标（已入库的预生成 `assets/app.ico`，按 10C.3 几何生成；BMP 条目 16–48px，
 /// `LoadImageW` 全版本兼容）。BMP 条目顺序即 D22 DPI 档：16/20/24/32（+48 富余，
 /// +256 = M7 打包/安装器档）。
 #[cfg(windows)]
