@@ -48,184 +48,219 @@ pub(crate) struct PageOutcome {
 impl PaletteApp {
     /// `get_items` 结果：归还/取舍进程（M3 按是否桩复热）→ 更新对应页（页已退栈则作废）。
     pub(crate) fn poll_page(&mut self) {
-        let lang = self.view.lang_effective; // 预捕获：current_mut() 借用期内不能调 self.tr
         let Some(rx) = &self.pool.page_rx else {
             return;
         };
         match rx.try_recv() {
-            Ok(outcome) => {
-                let PageOutcome {
-                    ext_id,
-                    mut proc,
-                    page_id,
-                    search: req_search,
-                    result,
-                    stub_reheat,
-                } = outcome;
-                self.pool.inflight.remove(&ext_id);
-                self.pool.page_rx = None;
-
-                if self.view.stack.current().page_id.as_deref() == Some(page_id.as_str()) {
-                    match result {
-                        Ok(res) => {
-                            let e2e_landed_at = Instant::now(); // E2E：落地时刻（尽早捕获）
-                            if let Some(p) = proc {
-                                self.store_warm_process(ext_id.clone(), p);
-                            }
-                            if stub_reheat {
-                                self.mark_source_warm(&ext_id);
-                                log::debug!(
-                                    "[dd-gui] 桩复热成功：ext={ext_id} 转 warm（LRU 保活）"
-                                );
-                            }
-                            let items_raw = res.items;
-                            let is_loading = res.is_loading;
-                            let items: Vec<PanelItem> = items_raw
-                                .iter()
-                                .map(|cmd| aggregator::to_panel_item(cmd, &ext_id, "", lang))
-                                .collect();
-                            log::debug!(
-                                "[dd-gui] get_items 成功：page={page_id} items={}",
-                                items.len()
-                            );
-                            // 过期判定（真机 2026-09-14：文件搜索输入后 ~1s 误显
-                            // 「该页暂无内容」）：落地结果对应的查询与页内当前 query
-                            // 不一致 → 旧查询结果，不具权威性。旧查询 0 命中若照常
-                            // 落地会把空态画上屏；此处丢弃、保持 in-flight 语义
-                            // （列表空 → 骨架 / 非空 → 保留旧结果），并重武装去抖
-                            // 按最新 query 补拉。非过期结果走下方正常落地。
-                            let landing_query = self.view.stack.current().list.query().to_owned();
-                            let landing_search =
-                                (!landing_query.is_empty()).then_some(landing_query.as_str());
-                            let query_scroll_pending =
-                                self.view.stack.current().scroll_to_top_pending;
-                            if landing_is_stale(&landing_query, req_search.as_deref())
-                                || (query_scroll_pending && landing_search != req_search.as_deref())
-                            {
-                                log::debug!(
-                                    "[dd-gui] get_items 结果过期：req={req_search:?} cur={landing_query:?} → 不落地 + 重武装补拉"
-                                );
-                                self.view.stack.current_mut().begin_refetch(Instant::now());
-                                self.rearm_page_query_debounce();
-                            } else {
-                                // E2E：非过期落地 → 先取计时起点（self 借用须早于 page 借用）
-                                let e2e_times = self
-                                    .view
-                                    .e2e_input_at
-                                    .take()
-                                    .zip(self.view.e2e_dispatch_at.take());
-                                let e2e_items = items.len(); // E2E：快照（下方 PanelState::new 会移走 items）
-                                let page = self.view.stack.current_mut();
-                                page.clear_refetch(); // 落地：撤销延迟骨架标记
-                                page.is_loading = false;
-                                page.empty = if items.is_empty() && !is_loading {
-                                    Some(crate::text::t(lang, "page.empty").to_string())
-                                } else {
-                                    None
-                                };
-                                page.is_loading = is_loading;
-                                // v3.3：落地**保留**页内 query（旧实现整表重建会把搜索框清空，
-                                // 用户在 loading 期间打的字全部丢失）；items 重建但 query 保留。
-                                let prev_query = page.list.query().to_owned();
-                                page.list = PanelState::new(items);
-                                page.list.set_passthrough(); // 嵌套页：扩展已过滤/排序，宿主不再二次过滤
-                                if !prev_query.is_empty() {
-                                    page.list.set_query(prev_query.clone());
-                                }
-                                page.finish_query_scroll(is_loading);
-                                // E2E：建样本（page 借用至此已结束）——本帧 draw_panel
-                                // 完成时由 `e2e_report` 结算输出。
-                                if let Some((input_at, dispatch_at)) = e2e_times {
-                                    // E2E 口径：空查询落地（清空回 hint）无「输入 → 首屏」
-                                    // 语义——其去抖等待属设计内防抖，计入会把 p95 拉成假
-                                    // FAIL（2026-10-07 首轮采样实证：4 条 query=0 样本
-                                    // wait 238–440 ms 全部为清空补拉）。首屏判据样本 =
-                                    // 带词落地。
-                                    if !prev_query.is_empty() {
-                                        self.view.e2e_pending = Some(E2eSample {
-                                            page_id: page_id.clone(),
-                                            query_chars: prev_query.chars().count(),
-                                            items: e2e_items,
-                                            input_at,
-                                            dispatch_at,
-                                            landed_at: e2e_landed_at,
-                                        });
-                                    }
-                                }
-                                // 嵌套页落地后 query 已由 draw_searchbar 写回列表
-                                // （panel.rs），这里无需额外处理。
-                                // 过期补偿已前移至落地前的 `landing_is_stale` 分支；
-                                // 此处为非过期结果，正常落地（query 保留 + drill 回填见上）。
-                            }
-                        }
-                        Err(e) => {
-                            if stub_reheat {
-                                // 复热失败：不保活新进程、扩展保持 stub（A6 回退）
-                                log::warn!("[dd-gui] 桩复热失败：ext={ext_id}，回退 stub：{e}");
-                            } else if let Some(mut p) = proc {
-                                if p.has_exited() {
-                                    // A8：进程在 get_items 期间崩溃——丢弃死进程，回落 stub
-                                    let detail = p.failure_detail();
-                                    log::debug!(
-                                        "[dd-gui] get_items 失败：ext={ext_id} 进程已退出（A8 崩溃恢复），丢弃死进程回落 stub：{e}{}",
-                                        detail
-                                            .as_deref()
-                                            .map(|d| format!("；诊断：{d}"))
-                                            .unwrap_or_default()
-                                    );
-                                    self.drop_source_to_stub(&ext_id);
-                                    self.record_crash(&ext_id, detail.as_deref());
-                                } else {
-                                    self.store_warm_process(ext_id.clone(), p);
-                                }
-                            }
-                            log::warn!("[dd-gui] get_items 失败：page={page_id}：{e}");
-                            self.view.e2e_dispatch_at = None; // E2E：失败不计样本，input 保留供重拉续测
-                            let page = self.view.stack.current_mut();
-                            page.clear_refetch(); // 落地（失败）：撤销延迟骨架标记
-                                                  // v3.3：失败落地同样保留页内 query（不吞掉 loading 期间输入）
-                            let prev_query = page.list.query().to_owned();
-                            page.is_loading = false;
-                            page.empty =
-                                Some(crate::text::t(lang, "page.fetch_fail").replace("{e}", &e));
-                            page.list = PanelState::new(Vec::new());
-                            page.list.set_passthrough();
-                            if !prev_query.is_empty() {
-                                page.list.set_query(prev_query);
-                            }
-                            // 失败落地同款过期补偿：请求期间用户又输入了 →
-                            // 重武装去抖按最新 query 补拉（与 Ok 分支对称；
-                            // 否则补拉期间输入的字符会被失败态吞掉不再触发）。
-                            let cur_query = self.view.stack.current().list.query().to_owned();
-                            let cur_search = (!cur_query.is_empty()).then_some(cur_query.as_str());
-                            let stale = cur_search != req_search.as_deref();
-                            if stale {
-                                self.schedule_page_query_debounce();
-                            } else {
-                                self.view.stack.current_mut().cancel_query_scroll();
-                            }
-                        }
-                    }
-                } else {
-                    // 成功（或 warm 失败但进程存活）仍归还进程——
-                    // 它是扩展资产；复热失败或进程已死则不保活（A8：回落 stub）。
-                    let proc_alive = proc.as_mut().map(|p| !p.has_exited()).unwrap_or(false);
-                    if result.is_ok() || (proc_alive && !stub_reheat) {
-                        if let Some(p) = proc {
-                            self.store_warm_process(ext_id.clone(), p);
-                        }
-                    } else if proc.is_some() {
-                        // 进程已死或复热失败：丢弃（drop 即强杀/清理），回落 stub
-                        self.drop_source_to_stub(&ext_id);
-                    }
-                    log::debug!("[dd-gui] get_items 结果作废：已离开 page={page_id}");
-                    self.view.e2e_input_at = None; // E2E：已离页，测量作废
-                    self.view.e2e_dispatch_at = None;
-                }
-            }
+            Ok(outcome) => self.handle_page_outcome(outcome),
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => self.pool.page_rx = None,
         }
+    }
+
+    /// 处理一条已到达的 `get_items` 结果：归还槽位后按页是否仍在栈上分流。
+    fn handle_page_outcome(&mut self, outcome: PageOutcome) {
+        let PageOutcome {
+            ext_id,
+            proc,
+            page_id,
+            search: req_search,
+            result,
+            stub_reheat,
+        } = outcome;
+        self.pool.inflight.remove(&ext_id);
+        self.pool.page_rx = None;
+
+        if self.view.stack.current().page_id.as_deref() == Some(page_id.as_str()) {
+            match result {
+                Ok(res) => {
+                    self.land_page_items(ext_id, proc, page_id, req_search, res, stub_reheat)
+                }
+                Err(e) => self.land_page_error(ext_id, proc, page_id, req_search, e, stub_reheat),
+            }
+        } else {
+            self.discard_page_outcome(ext_id, proc, page_id, result, stub_reheat);
+        }
+    }
+
+    /// 当前页的 `get_items` 成功结果：过期判定、正常落地与 E2E 样本。
+    fn land_page_items(
+        &mut self,
+        ext_id: String,
+        proc: Option<ExtClient>,
+        page_id: String,
+        req_search: Option<String>,
+        res: GetItemsResult,
+        stub_reheat: bool,
+    ) {
+        let lang = self.view.lang_effective;
+        let e2e_landed_at = Instant::now(); // E2E：落地时刻（尽早捕获）
+        if let Some(p) = proc {
+            self.store_warm_process(ext_id.clone(), p);
+        }
+        if stub_reheat {
+            self.mark_source_warm(&ext_id);
+            log::debug!("[dd-gui] 桩复热成功：ext={ext_id} 转 warm（LRU 保活）");
+        }
+        let items_raw = res.items;
+        let is_loading = res.is_loading;
+        let items: Vec<PanelItem> = items_raw
+            .iter()
+            .map(|cmd| aggregator::to_panel_item(cmd, &ext_id, "", lang))
+            .collect();
+        log::debug!(
+            "[dd-gui] get_items 成功：page={page_id} items={}",
+            items.len()
+        );
+        // 过期判定（真机 2026-09-14：文件搜索输入后 ~1s 误显
+        // 「该页暂无内容」）：落地结果对应的查询与页内当前 query
+        // 不一致 → 旧查询结果，不具权威性。旧查询 0 命中若照常
+        // 落地会把空态画上屏；此处丢弃、保持 in-flight 语义
+        // （列表空 → 骨架 / 非空 → 保留旧结果），并重武装去抖
+        // 按最新 query 补拉。非过期结果走下方正常落地。
+        let landing_query = self.view.stack.current().list.query().to_owned();
+        let landing_search = (!landing_query.is_empty()).then_some(landing_query.as_str());
+        let query_scroll_pending = self.view.stack.current().scroll_to_top_pending;
+        if landing_is_stale(&landing_query, req_search.as_deref())
+            || (query_scroll_pending && landing_search != req_search.as_deref())
+        {
+            log::debug!(
+                "[dd-gui] get_items 结果过期：req={req_search:?} cur={landing_query:?} → 不落地 + 重武装补拉"
+            );
+            self.view.stack.current_mut().begin_refetch(Instant::now());
+            self.rearm_page_query_debounce();
+        } else {
+            // E2E：非过期落地 → 先取计时起点（self 借用须早于 page 借用）
+            let e2e_times = self
+                .view
+                .e2e_input_at
+                .take()
+                .zip(self.view.e2e_dispatch_at.take());
+            let e2e_items = items.len(); // E2E：快照（下方 PanelState::new 会移走 items）
+            let page = self.view.stack.current_mut();
+            page.clear_refetch(); // 落地：撤销延迟骨架标记
+            page.is_loading = false;
+            page.empty = if items.is_empty() && !is_loading {
+                Some(crate::text::t(lang, "page.empty").to_string())
+            } else {
+                None
+            };
+            page.is_loading = is_loading;
+            // v3.3：落地**保留**页内 query（旧实现整表重建会把搜索框清空，
+            // 用户在 loading 期间打的字全部丢失）；items 重建但 query 保留。
+            let prev_query = page.list.query().to_owned();
+            page.list = PanelState::new(items);
+            page.list.set_passthrough(); // 嵌套页：扩展已过滤/排序，宿主不再二次过滤
+            if !prev_query.is_empty() {
+                page.list.set_query(prev_query.clone());
+            }
+            page.finish_query_scroll(is_loading);
+            // E2E：建样本（page 借用至此已结束）——本帧 draw_panel
+            // 完成时由 `e2e_report` 结算输出。
+            if let Some((input_at, dispatch_at)) = e2e_times {
+                // E2E 口径：空查询落地（清空回 hint）无「输入 → 首屏」
+                // 语义——其去抖等待属设计内防抖，计入会把 p95 拉成假
+                // FAIL（2026-10-07 首轮采样实证：4 条 query=0 样本
+                // wait 238–440 ms 全部为清空补拉）。首屏判据样本 =
+                // 带词落地。
+                if !prev_query.is_empty() {
+                    self.view.e2e_pending = Some(E2eSample {
+                        page_id: page_id.clone(),
+                        query_chars: prev_query.chars().count(),
+                        items: e2e_items,
+                        input_at,
+                        dispatch_at,
+                        landed_at: e2e_landed_at,
+                    });
+                }
+            }
+            // 嵌套页落地后 query 已由 draw_searchbar 写回列表
+            // （panel.rs），这里无需额外处理。
+            // 过期补偿已前移至落地前的 `landing_is_stale` 分支；
+            // 此处为非过期结果，正常落地（query 保留 + drill 回填见上）。
+        }
+    }
+
+    /// 当前页的 `get_items` 失败结果：进程取舍、失败态与过期补偿。
+    fn land_page_error(
+        &mut self,
+        ext_id: String,
+        proc: Option<ExtClient>,
+        page_id: String,
+        req_search: Option<String>,
+        e: String,
+        stub_reheat: bool,
+    ) {
+        let lang = self.view.lang_effective;
+        if stub_reheat {
+            // 复热失败：不保活新进程、扩展保持 stub（A6 回退）
+            log::warn!("[dd-gui] 桩复热失败：ext={ext_id}，回退 stub：{e}");
+        } else if let Some(mut p) = proc {
+            if p.has_exited() {
+                // A8：进程在 get_items 期间崩溃——丢弃死进程，回落 stub
+                let detail = p.failure_detail();
+                log::debug!(
+                    "[dd-gui] get_items 失败：ext={ext_id} 进程已退出（A8 崩溃恢复），丢弃死进程回落 stub：{e}{}",
+                    detail
+                        .as_deref()
+                        .map(|d| format!("；诊断：{d}"))
+                        .unwrap_or_default()
+                );
+                self.drop_source_to_stub(&ext_id);
+                self.record_crash(&ext_id, detail.as_deref());
+            } else {
+                self.store_warm_process(ext_id.clone(), p);
+            }
+        }
+        log::warn!("[dd-gui] get_items 失败：page={page_id}：{e}");
+        self.view.e2e_dispatch_at = None; // E2E：失败不计样本，input 保留供重拉续测
+        let page = self.view.stack.current_mut();
+        page.clear_refetch(); // 落地（失败）：撤销延迟骨架标记
+                              // v3.3：失败落地同样保留页内 query（不吞掉 loading 期间输入）
+        let prev_query = page.list.query().to_owned();
+        page.is_loading = false;
+        page.empty = Some(crate::text::t(lang, "page.fetch_fail").replace("{e}", &e));
+        page.list = PanelState::new(Vec::new());
+        page.list.set_passthrough();
+        if !prev_query.is_empty() {
+            page.list.set_query(prev_query);
+        }
+        // 失败落地同款过期补偿：请求期间用户又输入了 →
+        // 重武装去抖按最新 query 补拉（与 Ok 分支对称；
+        // 否则补拉期间输入的字符会被失败态吞掉不再触发）。
+        let cur_query = self.view.stack.current().list.query().to_owned();
+        let cur_search = (!cur_query.is_empty()).then_some(cur_query.as_str());
+        let stale = cur_search != req_search.as_deref();
+        if stale {
+            self.schedule_page_query_debounce();
+        } else {
+            self.view.stack.current_mut().cancel_query_scroll();
+        }
+    }
+
+    /// 已离开对应页面的 `get_items` 结果：仅归还可用进程并作废 E2E 测量。
+    fn discard_page_outcome(
+        &mut self,
+        ext_id: String,
+        mut proc: Option<ExtClient>,
+        page_id: String,
+        result: Result<GetItemsResult, String>,
+        stub_reheat: bool,
+    ) {
+        // 成功（或 warm 失败但进程存活）仍归还进程——
+        // 它是扩展资产；复热失败或进程已死则不保活（A8：回落 stub）。
+        let proc_alive = proc.as_mut().map(|p| !p.has_exited()).unwrap_or(false);
+        if result.is_ok() || (proc_alive && !stub_reheat) {
+            if let Some(p) = proc {
+                self.store_warm_process(ext_id.clone(), p);
+            }
+        } else if proc.is_some() {
+            // 进程已死或复热失败：丢弃（drop 即强杀/清理），回落 stub
+            self.drop_source_to_stub(&ext_id);
+        }
+        log::debug!("[dd-gui] get_items 结果作废：已离开 page={page_id}");
+        self.view.e2e_input_at = None; // E2E：已离页，测量作废
+        self.view.e2e_dispatch_at = None;
     }
 }
 

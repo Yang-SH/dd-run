@@ -589,204 +589,219 @@ impl PaletteApp {
         }
         while let Ok(ev) = self.hotkeys.hotkey.events.try_recv() {
             match ev {
-                HotkeyEvent::Toggle => {
-                    // 捕获期守卫（2026-09-30 真机）：回落（egui）捕获模式下按
-                    // 键不被系统级吞掉，按下**当前已注册**的组合键仍会送达
-                    // WM_HOTKEY → 面板即时切换隐藏 → hide() 复位捕获态 → 对
-                    // 话框销毁（「按键后界面隐藏，不能正常进行设置」）。钩子
-                    // 模式下全键盘被吞、WM_HOTKEY 不会产生，本守卫对钩子模
-                    // 式零行为变化。捕获结束后新热键照常切换。
-                    if self.hotkeys.hotkey_capturing {
-                        // 当前 slot 0 本就是 Alt+Space 时接管热键无法重复注册，
-                        // 该组合的 WM_HOTKEY 仍以 Toggle 形式到达——捕获期把它
-                        // 翻译成候选而非丢弃，使默认值也能在回落模式下被「录到」。
-                        // 其余组合的 Toggle 继续忽略（旧热键仍存活，防面板被隐藏）。
-                        if Self::is_menu_takeover_combo(
-                            self.draft.settings.hotkey_mods,
-                            self.draft.settings.hotkey_vk,
-                        ) {
-                            log::debug!("[dd-gui] 捕获期 Toggle = Alt+Space（当前热键），落候选");
-                            self.hotkeys.hotkey_pending = Some((
-                                crate::settings::HOTKEY_MODS_DEFAULT,
-                                crate::settings::HOTKEY_VK_DEFAULT,
-                            ));
-                        } else {
-                            log::debug!("[dd-gui] 捕获期忽略热键 Toggle（回落捕获下旧热键仍存活）");
-                        }
-                        continue;
-                    }
-                    // 方向判定（D3 补充）：热键线程的快速揭示只在「应该显示」
-                    // 时发生；若它刚揭开而本线程尚未处理（`visible` 仍 false），
-                    // 用户再按一次热键本意是关闭——用 `panel_open` 兜住这个窗口
-                    // 期，否则会再 show() 一次（`show()` 幂等但会重新居中/复位）。
-                    if self.window.visible || self.window.panel_open.load(Ordering::Relaxed) {
-                        self.hide(ctx);
-                    } else {
-                        self.show(ctx);
-                    }
-                }
-                HotkeyEvent::FastPresent => {
-                    // 热键线程已在快速路径里 cloak off 并激活窗口；本线程只做
-                    // 状态复位（不发 InnerSize/OuterPosition、不碰 cloak），
-                    // 让下一帧 ui() 直接进入可见分支继续真实交互。
-                    if self.hotkeys.hotkey_capturing || self.window.visible {
-                        log::warn!(
-                            "[dd-gui] FastPresent 到达时状态不符（capturing/visible），忽略"
-                        );
-                        continue;
-                    }
-                    self.fast_show(ctx);
-                }
-                HotkeyEvent::Trigger { slot } => {
-                    // N17：命令热键槽触发——按槽位查绑定表执行对应自定义命令
-                    //（面板隐藏态亦生效；关键词失效 = 配置已删除，静默忽略与
-                    // run_custom_command 同口径）。捕获期不拦截（用户显式绑定
-                    // 的全局动作；slot 0 的捕获期守卫仅针对面板切换语义）。
-                    let idx = slot as usize;
-                    let keyword = self
-                        .draft
-                        .settings
-                        .command_hotkeys
-                        .get(idx.saturating_sub(1))
-                        .map(|h| h.keyword.clone());
-                    match keyword {
-                        Some(kw) => {
-                            log::debug!("[dd-gui] 命令热键槽 {slot} 触发：{kw}");
-                            self.run_custom_command(
-                                ctx,
-                                &format!(
-                                    "{prefix}{kw}",
-                                    prefix = crate::aggregator::CUSTOM_ITEM_PREFIX
-                                ),
-                            );
-                        }
-                        None => {
-                            log::warn!("[dd-gui] 命令热键槽 {slot} 无绑定（配置已清空），忽略")
-                        }
-                    }
-                }
+                HotkeyEvent::Toggle => self.handle_hotkey_toggle(ctx),
+                HotkeyEvent::FastPresent => self.handle_hotkey_fast_present(ctx),
+                HotkeyEvent::Trigger { slot } => self.handle_hotkey_trigger(ctx, slot),
                 HotkeyEvent::CommandSlots {
                     generation,
                     ok_mask,
-                } => {
-                    // N17：槽注册结果——generation 匹配当前请求才反馈（陈旧
-                    // 事件忽略）；全成功静默（设置卡即时呈现绑定），部分失败
-                    // Error toast（组合键可能被占用）。
-                    let n = self.draft.settings.command_hotkeys.len().min(3);
-                    let expected = if n == 0 { 0u8 } else { (1u8 << n) - 1 };
-                    if generation == self.hotkeys.slots_generation && ok_mask != expected {
-                        log::warn!(
-                            "[dd-gui] 命令热键槽部分注册失败（ok_mask={ok_mask:#04b} / 期望 {expected:#04b}）"
-                        );
-                        self.show_error_toast(
-                            crate::text::t(self.view.lang_effective, "toast.command_slots_partial")
-                                .to_string(),
-                        );
-                    }
-                }
+                } => self.handle_hotkey_command_slots(generation, ok_mask),
                 HotkeyEvent::CaptureCombo { mods, vk } => {
-                    // 捕获期接管热键命中（回落捕获下 Alt+Space 被系统吞掉，改由
-                    // RegisterHotKey 摘除投递链后回发的 WM_HOTKEY）——与钩子 Combo /
-                    // egui Key 同语义：只记候选，等对话框「保存」走确认流。
-                    // 非捕获期到达的陈旧事件一律忽略（面板热键仍由 Toggle 驱动）。
-                    if self.hotkeys.hotkey_capturing {
-                        log::debug!("[dd-gui] 捕获接管热键落候选：{mods}+{vk}");
-                        self.hotkeys.hotkey_pending = Some((mods, vk));
-                    } else {
-                        log::debug!("[dd-gui] 忽略非捕获期接管热键事件（{mods}+{vk}）");
-                    }
+                    self.handle_hotkey_capture_combo(mods, vk)
                 }
                 HotkeyEvent::ReRegistered {
                     seq,
                     ok,
                     rolled_back,
-                } => {
-                    // seq 配对（2026-09-30 协议化）：事件只对「同 seq 的在途
-                    // 确认」生效；过期/未知事件一律忽略（旧实现按到达顺序
-                    // 盲配 + 单槽快照，重试场景错位——真机「冲突第二次假
-                    // 成功」根因，本分支为根治后的唯一裁决点）。
-                    if seq == crate::hotkey::HOTKEY_SEQ_STARTUP {
-                        // 启动注册结果（线程 spawn 失败 / 启动注册失败）。
-                        // R-15：置「未注册」状态位（设置页徽标）+ 错误 toast。
-                        if !ok {
-                            self.hotkeys.hotkey_unregistered = true;
-                            self.show_error_toast(
-                                crate::text::t(
-                                    self.view.lang_effective,
-                                    "toast.hotkey_unregistered",
-                                )
-                                .to_string(),
-                            );
-                        }
-                        continue;
-                    }
-                    let Some(c) = self.hotkeys.hotkey_confirm.filter(|c| c.seq == seq) else {
-                        log::debug!(
-                            "[dd-gui] 忽略过期/未知热键事件（seq={seq}，ok={ok}，rolled_back={rolled_back}）"
-                        );
-                        continue;
-                    };
-                    if ok {
-                        // 注册成功 → 此时才写设置（唯一写点）+ 成功 toast +
-                        // 复位「未注册」位 + 退出捕获（对话框随 capture 态关闭）。
-                        self.draft.settings.hotkey_mods = c.mods;
-                        self.draft.settings.hotkey_vk = c.vk;
-                        self.save_settings_with_feedback();
-                        self.hotkeys.hotkey_confirm = None;
-                        self.hotkeys.hotkey_unregistered = false;
-                        // R-19：托盘 tooltip / 菜单尾缀随改绑同步（下次右键可见）。
-                        self.sync_tray_hotkey_label();
-                        let combo = crate::settings::hotkey_combo_label(c.mods, c.vk);
-                        // R-18：toast 入 i18n + 带新组合名 + 点明「按它可显隐
-                        // 面板」（按新热键面板隐藏是 Toggle 设计行为非 bug）。
-                        self.show_toast(
-                            crate::text::t(self.view.lang_effective, "toast.hotkey_updated")
-                                .replace("{combo}", &combo),
-                            None,
-                        );
-                        self.end_hotkey_capture();
-                    } else {
-                        // 注册失败（设置未动）。rolled_back=true = 线程已自动
-                        // 回滚旧键：对话框开着 → 行内红色占用提示（候选保留
-                        // 可重试）；已关 → toast 兜底（「恢复默认」路径）。
-                        // rolled_back=false = 旧键回滚**也**失败（旧键刚被第
-                        // 三方抢占等）——当前实际**无生效热键**，除改绑失败外
-                        // 还须置 R-15「未注册」位（徽标可见），否则设置页声
-                        // 称旧键生效而实际为空（核查识别的死角 #2）。
-                        self.hotkeys.hotkey_confirm = None;
-                        self.hotkeys.hotkey_apply_failed = true;
-                        // 保存失败但对话框仍开（回滚到旧热键）→ 恢复接管键，
-                        // 让回落模式下 Alt+Space 可重新录入重试。
-                        self.refresh_capture_sink();
-                        if !rolled_back {
-                            self.hotkeys.hotkey_unregistered = true;
-                        }
-                        if !self.hotkeys.hotkey_capturing {
-                            self.show_toast(
-                                crate::text::t(self.view.lang_effective, "toast.hotkey_failed")
-                                    .to_string(),
-                                None,
-                            );
-                        }
-                    }
-                }
-                HotkeyEvent::Died => {
-                    // R-15：热键线程异常死亡（GetMessageW 返回 -1）——置「未
-                    // 注册」状态位 + **恒有**错误 toast（对话框开着时行内占
-                    // 用提示由 apply_failed 承担，但 toast 兜底「对话框已关
-                    // / 面板隐藏」路径——核查识别的盲点 #3：确认在途时原先
-                    // 完全无感知）。在途确认一并作废。
-                    self.hotkeys.hotkey_unregistered = true;
-                    if self.hotkeys.hotkey_confirm.take().is_some() {
-                        self.hotkeys.hotkey_apply_failed = true;
-                    }
-                    self.show_error_toast(
-                        crate::text::t(self.view.lang_effective, "toast.hotkey_unregistered")
-                            .to_string(),
-                    );
-                }
+                } => self.handle_hotkey_reregistered(seq, ok, rolled_back),
+                HotkeyEvent::Died => self.handle_hotkey_died(),
             }
         }
+    }
+
+    /// 面板切换热键：捕获期守卫 + 按可见态/快速路径态显隐。
+    fn handle_hotkey_toggle(&mut self, ctx: &egui::Context) {
+        // 捕获期守卫（2026-09-30 真机）：回落（egui）捕获模式下按
+        // 键不被系统级吞掉，按下**当前已注册**的组合键仍会送达
+        // WM_HOTKEY → 面板即时切换隐藏 → hide() 复位捕获态 → 对
+        // 话框销毁（「按键后界面隐藏，不能正常进行设置」）。钩子
+        // 模式下全键盘被吞、WM_HOTKEY 不会产生，本守卫对钩子模
+        // 式零行为变化。捕获结束后新热键照常切换。
+        if self.hotkeys.hotkey_capturing {
+            // 当前 slot 0 本就是 Alt+Space 时接管热键无法重复注册，
+            // 该组合的 WM_HOTKEY 仍以 Toggle 形式到达——捕获期把它
+            // 翻译成候选而非丢弃，使默认值也能在回落模式下被「录到」。
+            // 其余组合的 Toggle 继续忽略（旧热键仍存活，防面板被隐藏）。
+            if Self::is_menu_takeover_combo(
+                self.draft.settings.hotkey_mods,
+                self.draft.settings.hotkey_vk,
+            ) {
+                log::debug!("[dd-gui] 捕获期 Toggle = Alt+Space（当前热键），落候选");
+                self.hotkeys.hotkey_pending = Some((
+                    crate::settings::HOTKEY_MODS_DEFAULT,
+                    crate::settings::HOTKEY_VK_DEFAULT,
+                ));
+            } else {
+                log::debug!("[dd-gui] 捕获期忽略热键 Toggle（回落捕获下旧热键仍存活）");
+            }
+            return;
+        }
+        // 方向判定（D3 补充）：热键线程的快速揭示只在「应该显示」
+        // 时发生；若它刚揭开而本线程尚未处理（`visible` 仍 false），
+        // 用户再按一次热键本意是关闭——用 `panel_open` 兜住这个窗口
+        // 期，否则会再 show() 一次（`show()` 幂等但会重新居中/复位）。
+        if self.window.visible || self.window.panel_open.load(Ordering::Relaxed) {
+            self.hide(ctx);
+        } else {
+            self.show(ctx);
+        }
+    }
+
+    /// 快速路径已揭开窗口：本线程只做状态复位，异常组合到达时忽略。
+    fn handle_hotkey_fast_present(&mut self, ctx: &egui::Context) {
+        // 热键线程已在快速路径里 cloak off 并激活窗口；本线程只做
+        // 状态复位（不发 InnerSize/OuterPosition、不碰 cloak），
+        // 让下一帧 ui() 直接进入可见分支继续真实交互。
+        if self.hotkeys.hotkey_capturing || self.window.visible {
+            log::warn!("[dd-gui] FastPresent 到达时状态不符（capturing/visible），忽略");
+            return;
+        }
+        self.fast_show(ctx);
+    }
+
+    /// 命令热键槽触发：按槽位查绑定并执行对应自定义命令。
+    fn handle_hotkey_trigger(&mut self, ctx: &egui::Context, slot: u32) {
+        // N17：命令热键槽触发——按槽位查绑定表执行对应自定义命令
+        //（面板隐藏态亦生效；关键词失效 = 配置已删除，静默忽略与
+        // run_custom_command 同口径）。捕获期不拦截（用户显式绑定
+        // 的全局动作；slot 0 的捕获期守卫仅针对面板切换语义）。
+        let idx = slot as usize;
+        let keyword = self
+            .draft
+            .settings
+            .command_hotkeys
+            .get(idx.saturating_sub(1))
+            .map(|h| h.keyword.clone());
+        match keyword {
+            Some(kw) => {
+                log::debug!("[dd-gui] 命令热键槽 {slot} 触发：{kw}");
+                self.run_custom_command(
+                    ctx,
+                    &format!(
+                        "{prefix}{kw}",
+                        prefix = crate::aggregator::CUSTOM_ITEM_PREFIX
+                    ),
+                );
+            }
+            None => {
+                log::warn!("[dd-gui] 命令热键槽 {slot} 无绑定（配置已清空），忽略")
+            }
+        }
+    }
+
+    /// 命令热键槽注册结果：generation 配对后对部分失败弹错误 toast。
+    fn handle_hotkey_command_slots(&mut self, generation: u32, ok_mask: u8) {
+        // N17：槽注册结果——generation 匹配当前请求才反馈（陈旧
+        // 事件忽略）；全成功静默（设置卡即时呈现绑定），部分失败
+        // Error toast（组合键可能被占用）。
+        let n = self.draft.settings.command_hotkeys.len().min(3);
+        let expected = if n == 0 { 0u8 } else { (1u8 << n) - 1 };
+        if generation == self.hotkeys.slots_generation && ok_mask != expected {
+            log::warn!(
+                "[dd-gui] 命令热键槽部分注册失败（ok_mask={ok_mask:#04b} / 期望 {expected:#04b}）"
+            );
+            self.show_error_toast(
+                crate::text::t(self.view.lang_effective, "toast.command_slots_partial").to_string(),
+            );
+        }
+    }
+
+    /// 捕获期接管热键命中：仅捕获期落候选，其余忽略陈旧事件。
+    fn handle_hotkey_capture_combo(&mut self, mods: u32, vk: u32) {
+        // 捕获期接管热键命中（回落捕获下 Alt+Space 被系统吞掉，改由
+        // RegisterHotKey 摘除投递链后回发的 WM_HOTKEY）——与钩子 Combo /
+        // egui Key 同语义：只记候选，等对话框「保存」走确认流。
+        // 非捕获期到达的陈旧事件一律忽略（面板热键仍由 Toggle 驱动）。
+        if self.hotkeys.hotkey_capturing {
+            log::debug!("[dd-gui] 捕获接管热键落候选：{mods}+{vk}");
+            self.hotkeys.hotkey_pending = Some((mods, vk));
+        } else {
+            log::debug!("[dd-gui] 忽略非捕获期接管热键事件（{mods}+{vk}）");
+        }
+    }
+
+    /// 热键改绑确认结果：seq 配对、成功写设置、失败回滚/提示。
+    fn handle_hotkey_reregistered(&mut self, seq: u32, ok: bool, rolled_back: bool) {
+        // seq 配对（2026-09-30 协议化）：事件只对「同 seq 的在途
+        // 确认」生效；过期/未知事件一律忽略（旧实现按到达顺序
+        // 盲配 + 单槽快照，重试场景错位——真机「冲突第二次假
+        // 成功」根因，本分支为根治后的唯一裁决点）。
+        if seq == crate::hotkey::HOTKEY_SEQ_STARTUP {
+            // 启动注册结果（线程 spawn 失败 / 启动注册失败）。
+            // R-15：置「未注册」状态位（设置页徽标）+ 错误 toast。
+            if !ok {
+                self.hotkeys.hotkey_unregistered = true;
+                self.show_error_toast(
+                    crate::text::t(self.view.lang_effective, "toast.hotkey_unregistered")
+                        .to_string(),
+                );
+            }
+            return;
+        }
+        let Some(c) = self.hotkeys.hotkey_confirm.filter(|c| c.seq == seq) else {
+            log::debug!(
+                "[dd-gui] 忽略过期/未知热键事件（seq={seq}，ok={ok}，rolled_back={rolled_back}）"
+            );
+            return;
+        };
+        if ok {
+            // 注册成功 → 此时才写设置（唯一写点）+ 成功 toast +
+            // 复位「未注册」位 + 退出捕获（对话框随 capture 态关闭）。
+            self.draft.settings.hotkey_mods = c.mods;
+            self.draft.settings.hotkey_vk = c.vk;
+            self.save_settings_with_feedback();
+            self.hotkeys.hotkey_confirm = None;
+            self.hotkeys.hotkey_unregistered = false;
+            // R-19：托盘 tooltip / 菜单尾缀随改绑同步（下次右键可见）。
+            self.sync_tray_hotkey_label();
+            let combo = crate::settings::hotkey_combo_label(c.mods, c.vk);
+            // R-18：toast 入 i18n + 带新组合名 + 点明「按它可显隐
+            // 面板」（按新热键面板隐藏是 Toggle 设计行为非 bug）。
+            self.show_toast(
+                crate::text::t(self.view.lang_effective, "toast.hotkey_updated")
+                    .replace("{combo}", &combo),
+                None,
+            );
+            self.end_hotkey_capture();
+        } else {
+            // 注册失败（设置未动）。rolled_back=true = 线程已自动
+            // 回滚旧键：对话框开着 → 行内红色占用提示（候选保留
+            // 可重试）；已关 → toast 兜底（「恢复默认」路径）。
+            // rolled_back=false = 旧键回滚**也**失败（旧键刚被第
+            // 三方抢占等）——当前实际**无生效热键**，除改绑失败外
+            // 还须置 R-15「未注册」位（徽标可见），否则设置页声
+            // 称旧键生效而实际为空（核查识别的死角 #2）。
+            self.hotkeys.hotkey_confirm = None;
+            self.hotkeys.hotkey_apply_failed = true;
+            // 保存失败但对话框仍开（回滚到旧热键）→ 恢复接管键，
+            // 让回落模式下 Alt+Space 可重新录入重试。
+            self.refresh_capture_sink();
+            if !rolled_back {
+                self.hotkeys.hotkey_unregistered = true;
+            }
+            if !self.hotkeys.hotkey_capturing {
+                self.show_toast(
+                    crate::text::t(self.view.lang_effective, "toast.hotkey_failed").to_string(),
+                    None,
+                );
+            }
+        }
+    }
+
+    /// 热键线程异常死亡：置未注册位、作废确认并提示。
+    fn handle_hotkey_died(&mut self) {
+        // R-15：热键线程异常死亡（GetMessageW 返回 -1）——置「未
+        // 注册」状态位 + **恒有**错误 toast（对话框开着时行内占
+        // 用提示由 apply_failed 承担，但 toast 兜底「对话框已关
+        // / 面板隐藏」路径——核查识别的盲点 #3：确认在途时原先
+        // 完全无感知）。在途确认一并作废。
+        self.hotkeys.hotkey_unregistered = true;
+        if self.hotkeys.hotkey_confirm.take().is_some() {
+            self.hotkeys.hotkey_apply_failed = true;
+        }
+        self.show_error_toast(
+            crate::text::t(self.view.lang_effective, "toast.hotkey_unregistered").to_string(),
+        );
     }
 
     /// 托盘事件（设计稿 10C.2 菜单项 → 行为映射）。
