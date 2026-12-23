@@ -44,6 +44,7 @@ use dd_protocol::model::{CommandItem, CommandResult};
 
 /// 内置扩展轻量 i18n（批次 D）：环境注入生效语言，按 zh/en 选文案。
 pub mod i18n;
+pub mod index_scope;
 
 /// M9：内置扩展集合（集中 5 个 `ExtensionSpec`，运行期按生效语言构造；
 /// 原各 `bin/*.rs` 的 `spec()` 已上移至此）。宿主（dd-gui）经 `builtin_specs()`

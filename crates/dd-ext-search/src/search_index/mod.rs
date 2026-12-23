@@ -11,6 +11,7 @@
 //! **阶段**：配置/根目录解析、索引内核、缓存、搜索与状态机均已就绪，并由
 //! `search.rs` 的 `available=false` 分支接入。
 
+use dd_ext::index_scope::IndexScope;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -89,43 +90,12 @@ pub(super) struct KnownFolders {
     pub downloads: PathBuf,
 }
 
-/// 本地索引扫描范围（2026-12-08，宿主设置页「索引范围」）。
-///
-/// `Legacy` = 未提供 `INDEX_SCOPE`：完全沿用既有 `DDRUN_INDEX_ROOTS` 语义
-/// （独立运行 / 旧宿主）。其余四档由宿主经 `DD_EXT_CFG_INDEX_SCOPE` 下发。
-/// `Config` 不增加 scope 字段——根集合已经承载语义，`scope_sig` 继续按实际
-/// 根集合 + 排除项计算，范围变化自然导致缓存未命中。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum IndexScope {
-    Legacy,
-    Default,
-    Home,
-    AllFixed,
-    Custom,
+/// 本地索引扫描范围（2026-12-22 1-B）：四档取值复用 `dd-ext` 共享枚举；
+/// `None` = 未提供 `INDEX_SCOPE`（独立运行 / 旧宿主），完全沿用既有
+/// `DDRUN_INDEX_ROOTS` 语义（原 `Legacy` 内部态）。
+fn parse_scope(raw: Option<&str>) -> Option<IndexScope> {
+    raw.and_then(IndexScope::parse)
 }
-
-impl IndexScope {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Legacy => "legacy",
-            Self::Default => "default",
-            Self::Home => "home",
-            Self::AllFixed => "all_fixed",
-            Self::Custom => "custom",
-        }
-    }
-}
-
-fn parse_scope(raw: Option<&str>) -> IndexScope {
-    match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-        Some("default") => IndexScope::Default,
-        Some("home") => IndexScope::Home,
-        Some("all_fixed") => IndexScope::AllFixed,
-        Some("custom") => IndexScope::Custom,
-        _ => IndexScope::Legacy,
-    }
-}
-
 /// 纯函数：从注入的键值对构造配置（测试不写进程环境）。
 #[cfg(test)]
 fn config_from_pairs<'a, I>(pairs: I, home: &Path, known: &KnownFolders) -> Config
@@ -187,7 +157,7 @@ where
     let scope = parse_scope(pick(&map, "DD_EXT_CFG_INDEX_SCOPE", "DDRUN_INDEX_SCOPE"));
     let raw_excludes = pick(&map, "DD_EXT_CFG_INDEX_EXCLUDE", "DDRUN_INDEX_EXCLUDE");
     let mut excludes = parse_excludes(raw_excludes);
-    if scope == IndexScope::AllFixed
+    if scope == Some(IndexScope::AllFixed)
         && !raw_excludes.is_some_and(|v| v.trim().eq_ignore_ascii_case("none"))
     {
         append_all_fixed_system_excludes(&mut excludes);
@@ -202,7 +172,7 @@ where
     );
     log::info!(
         "[dd-ext-filesearch] 本地索引范围 scope={} roots={}",
-        scope.as_str(),
+        scope.map(|s| s.as_str()).unwrap_or("legacy"),
         roots.len()
     );
 
@@ -368,13 +338,13 @@ fn append_all_fixed_system_excludes(excludes: &mut Vec<String>) {
 }
 
 fn resolve_scope_roots(
-    scope: IndexScope,
+    scope: Option<IndexScope>,
     raw_roots: Option<&str>,
     home: &Path,
     known: &KnownFolders,
     drive_type: &dyn Fn(&Path) -> Option<u32>,
 ) -> Vec<PathBuf> {
-    let fixed = if scope == IndexScope::AllFixed {
+    let fixed = if scope == Some(IndexScope::AllFixed) {
         fixed_drive_roots()
     } else {
         Vec::new()
@@ -387,7 +357,7 @@ fn resolve_scope_roots(
 /// `Home` / `AllFixed` / `Custom` 都做 `read_dir` 过滤与「全空回落默认」：
 /// 范围只是**意图**，不可用时必须仍有可用索引，不能静默变成空索引。
 fn resolve_scope_roots_with(
-    scope: IndexScope,
+    scope: Option<IndexScope>,
     raw_roots: Option<&str>,
     home: &Path,
     known: &KnownFolders,
@@ -395,8 +365,8 @@ fn resolve_scope_roots_with(
     drive_type: &dyn Fn(&Path) -> Option<u32>,
 ) -> Vec<PathBuf> {
     match scope {
-        IndexScope::Default => default_roots(known, drive_type),
-        IndexScope::Home => {
+        Some(IndexScope::Default) => default_roots(known, drive_type),
+        Some(IndexScope::Home) => {
             let root = home.to_path_buf();
             let mut roots = if root.as_os_str().is_empty() {
                 Vec::new()
@@ -410,7 +380,7 @@ fn resolve_scope_roots_with(
                 roots
             }
         }
-        IndexScope::AllFixed => {
+        Some(IndexScope::AllFixed) => {
             let mut roots = normalize_roots(fixed, drive_type);
             retain_readable_roots(&mut roots);
             if roots.is_empty() {
@@ -419,7 +389,7 @@ fn resolve_scope_roots_with(
                 roots
             }
         }
-        IndexScope::Custom => {
+        Some(IndexScope::Custom) => {
             let mut roots = parse_roots(raw_roots, home, known, drive_type);
             retain_readable_roots(&mut roots);
             if roots.is_empty() {
@@ -432,7 +402,7 @@ fn resolve_scope_roots_with(
             }
         }
         // 旧行为：无 `INDEX_SCOPE` 时完全沿用既有 `DDRUN_INDEX_ROOTS` 解析。
-        IndexScope::Legacy => parse_roots(raw_roots, home, known, drive_type),
+        None => parse_roots(raw_roots, home, known, drive_type),
     }
 }
 

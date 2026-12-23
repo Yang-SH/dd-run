@@ -154,6 +154,10 @@ pub struct Settings {
     /// 经 `ext_settings_with_index_scope` 注入 sidecar 的
     /// `DD_EXT_CFG_INDEX_SCOPE`；与 Everything 开关正交（开关只决定走不走
     /// Everything，范围只在回落本地索引时生效）。
+    #[serde(
+        serialize_with = "persist::ser_index_scope",
+        deserialize_with = "persist::de_index_scope"
+    )]
     pub index_scope: IndexScope,
     /// 自定义索引根（仅 `IndexScope::Custom` 使用）：JSON 存数组，注入 sidecar
     /// 时以 `;` 连接。切到非 Custom 时**不清空**，便于切回；上限

@@ -452,23 +452,15 @@ fn config_scope_sig_changes_on_roots_depth_max_excludes() {
 
 #[test]
 fn parse_scope_values() {
-    assert_eq!(parse_scope(None), IndexScope::Legacy, "未下发 = 旧语义");
-    assert_eq!(parse_scope(Some("")), IndexScope::Legacy);
-    assert_eq!(parse_scope(Some("   ")), IndexScope::Legacy);
-    assert_eq!(parse_scope(Some("default")), IndexScope::Default);
-    assert_eq!(parse_scope(Some(" HOME ")), IndexScope::Home);
-    assert_eq!(parse_scope(Some("All_Fixed")), IndexScope::AllFixed);
-    assert_eq!(parse_scope(Some("custom")), IndexScope::Custom);
-    assert_eq!(
-        parse_scope(Some("mft")),
-        IndexScope::Legacy,
-        "未知值回落旧语义"
-    );
-    assert_eq!(
-        parse_scope(Some("legacy")),
-        IndexScope::Legacy,
-        "legacy 不是可下发值"
-    );
+    assert_eq!(parse_scope(None), None, "未下发 = 旧语义");
+    assert_eq!(parse_scope(Some("")), None);
+    assert_eq!(parse_scope(Some("   ")), None);
+    assert_eq!(parse_scope(Some("default")), Some(IndexScope::Default));
+    assert_eq!(parse_scope(Some(" HOME ")), Some(IndexScope::Home));
+    assert_eq!(parse_scope(Some("All_Fixed")), Some(IndexScope::AllFixed));
+    assert_eq!(parse_scope(Some("custom")), Some(IndexScope::Custom));
+    assert_eq!(parse_scope(Some("mft")), None, "未知值回落旧语义");
+    assert_eq!(parse_scope(Some("legacy")), None, "legacy 不是可下发值");
 }
 
 #[test]
@@ -484,28 +476,42 @@ fn resolve_scope_default_home_all_fixed_custom_roots() {
 
     // Default / Legacy（无 ROOTS）= 桌面 / 文档 / 下载
     assert_eq!(
-        resolve_scope_roots_with(IndexScope::Default, None, &home, &known, &[], &drive),
+        resolve_scope_roots_with(Some(IndexScope::Default), None, &home, &known, &[], &drive),
         defaults
     );
     assert_eq!(
-        resolve_scope_roots_with(IndexScope::Legacy, None, &home, &known, &[], &drive),
+        resolve_scope_roots_with(None, None, &home, &known, &[], &drive),
         defaults
     );
 
     // Home = %USERPROFILE%
     assert_eq!(
-        resolve_scope_roots_with(IndexScope::Home, None, &home, &known, &[], &drive),
+        resolve_scope_roots_with(Some(IndexScope::Home), None, &home, &known, &[], &drive),
         vec![home.clone()]
     );
     // Home 为空 / 不存在 / 不可读 → 默认三根
     assert_eq!(
-        resolve_scope_roots_with(IndexScope::Home, None, Path::new(""), &known, &[], &drive),
+        resolve_scope_roots_with(
+            Some(IndexScope::Home),
+            None,
+            Path::new(""),
+            &known,
+            &[],
+            &drive
+        ),
         defaults,
         "USERPROFILE 缺失"
     );
     let missing_home = tmp.path().join("missing-home");
     assert_eq!(
-        resolve_scope_roots_with(IndexScope::Home, None, &missing_home, &known, &[], &drive),
+        resolve_scope_roots_with(
+            Some(IndexScope::Home),
+            None,
+            &missing_home,
+            &known,
+            &[],
+            &drive
+        ),
         defaults,
         "用户目录不可读"
     );
@@ -515,7 +521,7 @@ fn resolve_scope_default_home_all_fixed_custom_roots() {
     let locked = tmp.path().join("fixed-locked");
     assert_eq!(
         resolve_scope_roots_with(
-            IndexScope::AllFixed,
+            Some(IndexScope::AllFixed),
             None,
             &home,
             &known,
@@ -526,7 +532,14 @@ fn resolve_scope_default_home_all_fixed_custom_roots() {
         "锁盘不拖垮整份索引"
     );
     assert_eq!(
-        resolve_scope_roots_with(IndexScope::AllFixed, None, &home, &known, &[locked], &drive),
+        resolve_scope_roots_with(
+            Some(IndexScope::AllFixed),
+            None,
+            &home,
+            &known,
+            &[locked],
+            &drive
+        ),
         defaults,
         "无可用固定盘回落默认"
     );
@@ -537,7 +550,7 @@ fn resolve_scope_default_home_all_fixed_custom_roots() {
     let reversed = format!("{};{}", z.display(), a.display());
     assert_eq!(
         resolve_scope_roots_with(
-            IndexScope::Custom,
+            Some(IndexScope::Custom),
             Some(&reversed),
             &home,
             &known,
@@ -550,7 +563,14 @@ fn resolve_scope_default_home_all_fixed_custom_roots() {
     // Custom 部分无效 → 只留有效根
     let mixed = format!("{};{}", tmp.path().join("typo").display(), a.display());
     assert_eq!(
-        resolve_scope_roots_with(IndexScope::Custom, Some(&mixed), &home, &known, &[], &drive),
+        resolve_scope_roots_with(
+            Some(IndexScope::Custom),
+            Some(&mixed),
+            &home,
+            &known,
+            &[],
+            &drive
+        ),
         vec![a.clone()],
         "不存在路径被忽略"
     );
@@ -559,7 +579,7 @@ fn resolve_scope_default_home_all_fixed_custom_roots() {
     let all_bad = format!("{};{}", tmp.path().join("typo").display(), file.display());
     assert_eq!(
         resolve_scope_roots_with(
-            IndexScope::Custom,
+            Some(IndexScope::Custom),
             Some(&all_bad),
             &home,
             &known,
@@ -570,7 +590,14 @@ fn resolve_scope_default_home_all_fixed_custom_roots() {
         "全部无效回落默认"
     );
     assert_eq!(
-        resolve_scope_roots_with(IndexScope::Custom, Some("  "), &home, &known, &[], &drive),
+        resolve_scope_roots_with(
+            Some(IndexScope::Custom),
+            Some("  "),
+            &home,
+            &known,
+            &[],
+            &drive
+        ),
         defaults,
         "空输入回落默认"
     );
@@ -579,7 +606,7 @@ fn resolve_scope_default_home_all_fixed_custom_roots() {
     let ghost = tmp.path().join("ghost");
     assert_eq!(
         resolve_scope_roots_with(
-            IndexScope::Legacy,
+            None,
             Some(&ghost.display().to_string()),
             &home,
             &known,
@@ -679,7 +706,7 @@ fn custom_roots_are_deterministic_and_change_signature() {
     let reverse = format!("{};{}", b.display(), a.display());
     let cfg_forward = Config {
         roots: resolve_scope_roots_with(
-            IndexScope::Custom,
+            Some(IndexScope::Custom),
             Some(&forward),
             home,
             &known,
@@ -690,7 +717,7 @@ fn custom_roots_are_deterministic_and_change_signature() {
     };
     let cfg_reverse = Config {
         roots: resolve_scope_roots_with(
-            IndexScope::Custom,
+            Some(IndexScope::Custom),
             Some(&reverse),
             home,
             &known,

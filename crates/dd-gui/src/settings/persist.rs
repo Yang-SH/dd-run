@@ -52,7 +52,6 @@ str_enum_serde!(
     Lang,
     ListDensity,
     BgImageFit,
-    IndexScope,
     CustomCommandKind,
 );
 
@@ -67,6 +66,17 @@ macro_rules! de {
 
 de!(de_bool_true, bool, |v| v.as_bool().unwrap_or(true));
 de!(de_bool_false, bool, |v| v.as_bool().unwrap_or(false));
+
+/// 共享枚举 `IndexScope` 定义在 `dd-ext`（该 crate 不依赖 serde），
+/// 在此以字段级序列化/反序列化适配。
+pub(super) fn ser_index_scope<S: Serializer>(v: &IndexScope, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(v.as_str())
+}
+
+de!(de_index_scope, IndexScope, |v| v
+    .as_str()
+    .and_then(IndexScope::parse)
+    .unwrap_or_default());
 
 de!(de_material_opacity, u8, |v| v
     .as_u64()
