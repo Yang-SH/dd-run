@@ -1781,7 +1781,7 @@ fn old_config_roundtrip_is_fieldwise_stable() {
     assert_eq!(first.backdrop, Backdrop::Acrylic);
     assert_eq!(first.material_opacity, 55);
     assert!(first.search_apps, "缺失新字段回落默认 true");
-    assert_eq!(first.file_search_use_everything, true);
+    assert!(first.file_search_use_everything);
     assert_eq!(
         first.unknown.len(),
         1,

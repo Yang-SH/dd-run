@@ -148,12 +148,13 @@ impl PaletteApp {
                 crate::ui::confirm::restore_focus(ctx, focus_return);
             } else if enter {
                 // F-04：确认动作在这一帧就执行完，快照只负责把「已关闭」画完。
-                let dialog = self.overlay.confirm.take().expect("对话框存在");
-                self.overlay.confirm_exit =
-                    Some(crate::app::toast_state::ConfirmExit::new(&dialog));
-                let params = dialog.pending.confirmed_params();
-                self.dispatch_invoke(ctx, &dialog.ext_id, params);
-                crate::ui::confirm::restore_focus(ctx, dialog.focus_return);
+                if let Some(dialog) = self.overlay.confirm.take() {
+                    self.overlay.confirm_exit =
+                        Some(crate::app::toast_state::ConfirmExit::new(&dialog));
+                    let params = dialog.pending.confirmed_params();
+                    self.dispatch_invoke(ctx, &dialog.ext_id, params);
+                    crate::ui::confirm::restore_focus(ctx, dialog.focus_return);
+                }
             }
             return;
         }
@@ -167,15 +168,17 @@ impl PaletteApp {
                 self.activate_ctx_menu(ctx);
             } else if down || tab {
                 let n = ctx_entry_count(self.overlay.ctx_menu.as_ref());
-                if n > 0 {
-                    let state = self.overlay.ctx_menu.as_mut().expect("菜单存在");
-                    state.focus = (state.focus + 1) % n;
+                if let Some(state) = self.overlay.ctx_menu.as_mut() {
+                    if n > 0 {
+                        state.focus = (state.focus + 1) % n;
+                    }
                 }
             } else if up || shift_tab {
                 let n = ctx_entry_count(self.overlay.ctx_menu.as_ref());
-                if n > 0 {
-                    let state = self.overlay.ctx_menu.as_mut().expect("菜单存在");
-                    state.focus = (state.focus + n - 1) % n;
+                if let Some(state) = self.overlay.ctx_menu.as_mut() {
+                    if n > 0 {
+                        state.focus = (state.focus + n - 1) % n;
+                    }
                 }
             }
             return;
