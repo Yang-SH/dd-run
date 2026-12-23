@@ -5,81 +5,79 @@
 
 use super::*;
 
-impl PaletteApp {
-    /// 扩展栏：扩展管理（v4.8 排版优化：名称独占一行，版本并入第二行
-    /// 「v0.1.0 · com.ddrun.apps」，不再挤在名称后）。（1-D：卡体拆为头/行/屏蔽名单编辑器）
-    pub(super) fn draw_extensions_card(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
-        // 闭包外拷贝数据（闭包内只收集交互结果）。运行时状态（失败原因 / 是否熔断）
-        // 一并收集，驱动失败提示行与「重试」按钮（协议 §11 用户手动重试，M6.4 L2）。
-        let rows = extension_rows(
-            &self.pool.exts,
-            &self.draft.settings.disabled_extensions,
-            &self.pool.sources,
-            &self.pool.trust,
-        );
-        let lang = self.view.lang_effective;
-        // 卡片头汇总：待批准数（页脚另有提示，但设置页是"处理现场"）与台账损坏提示。
-        let pending = crate::aggregator::pending_count(&self.pool.trust);
-        let ledger_corrupt = matches!(self.pool.ledger_state, dd_host::trust::LedgerState::Corrupt);
-        // R-20：解析失败清单（路径 + 原因），闭包外拷贝。
-        let skipped = self.pool.skipped_manifests.clone();
-        // N2：apps 行内「设置」展开态 + 屏蔽名单快照与交互收集位（闭包外
-        // 快照、闭包内只收集，落盘在闭包外——与引擎卡同纪律）。
-        let apps_cfg_open = self.draft.apps_cfg_open;
-        let blocklist_frags = self.apps_blocklist_fragments();
-        let mut actions = ExtCardActions::default();
+/// 扩展栏：扩展管理（v4.8 排版优化：名称独占一行，版本并入第二行
+/// 「v0.1.0 · com.ddrun.apps」，不再挤在名称后）。（1-D：卡体拆为头/行/屏蔽名单编辑器）
+pub(super) fn draw_extensions_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+    // 闭包外拷贝数据（闭包内只收集交互结果）。运行时状态（失败原因 / 是否熔断）
+    // 一并收集，驱动失败提示行与「重试」按钮（协议 §11 用户手动重试，M6.4 L2）。
+    let rows = extension_rows(
+        &app.pool.exts,
+        &app.draft.settings.disabled_extensions,
+        &app.pool.sources,
+        &app.pool.trust,
+    );
+    let lang = app.view.lang_effective;
+    // 卡片头汇总：待批准数（页脚另有提示，但设置页是"处理现场"）与台账损坏提示。
+    let pending = crate::aggregator::pending_count(&app.pool.trust);
+    let ledger_corrupt = matches!(app.pool.ledger_state, dd_host::trust::LedgerState::Corrupt);
+    // R-20：解析失败清单（路径 + 原因），闭包外拷贝。
+    let skipped = app.pool.skipped_manifests.clone();
+    // N2：apps 行内「设置」展开态 + 屏蔽名单快照与交互收集位（闭包外
+    // 快照、闭包内只收集，落盘在闭包外——与引擎卡同纪律）。
+    let apps_cfg_open = app.draft.apps_cfg_open;
+    let blocklist_frags = app.apps_blocklist_fragments();
+    let mut actions = ExtCardActions::default();
 
-        draw_settings_card_frame(ui, p, self.window.backdrop_active, |card| {
-            draw_extensions_header(
+    draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
+        draw_extensions_header(
+            card,
+            lang,
+            p,
+            ledger_corrupt,
+            pending,
+            &skipped,
+            rows.is_empty(),
+        );
+        for row in &rows {
+            draw_extension_row(card, row, lang, p, &mut actions);
+        }
+        // ── N2：apps 行内「设置」展开区——用户屏蔽名单编辑器 ──
+        if apps_cfg_open && rows.iter().any(|r| r.id == "com.ddrun.apps") {
+            draw_extensions_blocklist_editor(
                 card,
                 lang,
                 p,
-                ledger_corrupt,
-                pending,
-                &skipped,
-                rows.is_empty(),
+                &blocklist_frags,
+                &mut app.draft.apps_blocklist_buf,
+                &mut actions,
             );
-            for row in &rows {
-                draw_extension_row(card, row, lang, p, &mut actions);
-            }
-            // ── N2：apps 行内「设置」展开区——用户屏蔽名单编辑器 ──
-            if apps_cfg_open && rows.iter().any(|r| r.id == "com.ddrun.apps") {
-                draw_extensions_blocklist_editor(
-                    card,
-                    lang,
-                    p,
-                    &blocklist_frags,
-                    &mut self.draft.apps_blocklist_buf,
-                    &mut actions,
-                );
-            }
-        });
-        if let Some((id, enabled)) = actions.changed {
-            self.apply_extension_enabled(&id, enabled);
         }
-        // N2：apps「设置」展开开合 + 屏蔽名单增删落盘（apply 内含重聚合脏标记）。
-        if actions.apps_cfg_clicked {
-            self.draft.apps_cfg_open = !self.draft.apps_cfg_open;
-        }
-        if let Some(frag) = actions.blocklist_remove {
-            self.apps_blocklist_remove(&frag);
-        }
-        if actions.blocklist_add_clicked {
-            self.apps_blocklist_add();
-        }
-        // S-05：信任决策（写台账 + 落盘 + 立即重聚合，见 `set_extension_trust`）。
-        if let Some((id, decision)) = actions.trust_action {
-            self.set_extension_trust(&id, decision);
-        }
-        if let Some(id) = actions.retry_id {
-            // 解除熔断（清零连续崩溃计数）+ 全量重聚合拉起该扩展：reset 后重聚合
-            // 会重新 spawn active 扩展（含刚解除熔断者）；成功则状态恢复 Warm、重试
-            // 按钮消失，仍崩溃则再次熔断、按钮复现（语义正确）。取舍：全量重聚合而非
-            // 单扩展复热——复用首屏聚合机制最稳，扩展管理页操作频率低可接受（记档）。
-            self.reset_crash(&id);
-            self.restart_aggregation();
-            self.show_toast(self.tr("toast.ext_retry").replace("{id}", &id), Some(2_000));
-        }
+    });
+    if let Some((id, enabled)) = actions.changed {
+        app.apply_extension_enabled(&id, enabled);
+    }
+    // N2：apps「设置」展开开合 + 屏蔽名单增删落盘（apply 内含重聚合脏标记）。
+    if actions.apps_cfg_clicked {
+        app.draft.apps_cfg_open = !app.draft.apps_cfg_open;
+    }
+    if let Some(frag) = actions.blocklist_remove {
+        app.apps_blocklist_remove(&frag);
+    }
+    if actions.blocklist_add_clicked {
+        app.apps_blocklist_add();
+    }
+    // S-05：信任决策（写台账 + 落盘 + 立即重聚合，见 `set_extension_trust`）。
+    if let Some((id, decision)) = actions.trust_action {
+        app.set_extension_trust(&id, decision);
+    }
+    if let Some(id) = actions.retry_id {
+        // 解除熔断（清零连续崩溃计数）+ 全量重聚合拉起该扩展：reset 后重聚合
+        // 会重新 spawn active 扩展（含刚解除熔断者）；成功则状态恢复 Warm、重试
+        // 按钮消失，仍崩溃则再次熔断、按钮复现（语义正确）。取舍：全量重聚合而非
+        // 单扩展复热——复用首屏聚合机制最稳，扩展管理页操作频率低可接受（记档）。
+        app.reset_crash(&id);
+        app.restart_aggregation();
+        app.show_toast(app.tr("toast.ext_retry").replace("{id}", &id), Some(2_000));
     }
 }
 

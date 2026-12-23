@@ -33,6 +33,7 @@ pub(crate) use fonts::install_test_fonts;
 pub use fonts::{setup_cjk_fonts, trim_working_set};
 pub use lang::system_ui_lang;
 pub use single_instance::enforce_single_instance;
+pub(crate) use window::{center_on_cursor, cursor_work_area};
 /// 快速路径（热键线程）共用的窗口定位/移动。
 pub use window::{cursor_point, place_window, place_window_verified, target_rect, window_rect};
 

@@ -79,7 +79,7 @@ impl PaletteApp {
         // 这里用 Win32 `GetCursorPos + MonitorFromPoint` 自算目标屏工作区。
         // v4.12 D37：先取光标屏工作区（逻辑点）驱动本屏自适应尺寸 clamp；
         // 单帧内指针不动，与下方居中取同一屏（见 `platform::cursor_work_area`）。
-        let work = self.cursor_work_area(ctx);
+        let work = crate::platform::cursor_work_area(ctx);
         self.window.last_work_area = work;
         // v4.12 D37（推翻 v4.10 D36④「唤起即回默认尺寸」半条）：唤起尺寸 =
         // 基准 650×420 或记忆值（`settings.panel_size`，拉伸落盘）按目标屏
@@ -93,7 +93,7 @@ impl PaletteApp {
         // 时，用根页尺寸定位而非残留的设置页大尺寸，消除位置跳动（issue：
         // 「切换设置项后关闭重开面板位置变化」）。位置记忆已移除：每次用户
         // 唤起一律按目标尺寸在光标所在屏重新居中。
-        self.center_on_cursor(ctx, (w, h));
+        crate::platform::center_on_cursor(ctx, (w, h));
         // 面板「应用态打开」：热键线程判断当前是否已显示的唯一真相（方案 D1，
         // 看门狗也以它为口径）。修复旧实现从不在此写入、看门狗从未工作的问题。
         self.window.panel_open.store(true, Ordering::Relaxed);
@@ -426,7 +426,7 @@ impl PaletteApp {
         // 用光标所在屏工作区算目标尺寸（与 `show()` 同一口径）；取不到时才
         // 退回无 clamp 的基准尺寸。就绪帧尺寸与首次唤起目标不符会直接导致
         // 快速路径拒绝（D3 第二条）。
-        let work = self.cursor_work_area(ctx);
+        let work = crate::platform::cursor_work_area(ctx);
         self.window.last_work_area = work;
         let (w, h) = root_panel_size(work, self.draft.settings.panel_size, row_h);
         self.window.shown_size = Some((w, h));

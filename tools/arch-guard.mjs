@@ -1,20 +1,17 @@
 // 架构守卫（阶段 2，零依赖 Node）：并入 quality 套件，只读扫描，不改代码。
 //
 // 规则：
-//   ① crates/dd-gui/src/{ui,platform}/ 禁止 `impl PaletteApp`（1-C 未完成前以告警提示，
-//      清零后改为 error 拦截）；
+//   ① crates/dd-gui/src/{ui,platform}/ 禁止 `impl PaletteApp`（error；1-C 第2步清零后转拦截）；
 //   ② crates/dd-gui/src/lib.rs 禁止新增 `#![recursion_limit ...]` 提升（error）；
 //   ③ 生产代码单文件 > 1500 行或单函数 > 120 行给出告警清单（先告警不拦截，清零后转拦截）。
 //
-// 用法：node tools/arch-guard.mjs [--strict]
-//   --strict：把 ① 的 PaletteApp 违规也作为失败（1-C 清理完成后切换）。
+// 用法：node tools/arch-guard.mjs
 
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const STRICT = process.argv.includes("--strict");
 const errors = [];
 const warnings = [];
 
@@ -43,9 +40,8 @@ for (const dir of ["crates/dd-gui/src/ui", "crates/dd-gui/src/platform"]) {
   }
 }
 if (forbiddenImpls.length > 0) {
-  const msg = `ui/ 与 platform/ 内禁止 impl PaletteApp（待 1-C 迁移 ${forbiddenImpls.length} 处：${forbiddenImpls.slice(0, 6).join(", ")}${forbiddenImpls.length > 6 ? " …" : ""}）`;
-  if (STRICT) errors.push(msg);
-  else warnings.push(msg);
+  const msg = `ui/ 与 platform/ 内禁止 impl PaletteApp（${forbiddenImpls.length} 处：${forbiddenImpls.slice(0, 6).join(", ")}${forbiddenImpls.length > 6 ? " …" : ""}）`;
+  errors.push(msg);
 }
 
 // ── ② lib.rs 禁止 recursion_limit 提升 ────────────────────────────────

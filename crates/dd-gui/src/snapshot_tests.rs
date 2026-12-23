@@ -763,7 +763,7 @@ fn default_glyphs_resolve_to_fluent_textures() {
         .collect();
     let refs: Vec<(usize, &PanelItem)> = items.iter().enumerate().collect();
 
-    let (views, writes) = app.resolve_icons_readonly(&ctx, &refs);
+    let (views, writes) = crate::ui::icons::resolve_icons_readonly(&app, &ctx, &refs);
     for (idx, ch) in mapped.iter().enumerate() {
         assert!(
             matches!(views.get(&idx), Some(IconView::Fluent { .. })),
@@ -784,8 +784,8 @@ fn default_glyphs_resolve_to_fluent_textures() {
     );
 
     // 落盘后再解析：必须命中缓存、不再新建纹理（否则每帧都会重传 GPU 纹理）
-    app.ingest_icon_writes(writes);
-    let (views2, writes2) = app.resolve_icons_readonly(&ctx, &refs);
+    crate::ui::icons::ingest_icon_writes(&mut app, writes);
+    let (views2, writes2) = crate::ui::icons::resolve_icons_readonly(&app, &ctx, &refs);
     assert_eq!(
         writes2.fluent_textures_created(),
         0,
@@ -993,7 +993,7 @@ fn path_icon_resolves_to_texture_and_missing_file_falls_back() {
         ),
     ];
     let refs: Vec<(usize, &PanelItem)> = items.iter().enumerate().collect();
-    let (views, writes) = app.resolve_icons_readonly(&ctx, &refs);
+    let (views, writes) = crate::ui::icons::resolve_icons_readonly(&app, &ctx, &refs);
     assert!(
         matches!(views.get(&0), Some(IconView::Texture { .. })),
         "存在的 PNG 应解析成纹理（窗口行图标走的就是这条）"
@@ -1004,8 +1004,8 @@ fn path_icon_resolves_to_texture_and_missing_file_falls_back() {
     );
 
     // 落盘后第二次解析：存在项命中缓存、缺失项命中负缓存（都不再读盘）
-    app.ingest_icon_writes(writes);
-    let (views2, writes2) = app.resolve_icons_readonly(&ctx, &refs);
+    crate::ui::icons::ingest_icon_writes(&mut app, writes);
+    let (views2, writes2) = crate::ui::icons::resolve_icons_readonly(&app, &ctx, &refs);
     assert!(matches!(views2.get(&0), Some(IconView::Texture { .. })));
     assert!(matches!(views2.get(&1), Some(IconView::Glyph { .. })));
     assert_eq!(writes2.path_writes_created(), (0, 0));

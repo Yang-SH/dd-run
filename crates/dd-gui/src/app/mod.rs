@@ -1485,7 +1485,7 @@ impl PaletteApp {
         let paint_hide_frame = std::mem::take(&mut self.window.paint_hide_frame);
         self.window.ready_dirty = false;
         let ctx = ui.ctx().clone();
-        self.draw_panel(ui);
+        crate::ui::panel::draw_panel(self, ui);
         self.mark_ready_frame(&ctx);
         self.e2e_report(); // E2E：隐藏帧同样结算，避免隐藏期计入下次可见帧
                            // 内存优化 M3+M1（docs/memory-optimization-plan.md §3）：每张隐藏帧画完
@@ -1565,7 +1565,7 @@ impl PaletteApp {
             // 后退回再进，面板出现在移动后的位置而非默认居中位置。隐藏态
             // 不发（下次 show() 会统一居中）。
             if self.window.visible {
-                self.center_on_cursor(ctx, (w, h));
+                crate::platform::center_on_cursor(ctx, (w, h));
             }
         }
         // v4.12 D37 补强：面板可见期间，尺寸偏离程序设定值（shown_size）持续
@@ -1630,11 +1630,11 @@ impl PaletteApp {
             scope.apply(ctx);
         }
         crate::ui::chrome::chrome_begin(self, ctx);
-        self.draw_panel(ui);
+        crate::ui::panel::draw_panel(self, ui);
         self.e2e_report(); // E2E：本帧绘制完成 → 结算首屏样本（若落地发生在本帧）
-        self.draw_toast(ctx);
-        self.draw_confirm(ctx);
-        self.draw_context_menu(ctx, ui);
+        crate::ui::toast::draw_toast(self, ctx);
+        crate::ui::confirm::draw_confirm(self, ctx);
+        crate::ui::context_menu::draw_context_menu(self, ctx, ui);
         // 启动首帧强制隐藏：搜索框 TextEdit、结果行 hover、图标按钮会在绘制
         // 阶段把早段 `None` 覆盖成 Text/Default/PointingHand。用户真实移动前
         // 在此再压一次 `None`；移动后不再强制，控件 hover 光标恢复。

@@ -118,139 +118,136 @@ pub(crate) fn decode_icon_image(bytes: &[u8]) -> Option<egui::ColorImage> {
     ))
 }
 
-impl PaletteApp {
-    /// F8（2026-10-10）：只读图标解析（原 `resolve_icons` 的借用化重构，M5 批次 2 演进）——
-    /// 参数改借用 `&PanelItem`（内部只读 `icon` 字段，从不拥有项数据），且**不写
-    /// 缓存**：miss 项的读盘/解码产物收集进返回值 [`IconCacheWrites`]，由调用方在
-    /// items 借用结束后经 [`Self::ingest_icon_writes`] 统一落盘。这样 `&self`
-    /// 只读与调用方的 `items` 不可变借用共存合法（绘制段全借用的前提）。
-    ///
-    /// 缓存语义不变（M3/M5 口径）：
-    /// - `glyph` → 原文直接渲染（图标字体已在 `setup_cjk_fonts` 装入字形回退链）；
-    /// - `path` → 查 [`Self::icon_cache`]；未命中则读盘 + [`decode_icon_image`]；
-    ///   读盘/解码失败 → 占位 glyph（[`PLACEHOLDER_GLYPH`]）+ 负缓存记档；
-    /// - `url` → 留接口暂缓（M5 决策：不做网络下载），弱色占位 glyph（I1）；
-    /// - 无 icon → 弱色占位 glyph（I1 修订设计稿 04：原「空列」改为占位符，
-    ///   对齐不变、观感不再像「图标缺失」）。
-    pub(crate) fn resolve_icons_readonly(
-        &self,
-        ctx: &egui::Context,
-        items: &[(usize, &PanelItem)],
-    ) -> (HashMap<usize, IconView>, IconCacheWrites) {
-        let mut views = HashMap::new();
-        let mut writes = IconCacheWrites::default();
-        for (idx, item) in items {
-            let Some(icon) = &item.icon else {
-                continue;
-            };
-            let view = match icon.kind {
-                IconKind::Glyph => {
-                    // 默认图标档：单码位且命中 Fluent 表 → 画官方图标位图；
-                    // 未命中（多码位串等）仍走字形，行为与旧版一致。占位 glyph
-                    // 在这里不会出现——它在下面 path 分支直接构造成 `Glyph`。
-                    let mapped = {
-                        let mut it = icon.value.chars();
-                        match (it.next(), it.next()) {
-                            (Some(ch), None) => {
-                                crate::ui::fluent::fluent_icon_for(ch).map(|bytes| (ch, bytes))
-                            }
-                            _ => None,
+/// F8（2026-10-10）：只读图标解析（原 `resolve_icons` 的借用化重构，M5 批次 2 演进）——
+/// 参数改借用 `&PanelItem`（内部只读 `icon` 字段，从不拥有项数据），且**不写
+/// 缓存**：miss 项的读盘/解码产物收集进返回值 [`IconCacheWrites`]，由调用方在
+/// items 借用结束后经 [`ingest_icon_writes`] 统一落盘。这样 `&PaletteApp`
+/// 只读与调用方的 `items` 不可变借用共存合法（绘制段全借用的前提）。
+///
+/// 缓存语义不变（M3/M5 口径）：
+/// - `glyph` → 原文直接渲染（图标字体已在 `setup_cjk_fonts` 装入字形回退链）；
+/// - `path` → 查 [`Self::icon_cache`]；未命中则读盘 + [`decode_icon_image`]；
+///   读盘/解码失败 → 占位 glyph（[`PLACEHOLDER_GLYPH`]）+ 负缓存记档；
+/// - `url` → 留接口暂缓（M5 决策：不做网络下载），弱色占位 glyph（I1）；
+/// - 无 icon → 弱色占位 glyph（I1 修订设计稿 04：原「空列」改为占位符，
+///   对齐不变、观感不再像「图标缺失」）。
+pub(crate) fn resolve_icons_readonly(
+    app: &PaletteApp,
+    ctx: &egui::Context,
+    items: &[(usize, &PanelItem)],
+) -> (HashMap<usize, IconView>, IconCacheWrites) {
+    let mut views = HashMap::new();
+    let mut writes = IconCacheWrites::default();
+    for (idx, item) in items {
+        let Some(icon) = &item.icon else {
+            continue;
+        };
+        let view = match icon.kind {
+            IconKind::Glyph => {
+                // 默认图标档：单码位且命中 Fluent 表 → 画官方图标位图；
+                // 未命中（多码位串等）仍走字形，行为与旧版一致。占位 glyph
+                // 在这里不会出现——它在下面 path 分支直接构造成 `Glyph`。
+                let mapped = {
+                    let mut it = icon.value.chars();
+                    match (it.next(), it.next()) {
+                        (Some(ch), None) => {
+                            crate::ui::fluent::fluent_icon_for(ch).map(|bytes| (ch, bytes))
                         }
-                    };
-                    match mapped {
-                        Some((ch, bytes)) => {
-                            // 同帧常有多行同码位（窗口行整列同图标）：先查本帧
-                            // 已建的纹理，避免同一张图重复解码 + 上传。
-                            if let Some((_, tex)) = writes.fluent.iter().find(|(c, _)| *c == ch) {
-                                IconView::Fluent { tex: tex.clone() }
-                            } else if let Some(tex) = self.view.fluent_glyph_cache.get(&ch) {
-                                IconView::Fluent { tex: tex.clone() }
-                            } else {
-                                match decode_icon_image(bytes) {
-                                    Some(img) => {
-                                        let tex = ctx.load_texture(
-                                            format!("dd-fluent://{:04X}", ch as u32),
-                                            img,
-                                            egui::TextureOptions::LINEAR,
-                                        );
-                                        writes.fluent.push((ch, tex.clone()));
-                                        IconView::Fluent { tex }
-                                    }
-                                    // 内置资产解码失败属实现缺陷，但不该让图标列消失：
-                                    // 退回原字形（用户看到的仍是旧图标，不是空框）。
-                                    None => IconView::Glyph {
-                                        text: icon.value.clone(),
-                                    },
-                                }
-                            }
-                        }
-                        None => IconView::Glyph {
-                            text: icon.value.clone(),
-                        },
+                        _ => None,
                     }
-                }
-                IconKind::Path => {
-                    if let Some((tex, dark)) = self.view.icon_cache.get(&icon.value) {
-                        IconView::Texture {
-                            tex: tex.clone(),
-                            dark: *dark,
-                        }
-                    } else if self.view.icon_failed.contains(&icon.value) {
-                        // 负缓存命中：读盘/解码已失败过，直接回落占位 glyph，
-                        // 不再每帧重试（避免失败 eprintln 刷屏）。
-                        IconView::Glyph {
-                            text: PLACEHOLDER_GLYPH.to_string(),
-                        }
-                    } else {
-                        match read_icon_limited(&icon.value)
-                            .and_then(|bytes| decode_icon_image(&bytes))
-                        {
-                            Some(img) => {
-                                let dark = icon_is_dark(&img);
-                                let name = format!("dd-path-icon://{}", icon.value);
-                                let tex = ctx.load_texture(name, img, egui::TextureOptions::LINEAR);
-                                // F8：缓存写收集后置（原在此处直接 &mut self 写入）
-                                writes.cache.push((icon.value.clone(), (tex.clone(), dark)));
-                                IconView::Texture { tex, dark }
-                            }
-                            None => {
-                                writes.failed.push(icon.value.clone());
-                                log::debug!(
-                                    "[dd-gui] path 图标读盘/解码失败：{}（回落占位 glyph，本次会话不再重试）",
-                                    icon.value
-                                );
-                                IconView::Glyph {
-                                    text: PLACEHOLDER_GLYPH.to_string(),
+                };
+                match mapped {
+                    Some((ch, bytes)) => {
+                        // 同帧常有多行同码位（窗口行整列同图标）：先查本帧
+                        // 已建的纹理，避免同一张图重复解码 + 上传。
+                        if let Some((_, tex)) = writes.fluent.iter().find(|(c, _)| *c == ch) {
+                            IconView::Fluent { tex: tex.clone() }
+                        } else if let Some(tex) = app.view.fluent_glyph_cache.get(&ch) {
+                            IconView::Fluent { tex: tex.clone() }
+                        } else {
+                            match decode_icon_image(bytes) {
+                                Some(img) => {
+                                    let tex = ctx.load_texture(
+                                        format!("dd-fluent://{:04X}", ch as u32),
+                                        img,
+                                        egui::TextureOptions::LINEAR,
+                                    );
+                                    writes.fluent.push((ch, tex.clone()));
+                                    IconView::Fluent { tex }
                                 }
+                                // 内置资产解码失败属实现缺陷，但不该让图标列消失：
+                                // 退回原字形（用户看到的仍是旧图标，不是空框）。
+                                None => IconView::Glyph {
+                                    text: icon.value.clone(),
+                                },
+                            }
+                        }
+                    }
+                    None => IconView::Glyph {
+                        text: icon.value.clone(),
+                    },
+                }
+            }
+            IconKind::Path => {
+                if let Some((tex, dark)) = app.view.icon_cache.get(&icon.value) {
+                    IconView::Texture {
+                        tex: tex.clone(),
+                        dark: *dark,
+                    }
+                } else if app.view.icon_failed.contains(&icon.value) {
+                    // 负缓存命中：读盘/解码已失败过，直接回落占位 glyph，
+                    // 不再每帧重试（避免失败 eprintln 刷屏）。
+                    IconView::Glyph {
+                        text: PLACEHOLDER_GLYPH.to_string(),
+                    }
+                } else {
+                    match read_icon_limited(&icon.value).and_then(|bytes| decode_icon_image(&bytes))
+                    {
+                        Some(img) => {
+                            let dark = icon_is_dark(&img);
+                            let name = format!("dd-path-icon://{}", icon.value);
+                            let tex = ctx.load_texture(name, img, egui::TextureOptions::LINEAR);
+                            // F8：缓存写收集后置（原在此处直接 &mut self 写入）
+                            writes.cache.push((icon.value.clone(), (tex.clone(), dark)));
+                            IconView::Texture { tex, dark }
+                        }
+                        None => {
+                            writes.failed.push(icon.value.clone());
+                            log::debug!(
+                                "[dd-gui] path 图标读盘/解码失败：{}（回落占位 glyph，本次会话不再重试）",
+                                icon.value
+                            );
+                            IconView::Glyph {
+                                text: PLACEHOLDER_GLYPH.to_string(),
                             }
                         }
                     }
                 }
-                // url：M5 决策"留接口暂缓"——不做网络下载/缓存，本态渲染空列
-                IconKind::Url => IconView::Empty,
-            };
-            views.insert(*idx, view);
-        }
-        (views, writes)
+            }
+            // url：M5 决策"留接口暂缓"——不做网络下载/缓存，本态渲染空列
+            IconKind::Url => IconView::Empty,
+        };
+        views.insert(*idx, view);
     }
+    (views, writes)
+}
 
-    /// F8：把只读解析阶段收集的缓存产物落盘（items 借用结束后调用，`&mut self`）。
-    /// 语义与原 `resolve_icons` 的即时写入一致（cache 正缓存 / failed 负缓存）。
-    pub(crate) fn ingest_icon_writes(&mut self, writes: IconCacheWrites) {
-        for (key, entry) in writes.cache {
-            self.view.icon_cache.insert(key, entry);
-        }
-        for key in writes.failed {
-            self.view.icon_failed.insert(key);
-        }
-        for (ch, tex) in writes.fluent {
-            self.view.fluent_glyph_cache.insert(ch, tex);
-        }
+/// F8：把只读解析阶段收集的缓存产物落盘（items 借用结束后调用，`&mut self`）。
+/// 语义与原 `resolve_icons` 的即时写入一致（cache 正缓存 / failed 负缓存）。
+pub(crate) fn ingest_icon_writes(app: &mut PaletteApp, writes: IconCacheWrites) {
+    for (key, entry) in writes.cache {
+        app.view.icon_cache.insert(key, entry);
+    }
+    for key in writes.failed {
+        app.view.icon_failed.insert(key);
+    }
+    for (ch, tex) in writes.fluent {
+        app.view.fluent_glyph_cache.insert(ch, tex);
     }
 }
 
-/// F8：[`PaletteApp::resolve_icons_readonly`] 收集的缓存写（借用段内不可
-/// `&mut self`，故先收集、借用结束后由 [`PaletteApp::ingest_icon_writes`] 统一写入）。
+/// F8：[`resolve_icons_readonly`] 收集的缓存写（借用段内不可
+/// `&mut PaletteApp`，故先收集、借用结束后由 [`ingest_icon_writes`] 统一写入）。
 #[derive(Default)]
 pub(crate) struct IconCacheWrites {
     /// 正缓存：路径 → (纹理, 是否深色)
