@@ -79,155 +79,12 @@ pub(crate) fn draw_item_row(
             bottom: 8,
         })
         .show(ui, |ui| {
-            // 内容区固定 行高 - 16 = 24px 高（垂直居中图标与文字；上下 margin 8 不随档变）
-            ui.set_min_height(m.row_h - 16.0);
-            // B5：行内两段式——**标题占满中列 + 右列文本贴右**。右列文本按结果
-            // 类型分派：文件结果 = 所在文件夹路径（uid 2026-09-14 修订，替代对
-            // 该结果恒为「命令」的类别标签），其余 = 类别标签。副标题（应用 =
-            // exe/lnk 路径）仍不在行内渲染，转整行 hover tooltip（信息不丢，
-            // 用户决策 2026-09-12）。item_spacing.x 清零，间距全部显式控制，
-            // 右列文本的贴右位置才能精确预算。
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.horizontal(|ui| {
-                // 图标列（m.icon_cell；无图标/url 渲染弱色占位 glyph 保持各行对齐——I1）
-                draw_icon_cell(ui, icon, m);
-                ui.add_space(theme::LIST_ICON_GAP); // CSS `.row` gap 12px
-                let font_title = theme::semibold(m.title_pt); // B1：行名 500 字重（设计稿 `.name`）
-                let font_cat = egui::FontId::proportional(m.cat_pt);
-                // ── 右列文本（uid 2026-09-14，B5 修订：文件地址常显）──────────
-                // 文件结果：右列显示**所在文件夹路径**，替代来源类别标签。理由：
-                // ① B5 把路径挪进 hover tooltip 后，文件搜索结果「看不到文件在哪」
-                //    （真机反馈）；② 文件结果的类别标签恒为「命令」
-                //    （`category_label_for` 对 `com.ddrun.filesearch` 走 `cat.command`
-                //    兜底），对该结果无信息量；③ 行高仍取 `m.row_h`（D8 40px /
-                //    密度档同构），**不动几何契约**——两行方案已被
-                //    `docs/icons-typography-plan.md` §5.3 明确不采纳。
-                // 非文件结果：维持类别标签（「应用 / 网页 / 系统」等）不变。
-                let file_item = is_file_item(item);
-                let hint_item = is_hint_item(item);
-                // 加固④：失效直达行（"invalid" tag，数据层 items.rs 打标）→ 右列
-                // danger「路径不存在」（文案取副标题首段 = 数据层已本地化前缀，
-                // 与 tooltip 同源、免 lang 透传）；invoke 拒绝 toast 双层保留。
-                let invalid_direct = invalid_direct_trail(item).is_some();
-                // 右列口径统一在 `trail_full_for` 里：失效直达 → 提示行副标题 →
-                // 文件项所在文件夹 → 类别标签。
-                let trail_full: Option<String> = trail_full_for(item, show_category);
-                // 右列宽：路径 / 提示副标题 / 窗口应用名上限 = 可用宽 × 45%（下限
-                // 120px，窄面板下不退化 成空串）；类别标签沿用 90px 截断。
-                let trail_cap = if file_item || hint_item || is_window_item(item) {
-                    (ui.available_width() * FILE_PATH_W_FRACTION).max(FILE_PATH_MIN_W)
-                } else {
-                    CAT_LABEL_MAX_W
-                };
-                let trail_w = trail_full
-                    .as_deref()
-                    .map(|s| text_width(ui, s, font_cat.clone()).min(trail_cap))
-                    .unwrap_or(0.0);
-                // 标题可用宽 = 剩余宽 − 右列文本宽 − 12px 间隙。
-                let title_avail = (ui.available_width()
-                    - if trail_w > 0.0 {
-                        trail_w + TRAIL_GAP
-                    } else {
-                        0.0
-                    })
-                .max(1.0);
-                // 标题：占满中列，过长截断。**左对齐贴图标**——`add_sized` 默认
-                // centered_and_justified 会把短标题居中（真机反馈 2026-09-12），
-                // 改为 allocate_exact_size 预留中列矩形 + child Ui
-                // left_to_right 布局（与页脚/引擎行同一惯用法）。
-                let (title_box, _) = ui.allocate_exact_size(
-                    egui::vec2(title_avail, m.title_pt + 2.0),
-                    egui::Sense::hover(),
-                );
-                let mut title_ui = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(title_box)
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
-                if highlight.is_empty() {
-                    // T1：无命中分支与有命中分支（`title_job`）同用 semibold 族——
-                    // 空查询清空前后拉丁行名字重不再 400↔600 跳变；中文经小字号
-                    // 语义族（阈值 21）仍回落 regular，观感不变。量宽同用 `font_title`。
-                    title_ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&item.title)
-                                .font(font_title.clone())
-                                .size(m.title_pt),
-                        )
-                        .truncate(),
-                    );
-                } else {
-                    // N6：命中字符段用强调色（`Palette::accent_stroke`——随
-                    // ColorizationMode 三档；暗色亮 / 亮色暗，两态文本对比度皆可）。
-                    title_ui.add(
-                        egui::Label::new(title_job(
-                            &item.title,
-                            highlight,
-                            m.title_pt,
-                            p.accent_stroke,
-                        ))
-                        .truncate(),
-                    );
-                }
-                // 右列：文件结果 = 所在文件夹路径（**中段省略**，无论文件名多长
-                // 都可见）；提示行 = 副标题里的操作提示；其余 = 类别标签。贴右最右。
-                if let Some(trail) = trail_full {
-                    if trail_w > 0.0 {
-                        let disp = if file_item {
-                            middle_ellipsis(ui, &trail, &font_cat, trail_w)
-                        } else {
-                            trail
-                        };
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add_sized(
-                                egui::vec2(trail_w, m.title_pt + 2.0),
-                                egui::Label::new(egui::RichText::new(disp).size(m.cat_pt).color(
-                                    if invalid_direct {
-                                        p.danger_text
-                                    } else {
-                                        p.text3
-                                    },
-                                ))
-                                .truncate(),
-                            );
-                        });
-                    }
-                }
-                // 标题自然宽度超出可用宽 = 被截断（供行 tooltip 判定；
-                // egui 0.36 无 Response::truncated()，用量宽比较）
-                text_width(ui, &item.title, font_title) > title_avail
-            })
-            .inner
+            draw_row_content(ui, item, icon, m, highlight, show_category, &p)
         });
     let frame_resp = framed.response;
     let title_truncated = framed.inner;
 
-    // 选中指示条：行左缘 3px accent（`.row.selected::before`：left 0 / top-bottom 8 / 圆角 2）。
-    // 画在 Frame 背景之后（x 0..3 区域无内容，不与文字重叠）。
-    // M1：竖条随 `sel_t` 淡入淡出（几何不变；mix 预乘插值 = 色 × 不透明度）。
-    if sel_t > 0.004 {
-        ui.painter().rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(frame_resp.rect.left(), frame_resp.rect.top() + 8.0),
-                egui::pos2(
-                    frame_resp.rect.left() + theme::ACCENT_BAR_W,
-                    frame_resp.rect.bottom() - 8.0,
-                ),
-            ),
-            egui::CornerRadius::same(2),
-            // B2：线状小元素用 accent_stroke（暗色 brand[100]）
-            theme::mix(egui::Color32::TRANSPARENT, p.accent_stroke, sel_t),
-        );
-    }
-    // A-4/A-01：键盘移动选中后的焦点环（不取 egui 焦点）。
-    if selected && focus_ring {
-        crate::ui::focus::paint_focus_ring(
-            ui.painter(),
-            frame_resp.rect,
-            theme::ROW_RADIUS.into(),
-            &p,
-        );
-    }
+    draw_row_indicators(ui, frame_resp.rect, sel_t, selected, focus_ring, &p);
 
     let hit_resp = ui
         .interact(
@@ -239,26 +96,14 @@ pub(crate) fn draw_item_row(
         //（真机反馈 2026-09-12）。
         .on_hover_cursor(egui::CursorIcon::Default);
     // A-08：整行对 AccessKit 暴露为可选中按钮（名称 = 标题 + 类别）。
-    let a11y_label = match item.result_category.as_deref() {
-        Some(cat) if !cat.is_empty() => format!("{}，{}", item.title, cat),
-        _ => item.title.clone(),
-    };
+    let a11y_label = row_a11y_label(item);
     crate::ui::focus::a11y_selected(&hit_resp, egui::WidgetType::Button, selected, &a11y_label);
     // B5：信息不丢——整行 hover tooltip。标题被截断时给全文；副标题
     // （应用 = exe/lnk 路径）行内已不渲染，在此展示。两者都没有则不挂。
     // B7 修订：tooltip 改几何判定（on_hover_text 依赖的 hovered() 链路失效）。
     // uid 2026-09-14：文件结果的行内右列是**中段省略后的所在文件夹**，
     // tooltip 恒给**完整路径**（含文件名）——地址信息在任何面板宽度下都不丢。
-    let tip = if is_file_item(item) {
-        item.subtitle.clone()
-    } else {
-        match (title_truncated, item.subtitle.is_empty()) {
-            (true, false) => format!("{}\n{}", item.title, item.subtitle),
-            (true, true) => item.title.clone(),
-            (false, false) => item.subtitle.clone(),
-            (false, true) => String::new(),
-        }
-    };
+    let tip = row_tooltip_text(item, title_truncated);
     if tip.is_empty() {
         hit_resp
     } else {
@@ -268,6 +113,228 @@ pub(crate) fn draw_item_row(
             crate::ui::widgets::show_fluent_tooltip(ui, &hit_resp, &tip);
         }
         hit_resp
+    }
+}
+
+/// 行内容区：图标列 + 标题中列 + 右列（路径/提示/类别），返回标题是否被截断。
+fn draw_row_content(
+    ui: &mut egui::Ui,
+    item: &PanelItem,
+    icon: Option<&IconView>,
+    m: theme::ListMetrics,
+    highlight: &[usize],
+    show_category: bool,
+    p: &theme::Palette,
+) -> bool {
+    // 内容区固定 行高 - 16 = 24px 高（垂直居中图标与文字；上下 margin 8 不随档变）
+    ui.set_min_height(m.row_h - 16.0);
+    // B5：行内两段式——**标题占满中列 + 右列文本贴右**。右列文本按结果
+    // 类型分派：文件结果 = 所在文件夹路径（uid 2026-09-14 修订，替代对
+    // 该结果恒为「命令」的类别标签），其余 = 类别标签。副标题（应用 =
+    // exe/lnk 路径）仍不在行内渲染，转整行 hover tooltip（信息不丢，
+    // 用户决策 2026-09-12）。item_spacing.x 清零，间距全部显式控制，
+    // 右列文本的贴右位置才能精确预算。
+    ui.spacing_mut().item_spacing.x = 0.0;
+    ui.horizontal(|ui| {
+        // 图标列（m.icon_cell；无图标/url 渲染弱色占位 glyph 保持各行对齐——I1）
+        draw_icon_cell(ui, icon, m);
+        ui.add_space(theme::LIST_ICON_GAP); // CSS `.row` gap 12px
+        let font_title = theme::semibold(m.title_pt); // B1：行名 500 字重（设计稿 `.name`）
+        let font_cat = egui::FontId::proportional(m.cat_pt);
+        let trail = row_trail_info(ui, item, show_category, &font_cat);
+        // 标题可用宽 = 剩余宽 − 右列文本宽 − 12px 间隙。
+        let title_avail = (ui.available_width()
+            - if trail.width > 0.0 {
+                trail.width + TRAIL_GAP
+            } else {
+                0.0
+            })
+        .max(1.0);
+        // 标题：占满中列，过长截断。**左对齐贴图标**——`add_sized` 默认
+        // centered_and_justified 会把短标题居中（真机反馈 2026-09-12），
+        // 改为 allocate_exact_size 预留中列矩形 + child Ui
+        // left_to_right 布局（与页脚/引擎行同一惯用法）。
+        let (title_box, _) = ui.allocate_exact_size(
+            egui::vec2(title_avail, m.title_pt + 2.0),
+            egui::Sense::hover(),
+        );
+        let mut title_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(title_box)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        if highlight.is_empty() {
+            // T1：无命中分支与有命中分支（`title_job`）同用 semibold 族——
+            // 空查询清空前后拉丁行名字重不再 400↔600 跳变；中文经小字号
+            // 语义族（阈值 21）仍回落 regular，观感不变。量宽同用 `font_title`。
+            title_ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&item.title)
+                        .font(font_title.clone())
+                        .size(m.title_pt),
+                )
+                .truncate(),
+            );
+        } else {
+            // N6：命中字符段用强调色（`Palette::accent_stroke`——随
+            // ColorizationMode 三档；暗色亮 / 亮色暗，两态文本对比度皆可）。
+            title_ui.add(
+                egui::Label::new(title_job(
+                    &item.title,
+                    highlight,
+                    m.title_pt,
+                    p.accent_stroke,
+                ))
+                .truncate(),
+            );
+        }
+        // 右列：文件结果 = 所在文件夹路径（**中段省略**，无论文件名多长
+        // 都可见）；提示行 = 副标题里的操作提示；其余 = 类别标签。贴右最右。
+        draw_row_trail(ui, m, &trail, &font_cat, p);
+        // 标题自然宽度超出可用宽 = 被截断（供行 tooltip 判定；
+        // egui 0.36 无 Response::truncated()，用量宽比较）
+        text_width(ui, &item.title, font_title) > title_avail
+    })
+    .inner
+}
+
+/// 右列信息：完整文本、截断后绘制宽度及类型标记。
+struct RowTrail {
+    full: Option<String>,
+    width: f32,
+    file_item: bool,
+    invalid_direct: bool,
+}
+
+/// 计算右列文本与宽度（文件路径/提示副标题/类别徽标）。
+fn row_trail_info(
+    ui: &mut egui::Ui,
+    item: &PanelItem,
+    show_category: bool,
+    font_cat: &egui::FontId,
+) -> RowTrail {
+    // ── 右列文本（uid 2026-09-14，B5 修订：文件地址常显）──────────
+    // 文件结果：右列显示**所在文件夹路径**，替代来源类别标签。理由：
+    // ① B5 把路径挪进 hover tooltip 后，文件搜索结果「看不到文件在哪」
+    //    （真机反馈）；② 文件结果的类别标签恒为「命令」
+    //    （`category_label_for` 对 `com.ddrun.filesearch` 走 `cat.command`
+    //    兜底），对该结果无信息量；③ 行高仍取 `m.row_h`（D8 40px /
+    //    密度档同构），**不动几何契约**——两行方案已被
+    //    `docs/icons-typography-plan.md` §5.3 明确不采纳。
+    // 非文件结果：维持类别标签（「应用 / 网页 / 系统」等）不变。
+    let file_item = is_file_item(item);
+    let hint_item = is_hint_item(item);
+    // 加固④：失效直达行（"invalid" tag，数据层 items.rs 打标）→ 右列
+    // danger「路径不存在」（文案取副标题首段 = 数据层已本地化前缀，
+    // 与 tooltip 同源、免 lang 透传）；invoke 拒绝 toast 双层保留。
+    let invalid_direct = invalid_direct_trail(item).is_some();
+    // 右列口径统一在 `trail_full_for` 里：失效直达 → 提示行副标题 →
+    // 文件项所在文件夹 → 类别标签。
+    let full: Option<String> = trail_full_for(item, show_category);
+    // 右列宽：路径 / 提示副标题 / 窗口应用名上限 = 可用宽 × 45%（下限
+    // 120px，窄面板下不退化 成空串）；类别标签沿用 90px 截断。
+    let trail_cap = if file_item || hint_item || is_window_item(item) {
+        (ui.available_width() * FILE_PATH_W_FRACTION).max(FILE_PATH_MIN_W)
+    } else {
+        CAT_LABEL_MAX_W
+    };
+    let width = full
+        .as_deref()
+        .map(|s| text_width(ui, s, font_cat.clone()).min(trail_cap))
+        .unwrap_or(0.0);
+    RowTrail {
+        full,
+        width,
+        file_item,
+        invalid_direct,
+    }
+}
+
+/// 绘制右列文本（文件路径中段省略；失效直达用 danger 色）。
+fn draw_row_trail(
+    ui: &mut egui::Ui,
+    m: theme::ListMetrics,
+    trail: &RowTrail,
+    font_cat: &egui::FontId,
+    p: &theme::Palette,
+) {
+    let Some(trail_text) = trail.full.as_ref() else {
+        return;
+    };
+    if trail.width <= 0.0 {
+        return;
+    }
+    let disp = if trail.file_item {
+        middle_ellipsis(ui, trail_text, font_cat, trail.width)
+    } else {
+        trail_text.clone()
+    };
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.add_sized(
+            egui::vec2(trail.width, m.title_pt + 2.0),
+            egui::Label::new(egui::RichText::new(disp).size(m.cat_pt).color(
+                if trail.invalid_direct {
+                    p.danger_text
+                } else {
+                    p.text3
+                },
+            ))
+            .truncate(),
+        );
+    });
+}
+
+/// 选中指示条（左缘 3px accent）与键盘焦点环。
+fn draw_row_indicators(
+    ui: &egui::Ui,
+    row_rect: egui::Rect,
+    sel_t: f32,
+    selected: bool,
+    focus_ring: bool,
+    p: &theme::Palette,
+) {
+    // 选中指示条：行左缘 3px accent（`.row.selected::before`：left 0 / top-bottom 8 / 圆角 2）。
+    // 画在 Frame 背景之后（x 0..3 区域无内容，不与文字重叠）。
+    // M1：竖条随 `sel_t` 淡入淡出（几何不变；mix 预乘插值 = 色 × 不透明度）。
+    if sel_t > 0.004 {
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(row_rect.left(), row_rect.top() + 8.0),
+                egui::pos2(
+                    row_rect.left() + theme::ACCENT_BAR_W,
+                    row_rect.bottom() - 8.0,
+                ),
+            ),
+            egui::CornerRadius::same(2),
+            // B2：线状小元素用 accent_stroke（暗色 brand[100]）
+            theme::mix(egui::Color32::TRANSPARENT, p.accent_stroke, sel_t),
+        );
+    }
+    // A-4/A-01：键盘移动选中后的焦点环（不取 egui focus）。
+    if selected && focus_ring {
+        crate::ui::focus::paint_focus_ring(ui.painter(), row_rect, theme::ROW_RADIUS.into(), p);
+    }
+}
+
+/// 整行 AccessKit 名称（标题 + 类别）。
+fn row_a11y_label(item: &PanelItem) -> String {
+    match item.result_category.as_deref() {
+        Some(cat) if !cat.is_empty() => format!("{}，{}", item.title, cat),
+        _ => item.title.clone(),
+    }
+}
+
+/// 行 hover tooltip 文本（文件项恒给完整副标题路径；其余按截断与否组合）。
+fn row_tooltip_text(item: &PanelItem, title_truncated: bool) -> String {
+    if is_file_item(item) {
+        item.subtitle.clone()
+    } else {
+        match (title_truncated, item.subtitle.is_empty()) {
+            (true, false) => format!("{}\n{}", item.title, item.subtitle),
+            (true, true) => item.title.clone(),
+            (false, false) => item.subtitle.clone(),
+            (false, true) => String::new(),
+        }
     }
 }
 
