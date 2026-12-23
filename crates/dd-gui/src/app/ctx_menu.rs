@@ -308,34 +308,43 @@ impl PaletteApp {
                 ctx.request_repaint();
             }
             CtxAction::Extension { command_id } => {
-                // 与 Default 相同的防陈旧校验（ext_id 取自当前列表项），
-                // 以 `sender=context_menu` + `selected_item_id` 回调扩展 invoke。
-                let Some(item) = self
-                    .view
-                    .stack
-                    .current()
-                    .list
-                    .filtered()
-                    .find(|(i, it)| *i == state.visible_idx && it.id == state.item_id)
-                    .map(|(_, it)| it.clone())
-                else {
-                    log::debug!(
-                        "[dd-gui] 右键菜单：列表已刷新，丢弃陈旧激活（item={}）",
-                        state.item_id
-                    );
-                    return;
-                };
-                let query = self.view.stack.current().list.query().to_owned();
-                let params =
-                    crate::result::context_menu_invoke_params(command_id, &state.item_id, &query);
-                log::debug!(
-                    "[dd-gui] 右键菜单：扩展动作 {}（ext={}）",
-                    command_id,
-                    item.ext_id
-                );
-                self.dispatch_invoke(ctx, &item.ext_id, params);
+                self.activate_ctx_menu_extension(ctx, command_id, &state)
             }
         }
+    }
+
+    /// 右键菜单：扩展动作激活（防陈旧校验后以 context_menu 身份回调扩展）。
+    fn activate_ctx_menu_extension(
+        &mut self,
+        ctx: &egui::Context,
+        command_id: &str,
+        state: &CtxMenuState,
+    ) {
+        // 与 Default 相同的防陈旧校验（ext_id 取自当前列表项），
+        // 以 `sender=context_menu` + `selected_item_id` 回调扩展 invoke。
+        let Some(item) = self
+            .view
+            .stack
+            .current()
+            .list
+            .filtered()
+            .find(|(i, it)| *i == state.visible_idx && it.id == state.item_id)
+            .map(|(_, it)| it.clone())
+        else {
+            log::debug!(
+                "[dd-gui] 右键菜单：列表已刷新，丢弃陈旧激活（item={}）",
+                state.item_id
+            );
+            return;
+        };
+        let query = self.view.stack.current().list.query().to_owned();
+        let params = crate::result::context_menu_invoke_params(command_id, &state.item_id, &query);
+        log::debug!(
+            "[dd-gui] 右键菜单：扩展动作 {}（ext={}）",
+            command_id,
+            item.ext_id
+        );
+        self.dispatch_invoke(ctx, &item.ext_id, params);
     }
 }
 

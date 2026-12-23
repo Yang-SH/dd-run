@@ -503,50 +503,16 @@ fn draw_settings_footer(app: &PaletteApp, ui: &mut egui::Ui, p: &theme::Palette)
 ///   与基准不同才接管选中——静止不动的鼠标不抢占键盘（Tab/↓/↑）选中，修复
 ///   「一直按 ↑ 滚到顶部时，内容从静止鼠标下方滑过把选中抢回鼠标所在行」。
 pub(crate) fn draw_list(app: &mut PaletteApp, ui: &mut egui::Ui) {
-    // M5 批次 3：本帧主题色板（组件色统一经 Palette，不写裸色值）
-    let p = theme::Palette::of(ui.visuals().dark_mode);
-    // F2：列表密度档 → 行几何/排印指标（行高/字号/图标格一档联动）
-    let metrics = theme::ListMetrics::of(app.draft.settings.density);
-    // F7（2026-10-10）：PgUp/PgDn 页步长 = 本帧可视行数（面板可用高 /
-    // 行高实测，三档密度 metrics.row_h——**不能用常量 ROW_H**，见 D8 契约）。
-    // 用面板可用高近似 ScrollArea 可视高（页脚/边距占比小，翻页步长允许
-    // 粗粒度）；下限钳制在 set_page_step 内。须在下方 `self.view.stack.current()`
-    // 不可变借用前完成回写。
-    let page_rows = (ui.available_height() / metrics.row_h.max(1.0)) as usize;
-    app.view.stack.current_mut().list.set_page_step(page_rows);
-    // P2 v5：行填充材质适配（hover 分档 + selected 玻璃化治扫动闪烁，
-    // 见 `theme::row_fills`——循环外一次解析，行内直用）。
-    let row_fills = theme::row_fills(
-        ui.visuals().dark_mode,
-        app.draft.settings.backdrop,
-        app.window.backdrop_active,
-    );
-    // 本帧鼠标指针屏幕坐标（用于区分「鼠标真的动了」vs「内容在静止鼠标下滚动」）。
-    let current_hover_pos = ui.input(|i| i.pointer.hover_pos());
-
-    // 先把需要的状态拷贝出来（释放对 `self` 的不可变借用），
-    // 以便循环结束后可写回 hover/click 结果，避免借用冲突。
-    let (is_loading, empty, selected, query_empty) = {
-        let page = app.view.stack.current();
-        (
-            // 首拉 Loading（`open_page` 置位）或**延迟骨架到期**——快速补拉
-            // （Everything 温热 ~50ms）在延迟窗口内落地则全程无骨架闪烁；
-            // 慢补拉到期才显示骨架（真机 2026-09-14：输入后删一个字「页面闪一下」）。
-            page.is_loading || page.skeleton_due(std::time::Instant::now()),
-            page.empty.clone(),
-            page.list.selected_index(),
-            page.list.query().is_empty(),
-        )
-    };
-    let scroll_to_top = app.view.stack.current().scroll_to_top;
-    // 延迟骨架未到期 → 预约到点重绘（无输入事件时也能按时切骨架）。
-    if let Some(deadline) = app.view.stack.current().skeleton_after {
-        let now = std::time::Instant::now();
-        if now < deadline {
-            ui.ctx().request_repaint_after(deadline - now);
-        }
-    }
-
+    let frame = prepare_list_frame(app, ui);
+    let p = frame.p;
+    let metrics = frame.metrics;
+    let row_fills = frame.row_fills;
+    let current_hover_pos = frame.current_hover_pos;
+    let is_loading = frame.is_loading;
+    let empty = frame.empty;
+    let selected = frame.selected;
+    let query_empty = frame.query_empty;
+    let scroll_to_top = frame.scroll_to_top;
     // F8：可见项**借用表**（不 clone 项数据，消除每帧深拷贝）；借用存活至
     // ScrollArea 闭包结束（NLL），期间禁止 `&mut self`（写回全部后置）。
     // 置于骨架/空态分支前——`items.is_empty()` 空态判定即消费它。
@@ -642,6 +608,75 @@ pub(crate) fn draw_list(app: &mut PaletteApp, ui: &mut egui::Ui) {
         outcome.hovered,
     );
     apply_list_context_menu_triggers(app, ui, outcome.right_clicked, outcome.selected_rect);
+}
+
+struct ListFrameState {
+    p: theme::Palette,
+    metrics: theme::ListMetrics,
+    row_fills: theme::RowFills,
+    current_hover_pos: Option<egui::Pos2>,
+    is_loading: bool,
+    empty: Option<String>,
+    selected: Option<usize>,
+    query_empty: bool,
+    scroll_to_top: bool,
+}
+
+fn prepare_list_frame(app: &mut PaletteApp, ui: &mut egui::Ui) -> ListFrameState {
+    // M5 批次 3：本帧主题色板（组件色统一经 Palette，不写裸色值）
+    let p = theme::Palette::of(ui.visuals().dark_mode);
+    // F2：列表密度档 → 行几何/排印指标（行高/字号/图标格一档联动）
+    let metrics = theme::ListMetrics::of(app.draft.settings.density);
+    // F7（2026-10-10）：PgUp/PgDn 页步长 = 本帧可视行数（面板可用高 /
+    // 行高实测，三档密度 metrics.row_h——**不能用常量 ROW_H**，见 D8 契约）。
+    // 用面板可用高近似 ScrollArea 可视高（页脚/边距占比小，翻页步长允许
+    // 粗粒度）；下限钳制在 set_page_step 内。须在下方 `self.view.stack.current()`
+    // 不可变借用前完成回写。
+    let page_rows = (ui.available_height() / metrics.row_h.max(1.0)) as usize;
+    app.view.stack.current_mut().list.set_page_step(page_rows);
+    // P2 v5：行填充材质适配（hover 分档 + selected 玻璃化治扫动闪烁，
+    // 见 `theme::row_fills`——循环外一次解析，行内直用）。
+    let row_fills = theme::row_fills(
+        ui.visuals().dark_mode,
+        app.draft.settings.backdrop,
+        app.window.backdrop_active,
+    );
+    // 本帧鼠标指针屏幕坐标（用于区分「鼠标真的动了」vs「内容在静止鼠标下滚动」）。
+    let current_hover_pos = ui.input(|i| i.pointer.hover_pos());
+
+    // 先把需要的状态拷贝出来（释放对 `self` 的不可变借用），
+    // 以便循环结束后可写回 hover/click 结果，避免借用冲突。
+    let (is_loading, empty, selected, query_empty) = {
+        let page = app.view.stack.current();
+        (
+            // 首拉 Loading（`open_page` 置位）或**延迟骨架到期**——快速补拉
+            // （Everything 温热 ~50ms）在延迟窗口内落地则全程无骨架闪烁；
+            // 慢补拉到期才显示骨架（真机 2026-09-14：输入后删一个字「页面闪一下」）。
+            page.is_loading || page.skeleton_due(std::time::Instant::now()),
+            page.empty.clone(),
+            page.list.selected_index(),
+            page.list.query().is_empty(),
+        )
+    };
+    let scroll_to_top = app.view.stack.current().scroll_to_top;
+    // 延迟骨架未到期 → 预约到点重绘（无输入事件时也能按时切骨架）。
+    if let Some(deadline) = app.view.stack.current().skeleton_after {
+        let now = std::time::Instant::now();
+        if now < deadline {
+            ui.ctx().request_repaint_after(deadline - now);
+        }
+    }
+    ListFrameState {
+        p,
+        metrics,
+        row_fills,
+        current_hover_pos,
+        is_loading,
+        empty,
+        selected,
+        query_empty,
+        scroll_to_top,
+    }
 }
 
 /// 绘制列表占位态（Loading 骨架 / 各类空态）；返回 `true` 表示本帧已结束。

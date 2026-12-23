@@ -292,55 +292,17 @@ pub(super) fn draw_index_scope_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: 
 
         // ── 行 2：自定义目录（仅 UI 选中 Custom 时展开）──
         if ui_scope == IndexScope::Custom {
-            card.add_space(8.0);
-            card.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.add_space(CARD_ICON + 12.0);
-                let btn_w = fluent_button_width(ui, apply_label, CONTROL_H);
-                let input_w = (ui.available_width() - btn_w - 8.0).max(160.0);
-                draw_fluent_textbox(
-                    ui,
-                    input_w,
-                    "dd-index-roots",
-                    &mut app.draft.index_roots_buf,
-                    roots_hint,
-                    p,
-                );
-                if fluent_button(ui, apply_label, p) {
-                    apply_clicked = true;
-                }
-            });
-            if let Some(err) = app.draft.index_roots_err {
-                card.horizontal(|ui| {
-                    ui.add_space(CARD_ICON + 12.0);
-                    ui.label(
-                        egui::RichText::new(crate::text::t(lang, err.text_key()))
-                            .size(12.0)
-                            .line_height(Some(16.0))
-                            .color(p.danger_text),
-                    );
-                });
-            } else if active != IndexScope::Custom {
-                card.horizontal(|ui| {
-                    ui.add_space(CARD_ICON + 12.0);
-                    ui.label(
-                        egui::RichText::new(pending_text)
-                            .size(12.0)
-                            .line_height(Some(16.0))
-                            .color(p.text4),
-                    );
-                });
-            }
-            card.add_space(4.0);
-            card.horizontal(|ui| {
-                ui.add_space(CARD_ICON + 12.0);
-                ui.label(
-                    egui::RichText::new(roots_note)
-                        .size(12.0)
-                        .line_height(Some(16.0))
-                        .color(p.text4),
-                );
-            });
+            apply_clicked = draw_index_scope_custom_editor(
+                app,
+                card,
+                p,
+                lang,
+                active,
+                apply_label,
+                roots_hint,
+                roots_note,
+                pending_text,
+            );
         }
     });
 
@@ -364,6 +326,73 @@ pub(super) fn draw_index_scope_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: 
             app.apply_index_scope(ui.ctx(), scope, Vec::new());
         }
     }
+}
+
+/// 搜索栏「索引范围」卡：自定义目录编辑器（输入框、应用按钮与提示行）。
+#[allow(clippy::too_many_arguments)]
+fn draw_index_scope_custom_editor(
+    app: &mut PaletteApp,
+    card: &mut egui::Ui,
+    p: &theme::Palette,
+    lang: crate::settings::Lang,
+    active: crate::settings::IndexScope,
+    apply_label: &str,
+    roots_hint: &str,
+    roots_note: &str,
+    pending_text: &str,
+) -> bool {
+    use crate::settings::IndexScope;
+    let mut apply_clicked = false;
+    card.add_space(8.0);
+    card.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.add_space(CARD_ICON + 12.0);
+        let btn_w = fluent_button_width(ui, apply_label, CONTROL_H);
+        let input_w = (ui.available_width() - btn_w - 8.0).max(160.0);
+        draw_fluent_textbox(
+            ui,
+            input_w,
+            "dd-index-roots",
+            &mut app.draft.index_roots_buf,
+            roots_hint,
+            p,
+        );
+        if fluent_button(ui, apply_label, p) {
+            apply_clicked = true;
+        }
+    });
+    if let Some(err) = app.draft.index_roots_err {
+        card.horizontal(|ui| {
+            ui.add_space(CARD_ICON + 12.0);
+            ui.label(
+                egui::RichText::new(crate::text::t(lang, err.text_key()))
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.danger_text),
+            );
+        });
+    } else if active != IndexScope::Custom {
+        card.horizontal(|ui| {
+            ui.add_space(CARD_ICON + 12.0);
+            ui.label(
+                egui::RichText::new(pending_text)
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.text4),
+            );
+        });
+    }
+    card.add_space(4.0);
+    card.horizontal(|ui| {
+        ui.add_space(CARD_ICON + 12.0);
+        ui.label(
+            egui::RichText::new(roots_note)
+                .size(12.0)
+                .line_height(Some(16.0))
+                .color(p.text4),
+        );
+    });
+    apply_clicked
 }
 
 /// N20（2026-11-22）：「搜索历史」卡——记录开关（默认开）+ 清空按钮。
