@@ -202,30 +202,52 @@ fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
 
     let mut fonts = egui::FontDefinitions::default();
     let mut any_loaded = false;
+    any_loaded |= load_primary_cjk_font(&mut fonts, &cjk_candidates);
+    any_loaded |= load_symbol_font(&mut fonts, sym_candidate);
+    load_latin_fonts(&mut fonts);
+    load_semibold_font_data(&mut fonts, latin_semibold, cjk_bold);
+    any_loaded |= load_icon_font(&mut fonts, &icon_candidates);
+    apply_font_family_orders(&mut fonts);
 
-    if let Some(path) = cjk_candidates
-        .into_iter()
-        .find(|p| std::path::Path::new(p).is_file())
-    {
-        if let Some(data) = load_font_file_with(path, cjk_face_index) {
-            fonts
-                .font_data
-                .insert("cjk".to_owned(), std::sync::Arc::new(data));
-            fonts
-                .families
-                .entry(egui::FontFamily::Proportional)
-                .or_default()
-                .push("cjk".to_owned());
-            fonts
-                .families
-                .entry(egui::FontFamily::Monospace)
-                .or_default()
-                .push("cjk".to_owned());
-            any_loaded = true;
-        } else {
-            log::warn!("[dd-gui] 读 CJK 字体 {path} 失败");
-        }
+    if !any_loaded {
+        log::warn!("[dd-gui] 未找到任何 CJK 字体，中文可能显示为方块");
+        return None;
     }
+    Some(fonts)
+}
+
+/// 加载主 CJK 字体并追加到 Proportional / Monospace 族。
+fn load_primary_cjk_font(fonts: &mut egui::FontDefinitions, cjk_candidates: &[&str]) -> bool {
+    let Some(path) = cjk_candidates
+        .iter()
+        .copied()
+        .find(|p| std::path::Path::new(p).is_file())
+    else {
+        return false;
+    };
+    if let Some(data) = load_font_file_with(path, cjk_face_index) {
+        fonts
+            .font_data
+            .insert("cjk".to_owned(), std::sync::Arc::new(data));
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .push("cjk".to_owned());
+        fonts
+            .families
+            .entry(egui::FontFamily::Monospace)
+            .or_default()
+            .push("cjk".to_owned());
+        true
+    } else {
+        log::warn!("[dd-gui] 读 CJK 字体 {path} 失败");
+        false
+    }
+}
+
+/// 加载符号回退字体（append 在 cjk 之后）。
+fn load_symbol_font(fonts: &mut egui::FontDefinitions, sym_candidate: &str) -> bool {
     if let Some(data) = load_font_file(sym_candidate) {
         // 符号后援：append 在 cjk 之后，egui 字形回退按字体族顺序查找，
         // cjk 缺的 Geometric Shapes/Misc Symbols 落到 seguisym。
@@ -242,12 +264,17 @@ fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
             .entry(egui::FontFamily::Monospace)
             .or_default()
             .push("sym".to_owned());
-        any_loaded = true;
+        true
     } else {
         log::debug!(
             "[dd-gui] 未找到 {sym_candidate}（符号字体）；M3 桩态 ◌ 等符号可能仍显示为方块"
         );
+        false
     }
+}
+
+/// 加载拉丁 regular 字体（SegUIVar 优先、segoeui 兜底）。
+fn load_latin_fonts(fonts: &mut egui::FontDefinitions) {
     // T-09：拉丁 regular 优先 SegUIVar.ttf（variable），segoeui.ttf 紧随兜底。
     // epaint 0.36 不暴露 variable 字重轴（Semibold 仍用静态 seguisb.ttf）；
     // 缺 SegUIVar 的机器自动落到 segoeui，缺文件仅记日志、族首不 panic。
@@ -280,7 +307,14 @@ fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
     if !latin_loaded {
         log::debug!("[dd-gui] 未找到 SegUIVar/segoeui（Latin 回退默认字形）");
     }
-    // 真实 600 字体：只注册 font_data，族绑定在下方 semibold 区统一处理。
+}
+
+/// 真实 600 字体（拉丁 semibold + CJK bold）仅注册 font_data。
+fn load_semibold_font_data(
+    fonts: &mut egui::FontDefinitions,
+    latin_semibold: &str,
+    cjk_bold: &str,
+) {
     if let Some(data) = load_font_file(latin_semibold) {
         fonts
             .font_data
@@ -297,35 +331,44 @@ fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
     } else {
         log::debug!("[dd-gui] 未找到 {cjk_bold}（CJK semibold 回退 regular）");
     }
-    if let Some(path) = icon_candidates
-        .into_iter()
-        .find(|p| std::path::Path::new(p).is_file())
-    {
-        if let Some(data) = load_font_file(path) {
-            fonts
-                .font_data
-                .insert("icons".to_owned(), std::sync::Arc::new(data));
-            // 追加在族末（cjk/sym 之后）：PUA 码位（§8.6 glyph 值）落到图标字体。
-            // 加入 Proportional + Monospace 两个族（列表副标题/键位提示同源显示）。
-            fonts
-                .families
-                .entry(egui::FontFamily::Proportional)
-                .or_default()
-                .push("icons".to_owned());
-            fonts
-                .families
-                .entry(egui::FontFamily::Monospace)
-                .or_default()
-                .push("icons".to_owned());
-            any_loaded = true;
-            log::info!("[dd-gui] 已加载图标字体：{path}");
-        } else {
-            log::warn!("[dd-gui] 读图标字体 {path} 失败");
-        }
-    } else {
-        log::debug!("[dd-gui] 未找到图标字体（SegoeIcons/segmdl2）；glyph 图标将显示为方块");
-    }
+}
 
+/// 加载 glyph 图标字体并追加到族末。
+fn load_icon_font(fonts: &mut egui::FontDefinitions, icon_candidates: &[&str]) -> bool {
+    let Some(path) = icon_candidates
+        .iter()
+        .copied()
+        .find(|p| std::path::Path::new(p).is_file())
+    else {
+        log::debug!("[dd-gui] 未找到图标字体（SegoeIcons/segmdl2）；glyph 图标将显示为方块");
+        return false;
+    };
+    if let Some(data) = load_font_file(path) {
+        fonts
+            .font_data
+            .insert("icons".to_owned(), std::sync::Arc::new(data));
+        // 追加在族末（cjk/sym 之后）：PUA 码位（§8.6 glyph 值）落到图标字体。
+        // 加入 Proportional + Monospace 两个族（列表副标题/键位提示同源显示）。
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .push("icons".to_owned());
+        fonts
+            .families
+            .entry(egui::FontFamily::Monospace)
+            .or_default()
+            .push("icons".to_owned());
+        log::info!("[dd-gui] 已加载图标字体：{path}");
+        true
+    } else {
+        log::warn!("[dd-gui] 读图标字体 {path} 失败");
+        false
+    }
+}
+
+/// 按 F3/真实 600/小字号语义族规则重排字体族序。
+fn apply_font_family_orders(fonts: &mut egui::FontDefinitions) {
     // F3 拉丁主字纠偏（2026-09-13）：显式重排 Proportional 族序——只做两个
     // 动作：`segoe` 提到最前（拉丁/数字主字 = Segoe UI，见函数 doc）、
     // `Ubuntu-Light` 移出，其余成员相对次序一字不动 ⇒ 除拉丁外零路由变化：
@@ -391,12 +434,6 @@ fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
         egui::FontFamily::Name(crate::theme::SEMIBOLD_TEXT_FAMILY.into()),
         sb_text_order,
     );
-
-    if !any_loaded {
-        log::warn!("[dd-gui] 未找到任何 CJK 字体，中文可能显示为方块");
-        return None;
-    }
-    Some(fonts)
 }
 
 /// 非 Windows 系统字体发现（D1，dd-run-改进分析.md §4.9）：O5-a 移除 egui
