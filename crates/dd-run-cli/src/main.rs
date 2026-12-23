@@ -85,104 +85,136 @@ struct SigArgs {
     pubkey_hex: Option<String>,
 }
 
+/// 命令行解析结果（`main` 与 `dispatch` 之间的传递体）。
+struct ParsedArgs {
+    command: Option<Command>,
+    dir: Option<PathBuf>,
+    ext_id: Option<String>,
+    do_invoke: bool,
+    sig_args: SigArgs,
+    ext_new_id: Option<String>,
+}
+
+/// 参数解析结局：`Run` 进入子命令分派；`Exit` 直接以该退出码结束
+/// （`--help` 或参数错误）。
+enum ParseOutcome {
+    Run(Box<ParsedArgs>),
+    Exit(ExitCode),
+}
+
 fn main() -> ExitCode {
     // O4：装配日志后端（级别取 `DDRUN_LOG`，未设 = debug）。自检 CLI 的协议输出走
     // stdout，日志恒走 stderr，两者互不污染。
     dd_protocol::logging::init();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut command: Option<Command> = None;
-    let mut dir: Option<PathBuf> = None;
-    let mut ext_id: Option<String> = None;
-    let mut do_invoke = false;
-    let mut sig_args = SigArgs::default();
-    let mut ext_new_id: Option<String> = None;
+    let parsed = match parse_args(&args) {
+        ParseOutcome::Run(parsed) => *parsed,
+        ParseOutcome::Exit(code) => return code,
+    };
+    dispatch(parsed)
+}
+
+/// 解析命令行参数（`args` 已去掉 argv[0]）。
+fn parse_args(args: &[String]) -> ParseOutcome {
+    let mut parsed = ParsedArgs {
+        command: None,
+        dir: None,
+        ext_id: None,
+        do_invoke: false,
+        sig_args: SigArgs::default(),
+        ext_new_id: None,
+    };
     let mut iter = args.iter();
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "-h" | "--help" => {
                 print_usage();
-                return ExitCode::SUCCESS;
+                return ParseOutcome::Exit(ExitCode::SUCCESS);
             }
-            "--list-extensions" => command = Some(Command::List),
-            "--roundtrip" => command = Some(Command::Roundtrip),
-            "--conformance" => command = Some(Command::Conformance),
-            "--gen-sign-key" => command = Some(Command::GenSignKey),
-            "--sign-ext" => command = Some(Command::SignExt),
-            "--verify-ext-sig" => command = Some(Command::VerifyExtSig),
+            "--list-extensions" => parsed.command = Some(Command::List),
+            "--roundtrip" => parsed.command = Some(Command::Roundtrip),
+            "--conformance" => parsed.command = Some(Command::Conformance),
+            "--gen-sign-key" => parsed.command = Some(Command::GenSignKey),
+            "--sign-ext" => parsed.command = Some(Command::SignExt),
+            "--verify-ext-sig" => parsed.command = Some(Command::VerifyExtSig),
             // §5.4：`--ext-new <ID>` 生成扩展脚手架（目标目录 = `--extensions-dir`
             // 或当前目录；布局与宿主扫描同构——清单平铺在目录根部）。
             "--ext-new" => match iter.next() {
                 Some(value) => {
-                    command = Some(Command::ExtNew);
-                    ext_new_id = Some(value.clone());
+                    parsed.command = Some(Command::ExtNew);
+                    parsed.ext_new_id = Some(value.clone());
                 }
                 None => {
                     log::warn!("错误：`--ext-new` 缺少扩展 id");
-                    return ExitCode::FAILURE;
+                    return ParseOutcome::Exit(ExitCode::FAILURE);
                 }
             },
             // §6.5 `invoke` 有真实副作用（改剪贴板 / 开浏览器 / 关机…）
             // → `--conformance` 默认**不**调用它，必须显式打开。
-            "--invoke" => do_invoke = true,
+            "--invoke" => parsed.do_invoke = true,
             "--ext-id" => match iter.next() {
-                Some(value) => ext_id = Some(value.clone()),
+                Some(value) => parsed.ext_id = Some(value.clone()),
                 None => {
                     log::warn!("错误：`--ext-id` 缺少扩展 id");
-                    return ExitCode::FAILURE;
+                    return ParseOutcome::Exit(ExitCode::FAILURE);
                 }
             },
             "--extensions-dir" => match iter.next() {
-                Some(value) => dir = Some(PathBuf::from(value)),
+                Some(value) => parsed.dir = Some(PathBuf::from(value)),
                 None => {
                     log::warn!("错误：`--extensions-dir` 缺少目录参数");
-                    return ExitCode::FAILURE;
+                    return ParseOutcome::Exit(ExitCode::FAILURE);
                 }
             },
             "--manifest" => match iter.next() {
-                Some(value) => sig_args.manifest = Some(PathBuf::from(value)),
+                Some(value) => parsed.sig_args.manifest = Some(PathBuf::from(value)),
                 None => {
                     log::warn!("错误：`--manifest` 缺少路径参数");
-                    return ExitCode::FAILURE;
+                    return ParseOutcome::Exit(ExitCode::FAILURE);
                 }
             },
             "--exe" => match iter.next() {
-                Some(value) => sig_args.exe = Some(PathBuf::from(value)),
+                Some(value) => parsed.sig_args.exe = Some(PathBuf::from(value)),
                 None => {
                     log::warn!("错误：`--exe` 缺少路径参数");
-                    return ExitCode::FAILURE;
+                    return ParseOutcome::Exit(ExitCode::FAILURE);
                 }
             },
             "--key" => match iter.next() {
-                Some(value) => sig_args.key_file = Some(PathBuf::from(value)),
+                Some(value) => parsed.sig_args.key_file = Some(PathBuf::from(value)),
                 None => {
                     log::warn!("错误：`--key` 缺少路径参数");
-                    return ExitCode::FAILURE;
+                    return ParseOutcome::Exit(ExitCode::FAILURE);
                 }
             },
             "--pubkey" => match iter.next() {
-                Some(value) => sig_args.pubkey_hex = Some(value.clone()),
+                Some(value) => parsed.sig_args.pubkey_hex = Some(value.clone()),
                 None => {
                     log::warn!("错误：`--pubkey` 缺少 hex 参数");
-                    return ExitCode::FAILURE;
+                    return ParseOutcome::Exit(ExitCode::FAILURE);
                 }
             },
             other => {
                 log::warn!("错误：未知参数 `{other}`");
                 print_usage();
-                return ExitCode::FAILURE;
+                return ParseOutcome::Exit(ExitCode::FAILURE);
             }
         }
     }
+    ParseOutcome::Run(Box::new(parsed))
+}
 
-    let Some(command) = command else {
+/// 按解析结果分派子命令。
+fn dispatch(parsed: ParsedArgs) -> ExitCode {
+    let Some(command) = parsed.command else {
         print_usage();
         return ExitCode::FAILURE;
     };
 
-    let explicit_dir = dir.is_some();
-    let dir = dir.unwrap_or_else(default_extensions_dir);
+    let explicit_dir = parsed.dir.is_some();
+    let dir = parsed.dir.unwrap_or_else(default_extensions_dir);
     let opts = ScanOptions {
         platform: manifest::current_platform().to_string(),
         host_version: HOST_VERSION.to_string(),
@@ -192,16 +224,20 @@ fn main() -> ExitCode {
     match command {
         Command::List => list_extensions(&dir, &opts, explicit_dir),
         Command::Roundtrip => roundtrip(&dir, &opts, explicit_dir),
-        Command::Conformance => {
-            conformance(&dir, &opts, explicit_dir, do_invoke, ext_id.as_deref())
-        }
-        Command::GenSignKey => gen_sign_key(sig_args.key_file.as_deref()),
-        Command::SignExt => sign_ext_cmd(&sig_args),
-        Command::VerifyExtSig => verify_ext_sig_cmd(&sig_args),
+        Command::Conformance => conformance(
+            &dir,
+            &opts,
+            explicit_dir,
+            parsed.do_invoke,
+            parsed.ext_id.as_deref(),
+        ),
+        Command::GenSignKey => gen_sign_key(parsed.sig_args.key_file.as_deref()),
+        Command::SignExt => sign_ext_cmd(&parsed.sig_args),
+        Command::VerifyExtSig => verify_ext_sig_cmd(&parsed.sig_args),
         // §5.4：脚手架目标目录 = 显式 `--extensions-dir`（此时不作扫描目录语义，
         // 仅作落点）或当前工作目录——**不**用默认示例目录（那是自检扫描语境）。
         Command::ExtNew => {
-            let Some(id) = ext_new_id.as_deref() else {
+            let Some(id) = parsed.ext_new_id.as_deref() else {
                 log::warn!("错误：`--ext-new` 缺少扩展 id");
                 return ExitCode::FAILURE;
             };
@@ -957,7 +993,29 @@ fn conformance_after_open(
     do_invoke: bool,
     expected_id: &str,
 ) -> ExitCode {
-    // ② initialize（§5 握手 + §5.3 版本协商）
+    let Some(init) = conformance_initialize(&mut backend, &mut check, expected_id) else {
+        return summarize(check, started);
+    };
+    let Some(commands) = conformance_top_level(&mut backend, &mut check, expected_id) else {
+        return summarize(check, started);
+    };
+    if conformance_fallback(&mut backend, &mut check, &init).is_none() {
+        return summarize(check, started);
+    }
+    conformance_get_command(&mut backend, &mut check, &commands);
+    conformance_get_items(&mut backend, &mut check, &commands, expected_id);
+    conformance_invoke(&mut backend, &mut check, &commands, do_invoke);
+    conformance_host_requests(&mut backend, &mut check, &init);
+    conformance_close(backend, &mut check);
+    summarize(check, started)
+}
+
+/// 步骤 ② initialize（§5 握手 + §5.3 版本协商）：失败时打印 stderr 末尾并返回 `None`。
+fn conformance_initialize(
+    backend: &mut Backend,
+    check: &mut Check,
+    expected_id: &str,
+) -> Option<InitializeResult> {
     let init = match backend.initialize(PROTOCOL_VERSION, HOST_VERSION) {
         Ok(r) => r,
         Err(e) => {
@@ -966,7 +1024,7 @@ fn conformance_after_open(
             if !err.trim().is_empty() {
                 println!("     扩展 stderr 末尾：{}", tail(&err, 400));
             }
-            return summarize(check, started);
+            return None;
         }
     };
     check.pass(
@@ -996,10 +1054,18 @@ fn conformance_after_open(
             );
         }
     }
+    Some(init)
+}
 
-    // ③ top_level_commands（§6.1）+ 结构校验（§8.1 / §8.2）
+/// 步骤 ③ top_level_commands（§6.1）+ 结构校验（§8.1 / §8.2）；
+/// 请求失败或缺 `commands` 数组时返回 `None`。
+fn conformance_top_level(
+    backend: &mut Backend,
+    check: &mut Check,
+    expected_id: &str,
+) -> Option<Vec<Value>> {
     let commands = match call_json(
-        &mut backend,
+        backend,
         METHOD_TOP_LEVEL_COMMANDS,
         serde_json::json!({}),
         process::TIMEOUT_TOP_LEVEL_COMMANDS,
@@ -1008,12 +1074,12 @@ fn conformance_after_open(
             Some(list) => list.clone(),
             None => {
                 check.fail("3) top_level", "result 缺少 `commands` 数组（§6.1）");
-                return summarize(check, started);
+                return None;
             }
         },
         Err(e) => {
             check.fail("3) top_level", e);
-            return summarize(check, started);
+            return None;
         }
     };
     if commands.is_empty() {
@@ -1087,9 +1153,15 @@ fn conformance_after_open(
             );
         }
     }
+    Some(commands)
+}
 
-    // ④ fallback_commands（§6.2）—— 非空 ⟺ has_fallback
-    //
+/// 步骤 ④ fallback_commands（§6.2）—— 非空 ⟺ has_fallback；调用失败返回 `None`。
+fn conformance_fallback(
+    backend: &mut Backend,
+    check: &mut Check,
+    init: &InitializeResult,
+) -> Option<Vec<Value>> {
     // ⚠️ `has_fallback=false` 时**跳过调用**：宿主按声明不会调用该方法，扩展不实现该分发臂
     // 是**合法**的（`dd-ext-sample` 即如此，清单 `has_fallback: false`）。旧实现无条件调用，
     // 把合法示例判成 `-32601` 红灯 —— 属「工具 ↔ 契约」判据不一致（2026-09-17 修）。
@@ -1101,7 +1173,7 @@ fn conformance_after_open(
         Vec::new()
     } else {
         match call_json(
-            &mut backend,
+            backend,
             METHOD_FALLBACK_COMMANDS,
             serde_json::json!({}),
             process::TIMEOUT_FALLBACK_COMMANDS,
@@ -1113,7 +1185,7 @@ fn conformance_after_open(
                 .unwrap_or_default(),
             Err(e) => {
                 check.fail("4) fallback", e);
-                return summarize(check, started);
+                return None;
             }
         }
     };
@@ -1151,16 +1223,19 @@ fn conformance_after_open(
             );
         }
     }
+    Some(fallback)
+}
 
-    // ⑤ get_command（§6.4）—— 顶层 id 必须可复热，否则桩态点击必失败
+/// 步骤 ⑤ get_command（§6.4）—— 顶层 id 必须可复热，否则桩态点击必失败。
+fn conformance_get_command(backend: &mut Backend, check: &mut Check, commands: &[Value]) {
     let mut not_reheatable: Vec<String> = Vec::new();
-    for item in &commands {
+    for item in commands {
         let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
         if id.is_empty() {
             continue;
         }
         match call_json(
-            &mut backend,
+            backend,
             METHOD_GET_COMMAND,
             serde_json::json!({ "id": id }),
             process::TIMEOUT_GET_COMMAND,
@@ -1188,8 +1263,15 @@ fn conformance_after_open(
             ),
         );
     }
+}
 
-    // ⑥ get_items（§6.3）—— 把每个 page 命令走一遍
+/// 步骤 ⑥ get_items（§6.3）—— 把每个 page 命令走一遍。
+fn conformance_get_items(
+    backend: &mut Backend,
+    check: &mut Check,
+    commands: &[Value],
+    expected_id: &str,
+) {
     let pages: Vec<String> = commands
         .iter()
         .filter_map(|item| {
@@ -1208,7 +1290,7 @@ fn conformance_after_open(
         let mut problems: Vec<String> = Vec::new();
         for page_id in &pages {
             match call_json(
-                &mut backend,
+                backend,
                 METHOD_GET_ITEMS,
                 serde_json::json!({ "page_id": page_id }),
                 process::TIMEOUT_GET_ITEMS,
@@ -1260,8 +1342,15 @@ fn conformance_after_open(
             }
         }
     }
+}
 
-    // ⑦ invoke（§6.5 + §8.3）—— 默认跳过（真实副作用）
+/// 步骤 ⑦ invoke（§6.5 + §8.3）—— 默认跳过（真实副作用）。
+fn conformance_invoke(
+    backend: &mut Backend,
+    check: &mut Check,
+    commands: &[Value],
+    do_invoke: bool,
+) {
     if do_invoke {
         match commands
             .first()
@@ -1274,7 +1363,7 @@ fn conformance_after_open(
                     "sender": "top_level",
                     "context": { "query": "dd-run-conformance" }
                 });
-                match call_json(&mut backend, METHOD_INVOKE, params, process::TIMEOUT_INVOKE) {
+                match call_json(backend, METHOD_INVOKE, params, process::TIMEOUT_INVOKE) {
                     // 注意：`call` 已解开信封，直接拿内层 result 判 `kind`
                     // （**不是** `result.kind`——那正是漏检过的错误形状）。
                     Ok(v) => match command_result_kind(&v) {
@@ -1295,8 +1384,10 @@ fn conformance_after_open(
     } else {
         check.warn("7) invoke", "已跳过（有真实副作用；需要时加 --invoke）");
     }
+}
 
-    // ⑧ host/* 反向请求（§7）—— dd-host 已自动应答（已声明回 {}，未声明回 -32601）
+/// 步骤 ⑧ host/* 反向请求（§7）—— dd-host 已自动应答（已声明回 {}，未声明回 -32601）。
+fn conformance_host_requests(backend: &mut Backend, check: &mut Check, init: &InitializeResult) {
     let used = backend.drain_host_requests();
     if used.is_empty() {
         check.pass(
@@ -1331,14 +1422,14 @@ fn conformance_after_open(
             );
         }
     }
+}
 
-    // ⑨ close（§6.6）
+/// 步骤 ⑨ close（§6.6）。
+fn conformance_close(backend: Backend, check: &mut Check) {
     match backend.close() {
         Ok(()) => check.pass("9) close", "连接已优雅关闭"),
         Err(e) => check.fail("9) close", e),
     }
-
-    summarize(check, started)
 }
 
 /// 输出结论并按失败数决定退出码。

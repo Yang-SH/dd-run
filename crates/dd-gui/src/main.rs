@@ -47,6 +47,22 @@ use dd_host::cache::{ColdStartTimer, FrozenCache};
 use dd_host::manifest;
 
 fn main() -> eframe::Result {
+    init_process();
+    let viewport = build_viewport();
+    let options = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "dd-run",
+        options,
+        Box::new(|cc| Ok(Box::new(create_app(cc)))),
+    )
+}
+
+/// 进程级初始化（进入 eframe 之前）：panic 取证、日志后端、单实例互斥、
+/// 系统高对比度初值。
+fn init_process() {
     // R-25：panic 取证 hook（进程入口最早挂上——后续任何阶段的未知崩溃都
     // 追加写 `%APPDATA%\dd-run\logs\panic.log`；hook 内失败静默放弃，默认
     // panic 流程不变，见 crashlog 模块文档）。
@@ -70,13 +86,11 @@ fn main() -> eframe::Result {
         log::info!("高对比度模式已启用：{:?}", colors);
     }
     dd_gui::theme::set_high_contrast(hc);
+}
 
-    // A2 冷启动计时起点：**进程进入 main 即开始**，覆盖 eframe 窗口创建 +
-    // 聚合全过程（M6 批次 6.2 起 CJK 字体改为后台线程加载，不在主路径上——
-    // 旧注释"覆盖字体加载 22MB"已随异步化失效，首帧用 egui 默认字体）。
-    let mut cold = ColdStartTimer::new();
-    cold.mark_spawn_start();
-    let viewport = egui::ViewportBuilder::default()
+/// 主面板窗口的 Viewport 规格（初始屏幕外 + 隐藏 + 置顶无边框）。
+fn build_viewport() -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default()
         .with_inner_size([APP_W, APP_H])
         // v4.7 D31：透明视觉恒创建——材质生效时 DWM 系统材质从面板半透明
         // 浓淡层下透出（M1 2026-09-13）；未生效（Win10 / 22621 以下回退）时
@@ -95,131 +109,136 @@ fn main() -> eframe::Result {
         // 8 方向边缘热区接管，BeginResize 原生循环）；下限防缩破布局。
         .with_resizable(true)
         .with_min_inner_size([460.0, 400.0])
-        .with_visible(false); // 初始隐藏，热键唤起
-    let options = eframe::NativeOptions {
-        viewport,
-        ..Default::default()
+        .with_visible(false) // 初始隐藏，热键唤起
+}
+
+/// 启动主题与托盘语言/热键标签初值：返回解析后的生效语言（供聚合线程使用）。
+fn apply_startup_settings(
+    egui_ctx: &egui::Context,
+    settings: &dd_gui::settings::Settings,
+) -> dd_gui::settings::Lang {
+    // M5 批次 3：注册亮/暗双视觉 + 主题偏好（批次 4.0 起偏好来自
+    // 持久化配置，缺省跟随系统；须在任何绘制前应用，egui 会按
+    // 系统亮暗自动在两套 Style 间 re-resolve）。
+    // v4.13 D38：托盘菜单语言与生效语言同步（菜单每次右键即席创建，
+    // 读共享原子量；此处设初值，设置页切换经 apply_lang 更新）。
+    let resolved_lang = match settings.lang {
+        dd_gui::settings::Lang::FollowSystem => dd_gui::platform::system_ui_lang(),
+        l => l,
     };
-    eframe::run_native(
-        "dd-run",
-        options,
-        Box::new(|cc| {
-            setup_cjk_fonts(&cc.egui_ctx);
-            // M5 批次 3：注册亮/暗双视觉 + 主题偏好（批次 4.0 起偏好来自
-            // 持久化配置，缺省跟随系统；须在任何绘制前应用，egui 会按
-            // 系统亮暗自动在两套 Style 间 re-resolve）。
-            let settings = dd_gui::settings::Settings::load();
-            // v4.13 D38：托盘菜单语言与生效语言同步（菜单每次右键即席创建，
-            // 读共享原子量；此处设初值，设置页切换经 apply_lang 更新）。
-            let resolved_lang = match settings.lang {
-                dd_gui::settings::Lang::FollowSystem => dd_gui::platform::system_ui_lang(),
-                l => l,
-            };
-            dd_gui::tray::set_tray_lang(resolved_lang);
-            // R-19：托盘 tooltip / 菜单尾缀跟随当前热键组合（托盘线程 spawn 前
-            // 写入初值；改绑注册成功后由 poll_hotkey 同步）。
-            dd_gui::tray::set_tray_hotkey_label(dd_gui::settings::hotkey_combo_label(
-                settings.hotkey_mods,
-                settings.hotkey_vk,
-            ));
-            // v4.7 D31：启动先按不透明注册（HWND 未捕获、材质成败未知）；
-            // 首个 ui 帧捕获 HWND 后由 refresh_backdrop 按结果切换浓淡层（M1）。
-            theme::apply(
-                &cc.egui_ctx,
-                theme::theme_preference(settings.theme),
-                None,
-                theme::Colorization::from_settings(&settings),
-            );
-            // 常驻窗口方案（docs/cloak-launcher-2026-12-07.md §4.3）：不再发
-            // 运行期 `Visible(false)`——窗口自首帧起一直 `WS_VISIBLE`，显隐唯一
-            // 开关是 DWM cloak（首帧 ui 内先 cloak 再一次性 SW_SHOWNOACTIVATE）。
-            // `with_visible(false)` 保留：它只决定「创建时不激活、不抢焦点」。
-            //
-            // P1 快速路径（§4.1 / §6.3）：`FastCtx` 与热键线程、UI 线程共持——
-            // 热键线程读就绪帧/目标尺寸并直接 cloak off，UI 线程只写这些原子量。
-            let panel_open = Arc::new(AtomicBool::new(false));
-            let fast = FastCtx::new(Arc::clone(&panel_open));
-            let hotkey = HotkeyThread::spawn(
-                cc.egui_ctx.clone(),
-                settings.hotkey_mods,
-                settings.hotkey_vk,
-                Arc::clone(&fast),
-            );
-            // 系统托盘（设计稿 10C：常驻图标 + 左键 toggle + 右键原生菜单 +
-            // 唯一退出入口；失败线程内降级，不影响面板）。click_flag = Toggle
-            // 点击在途旗标（修复失焦隐藏与 Toggle 的「闪黑又展示」竞态）。
-            let tray_click_flag = Arc::new(AtomicBool::new(false));
-            let tray = TrayThread::spawn(cc.egui_ctx.clone(), Arc::clone(&tray_click_flag));
-            // v4.16 真机修复（拖拽后面板空白）重绘看门狗：面板打开期间每秒
-            // 强制重绘一次——自愈「GL surface 在原生拖拽/缩放模态循环内
-            // present 失败遗留的空白表面」（循环内无输入事件时 egui 不会自行
-            // 重绘，空白会一直停留）。隐藏期间（panel_open=false）零唤醒。
-            {
-                let ctx = cc.egui_ctx.clone();
-                let open = Arc::clone(&panel_open);
-                std::thread::spawn(move || loop {
-                    std::thread::sleep(std::time::Duration::from_secs(1));
-                    if open.load(std::sync::atomic::Ordering::Relaxed) {
-                        ctx.request_repaint();
-                    }
-                });
-            }
-            // M3 磁盘桩缓存（读桩不拉起进程 A6；目录 = 数据根目录/cache）
-            // PaletteApp 持有一份副本：设置页搜索引擎变更触发重聚合时复用。
-            let cache = manifest::cache_dir().map(FrozenCache::new);
-            // M3 A2 冷启动计时起点：进程就绪即开始（聚合线程随后启动）
-            let mut cold = ColdStartTimer::new();
-            cold.mark_spawn_start();
-            // 可配置搜索引擎（2026-09-05）：spawn 前把引擎表注入 websearch
-            // 扩展环境（DD_WEBSEARCH_ENGINES），面板「网络搜索」按配置渲染。
-            let engines_env = settings.search_engines_env();
-            let disabled = settings.disabled_extensions.clone();
-            // 2026-12-08 索引范围：冷启动也走覆盖副本，否则 sidecar 读不到
-            // DD_EXT_CFG_INDEX_SCOPE，范围设置要等首次重聚合才生效。
-            let ext_settings = settings.ext_settings_with_index_scope();
-            // 2026-12-07 文件搜索后端：冷启动也要带 DDRUN_DISABLE_EVERYTHING。
-            let file_search_use_everything = settings.file_search_use_everything;
-            let (agg_tx, agg_rx) = mpsc::channel();
-            spawn_aggregation(
-                agg_tx,
-                cache.clone(),
-                engines_env,
-                disabled,
-                resolved_lang,
-                file_search_use_everything,
-                ext_settings,
-            );
-            let mut app = PaletteApp::new(
-                hotkey,
-                tray.events,
-                tray_click_flag,
-                agg_rx,
-                cold,
-                cache,
-                settings,
-                panel_open,
-                fast,
-            );
-            // §5.1：装载使用频次（usage.json → pool.usage → Root 排序快照）。
-            // 保持 PaletteApp::new 纯注入（8 参数不变），文件系统副作用在此显式装配。
-            app.load_usage();
-            // N20：装载搜索历史（history.json → 内存表；R-02 读写惯例同上）。
-            app.load_query_history();
-            // 加固②：启动骤降检测（config 命令数较备份环最新档骤降 → toast
-            // 指引设置页恢复；备份缺失/为空/损坏静默不虚警）。
-            app.check_startup_config_drop();
-            // N17：命令热键槽启动同步（settings.command_hotkeys → 线程批量
-            // 注册；slot 0 已在 spawn 时按 settings 注册）。
-            app.sync_command_hotkey_slots();
-            // §5.2：启动时检查更新（settings.check_updates，默认关；结果落地为
-            // toast——面板隐藏期间暂存，下次唤起可见）。
-            app.maybe_autostart_update_check();
-            // 常驻窗口方案（§4.3 缺口 A2）：现有代码没有任何启动期 hide()，
-            // 不补这一步「就绪帧」恒为空、首次唤起永远走 fallback，且启动窗口
-            // 尺寸是 viewport 默认值。在聚合已 kicked off 之后按记忆/基准尺寸
-            // 预约一帧就绪帧（窗口仍在屏幕外）。
-            app.prime_ready_frame(&cc.egui_ctx);
-            Ok(Box::new(app))
-        }),
-    )
+    dd_gui::tray::set_tray_lang(resolved_lang);
+    // R-19：托盘 tooltip / 菜单尾缀跟随当前热键组合（托盘线程 spawn 前
+    // 写入初值；改绑注册成功后由 poll_hotkey 同步）。
+    dd_gui::tray::set_tray_hotkey_label(dd_gui::settings::hotkey_combo_label(
+        settings.hotkey_mods,
+        settings.hotkey_vk,
+    ));
+    // v4.7 D31：启动先按不透明注册（HWND 未捕获、材质成败未知）；
+    // 首个 ui 帧捕获 HWND 后由 refresh_backdrop 按结果切换浓淡层（M1）。
+    theme::apply(
+        egui_ctx,
+        theme::theme_preference(settings.theme),
+        None,
+        theme::Colorization::from_settings(settings),
+    );
+    resolved_lang
+}
+
+/// v4.16 真机修复（拖拽后面板空白）重绘看门狗：面板打开期间每秒强制重绘一次
+/// ——自愈「GL surface 在原生拖拽/缩放模态循环内 present 失败遗留的空白表面」
+/// （循环内无输入事件时 egui 不会自行重绘，空白会一直停留）。隐藏期间
+/// （panel_open=false）零唤醒。
+fn spawn_redraw_watchdog(ctx: egui::Context, panel_open: Arc<AtomicBool>) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        if panel_open.load(std::sync::atomic::Ordering::Relaxed) {
+            ctx.request_repaint();
+        }
+    });
+}
+
+/// eframe 创建回调：字体/主题、后台线程（热键 / 托盘 / 看门狗）、聚合与
+/// `PaletteApp` 装配，以及启动期装载（使用频次、搜索历史、配置骤降检查等）。
+fn create_app(cc: &eframe::CreationContext<'_>) -> PaletteApp {
+    setup_cjk_fonts(&cc.egui_ctx);
+    let settings = dd_gui::settings::Settings::load();
+    let resolved_lang = apply_startup_settings(&cc.egui_ctx, &settings);
+
+    // 常驻窗口方案（docs/cloak-launcher-2026-12-07.md §4.3）：不再发
+    // 运行期 `Visible(false)`——窗口自首帧起一直 `WS_VISIBLE`，显隐唯一
+    // 开关是 DWM cloak（首帧 ui 内先 cloak 再一次性 SW_SHOWNOACTIVATE）。
+    // `with_visible(false)` 保留：它只决定「创建时不激活、不抢焦点」。
+    //
+    // P1 快速路径（§4.1 / §6.3）：`FastCtx` 与热键线程、UI 线程共持——
+    // 热键线程读就绪帧/目标尺寸并直接 cloak off，UI 线程只写这些原子量。
+    let panel_open = Arc::new(AtomicBool::new(false));
+    let fast = FastCtx::new(Arc::clone(&panel_open));
+    let hotkey = HotkeyThread::spawn(
+        cc.egui_ctx.clone(),
+        settings.hotkey_mods,
+        settings.hotkey_vk,
+        Arc::clone(&fast),
+    );
+    // 系统托盘（设计稿 10C：常驻图标 + 左键 toggle + 右键原生菜单 +
+    // 唯一退出入口；失败线程内降级，不影响面板）。click_flag = Toggle
+    // 点击在途旗标（修复失焦隐藏与 Toggle 的「闪黑又展示」竞态）。
+    let tray_click_flag = Arc::new(AtomicBool::new(false));
+    let tray = TrayThread::spawn(cc.egui_ctx.clone(), Arc::clone(&tray_click_flag));
+    spawn_redraw_watchdog(cc.egui_ctx.clone(), Arc::clone(&panel_open));
+    // M3 磁盘桩缓存（读桩不拉起进程 A6；目录 = 数据根目录/cache）
+    // PaletteApp 持有一份副本：设置页搜索引擎变更触发重聚合时复用。
+    let cache = manifest::cache_dir().map(FrozenCache::new);
+    // M3 A2 冷启动计时起点：进程就绪即开始（聚合线程随后启动）
+    let mut cold = ColdStartTimer::new();
+    cold.mark_spawn_start();
+    // 可配置搜索引擎（2026-09-05）：spawn 前把引擎表注入 websearch
+    // 扩展环境（DD_WEBSEARCH_ENGINES），面板「网络搜索」按配置渲染。
+    let engines_env = settings.search_engines_env();
+    let disabled = settings.disabled_extensions.clone();
+    // 2026-12-08 索引范围：冷启动也走覆盖副本，否则 sidecar 读不到
+    // DD_EXT_CFG_INDEX_SCOPE，范围设置要等首次重聚合才生效。
+    let ext_settings = settings.ext_settings_with_index_scope();
+    // 2026-12-07 文件搜索后端：冷启动也要带 DDRUN_DISABLE_EVERYTHING。
+    let file_search_use_everything = settings.file_search_use_everything;
+    let (agg_tx, agg_rx) = mpsc::channel();
+    spawn_aggregation(
+        agg_tx,
+        cache.clone(),
+        engines_env,
+        disabled,
+        resolved_lang,
+        file_search_use_everything,
+        ext_settings,
+    );
+    let mut app = PaletteApp::new(
+        hotkey,
+        tray.events,
+        tray_click_flag,
+        agg_rx,
+        cold,
+        cache,
+        settings,
+        panel_open,
+        fast,
+    );
+    // §5.1：装载使用频次（usage.json → pool.usage → Root 排序快照）。
+    // 保持 PaletteApp::new 纯注入（8 参数不变），文件系统副作用在此显式装配。
+    app.load_usage();
+    // N20：装载搜索历史（history.json → 内存表；R-02 读写惯例同上）。
+    app.load_query_history();
+    // 加固②：启动骤降检测（config 命令数较备份环最新档骤降 → toast
+    // 指引设置页恢复；备份缺失/为空/损坏静默不虚警）。
+    app.check_startup_config_drop();
+    // N17：命令热键槽启动同步（settings.command_hotkeys → 线程批量
+    // 注册；slot 0 已在 spawn 时按 settings 注册）。
+    app.sync_command_hotkey_slots();
+    // §5.2：启动时检查更新（settings.check_updates，默认关；结果落地为
+    // toast——面板隐藏期间暂存，下次唤起可见）。
+    app.maybe_autostart_update_check();
+    // 常驻窗口方案（§4.3 缺口 A2）：现有代码没有任何启动期 hide()，
+    // 不补这一步「就绪帧」恒为空、首次唤起永远走 fallback，且启动窗口
+    // 尺寸是 viewport 默认值。在聚合已 kicked off 之后按记忆/基准尺寸
+    // 预约一帧就绪帧（窗口仍在屏幕外）。
+    app.prime_ready_frame(&cc.egui_ctx);
+    app
 }

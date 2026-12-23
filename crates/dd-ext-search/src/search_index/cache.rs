@@ -189,9 +189,23 @@ pub(crate) fn load_cache_bytes(
 }
 
 /// 缓存被拒绝：记录不含路径/名称的原因，便于判断重建来源（方案 §5.9）。
-pub(crate) fn cache_reject(reason: &'static str) -> Option<Index> {
+pub(crate) fn cache_reject<T>(reason: &'static str) -> Option<T> {
     log::debug!("[dd-ext-filesearch] 本地索引缓存 invalid reason={reason}");
     None
+}
+
+/// 已校验的缓存头（定长 96 字节区）。
+struct CacheHeader {
+    flags: u32,
+    built_at: u64,
+    scope_sig: u64,
+    entry_count: usize,
+    dir_count: usize,
+    lower_len: u64,
+    display_len: u64,
+    dirs_len: u64,
+    info_len: u64,
+    checksum: u64,
 }
 
 pub(crate) fn load_cache_bytes_impl(
@@ -200,6 +214,56 @@ pub(crate) fn load_cache_bytes_impl(
     now: u64,
     max_entries: usize,
 ) -> Option<Index> {
+    let header = parse_cache_header(bytes)?;
+    validate_cache_header(bytes, &header, expected_sig, now)?;
+
+    let dirs_start = CACHE_HEADER_LEN;
+    let dirs_end = dirs_start.checked_add(header.dirs_len as usize)?;
+    let lower_end = dirs_end.checked_add(header.lower_len as usize)?;
+    let display_end = lower_end.checked_add(header.display_len as usize)?;
+    let info_end = display_end.checked_add(header.info_len as usize)?;
+    if info_end != bytes.len() {
+        return cache_reject("payload-boundary");
+    }
+
+    let dirs = parse_cache_dirs(bytes, dirs_start, dirs_end, header.dir_count)?;
+
+    let Some(lower_raw) = bytes.get(dirs_end..lower_end) else {
+        return cache_reject("payload-boundary");
+    };
+    let Some(display_raw) = bytes.get(lower_end..display_end) else {
+        return cache_reject("payload-boundary");
+    };
+    let Ok(lower) = std::str::from_utf8(lower_raw) else {
+        return cache_reject("invalid-utf8-names");
+    };
+    let Ok(display) = std::str::from_utf8(display_raw) else {
+        return cache_reject("invalid-utf8-names");
+    };
+
+    let entries = parse_cache_entries(bytes, display_end, info_end, &header)?;
+
+    if !validate_name_offsets(lower, &entries.lower_starts, None) {
+        return cache_reject("name-offsets-lower");
+    }
+    if !validate_name_offsets(display, &entries.name_starts, Some(&entries.char_lens)) {
+        return cache_reject("name-offsets-display");
+    }
+
+    let mut index = Index::new(header.built_at, header.scope_sig, max_entries);
+    index.lower_names = lower.to_string();
+    index.display_names = display.to_string();
+    index.info = entries.info;
+    index.dirs = dirs;
+    index.truncated = header.flags & 1 != 0;
+    index.incomplete = false;
+    index.unreadable = 0;
+    index.roots_readable = 1;
+    Some(index)
+}
+
+/// 解析定长头：魔数 / 版本 / 标志位 / 各段长度与校验和（截断即拒绝）。
+fn parse_cache_header(bytes: &[u8]) -> Option<CacheHeader> {
     if bytes.len() < CACHE_HEADER_LEN {
         return cache_reject("header-truncated");
     }
@@ -244,16 +308,35 @@ pub(crate) fn load_cache_bytes_impl(
     let Some(checksum) = read_u64(bytes, 72) else {
         return cache_reject("header-truncated");
     };
-    let entry_count = entry_count as usize;
-    let dir_count = dir_count as usize;
+    Some(CacheHeader {
+        flags,
+        built_at,
+        scope_sig,
+        entry_count: entry_count as usize,
+        dir_count: dir_count as usize,
+        lower_len,
+        display_len,
+        dirs_len,
+        info_len,
+        checksum,
+    })
+}
 
+/// 校验头与文件级约束：保留位 / 时间 / 作用域签名 / 大小与条数上限 /
+/// 各段长度恒等式 / info 段长度 / 校验和。
+fn validate_cache_header(
+    bytes: &[u8],
+    header: &CacheHeader,
+    expected_sig: u64,
+    now: u64,
+) -> Option<()> {
     if bytes.get(80..96)?.iter().any(|byte| *byte != 0) {
         return cache_reject("reserved-not-zero");
     }
-    if built_at > now.saturating_add(300) {
+    if header.built_at > now.saturating_add(300) {
         return cache_reject("future-built-at");
     }
-    if scope_sig != expected_sig {
+    if header.scope_sig != expected_sig {
         return cache_reject("scope-mismatch");
     }
 
@@ -261,10 +344,15 @@ pub(crate) fn load_cache_bytes_impl(
     if file_len > MAX_CACHE_BYTES {
         return cache_reject("file-too-large");
     }
-    if entry_count > MAX_CACHE_ENTRIES || dir_count > MAX_CACHE_ENTRIES {
+    if header.entry_count > MAX_CACHE_ENTRIES || header.dir_count > MAX_CACHE_ENTRIES {
         return cache_reject("count-overflow");
     }
-    for len in [lower_len, display_len, dirs_len, info_len] {
+    for len in [
+        header.lower_len,
+        header.display_len,
+        header.dirs_len,
+        header.info_len,
+    ] {
         if len > MAX_CACHE_BYTES {
             return cache_reject("declared-length-overflow");
         }
@@ -272,10 +360,10 @@ pub(crate) fn load_cache_bytes_impl(
 
     let expected_len = CACHE_HEADER_LEN as u64;
     let expected_len = match expected_len
-        .checked_add(dirs_len)
-        .and_then(|total| total.checked_add(lower_len))
-        .and_then(|total| total.checked_add(display_len))
-        .and_then(|total| total.checked_add(info_len))
+        .checked_add(header.dirs_len)
+        .and_then(|total| total.checked_add(header.lower_len))
+        .and_then(|total| total.checked_add(header.display_len))
+        .and_then(|total| total.checked_add(header.info_len))
     {
         Some(total) => total,
         None => return cache_reject("length-overflow"),
@@ -283,26 +371,26 @@ pub(crate) fn load_cache_bytes_impl(
     if expected_len != file_len {
         return cache_reject("size-identity");
     }
-    let expected_info_len = match (entry_count as u64).checked_mul(ENTRY_INFO_BYTES as u64) {
+    let expected_info_len = match (header.entry_count as u64).checked_mul(ENTRY_INFO_BYTES as u64) {
         Some(total) => total,
         None => return cache_reject("length-overflow"),
     };
-    if info_len != expected_info_len {
+    if header.info_len != expected_info_len {
         return cache_reject("info-len");
     }
-    if checksum != fnv1a64(&bytes[CACHE_HEADER_LEN..]) {
+    if header.checksum != fnv1a64(&bytes[CACHE_HEADER_LEN..]) {
         return cache_reject("checksum");
     }
+    Some(())
+}
 
-    let dirs_start = CACHE_HEADER_LEN;
-    let dirs_end = dirs_start.checked_add(dirs_len as usize)?;
-    let lower_end = dirs_end.checked_add(lower_len as usize)?;
-    let display_end = lower_end.checked_add(display_len as usize)?;
-    let info_end = display_end.checked_add(info_len as usize)?;
-    if info_end != bytes.len() {
-        return cache_reject("payload-boundary");
-    }
-
+/// 解析目录段：`u32` 长度前缀 + UTF-8 路径，必须恰好占满 `[dirs_start, dirs_end)`。
+fn parse_cache_dirs(
+    bytes: &[u8],
+    dirs_start: usize,
+    dirs_end: usize,
+    dir_count: usize,
+) -> Option<Vec<Box<str>>> {
     let mut dirs = Vec::with_capacity(dir_count);
     let mut pos = dirs_start;
     for _ in 0..dir_count {
@@ -324,25 +412,32 @@ pub(crate) fn load_cache_bytes_impl(
     if pos != dirs_end {
         return cache_reject("dirs-length");
     }
+    Some(dirs)
+}
 
-    let Some(lower_raw) = bytes.get(dirs_end..lower_end) else {
-        return cache_reject("payload-boundary");
-    };
-    let Some(display_raw) = bytes.get(lower_end..display_end) else {
-        return cache_reject("payload-boundary");
-    };
-    let Ok(lower) = std::str::from_utf8(lower_raw) else {
-        return cache_reject("invalid-utf8-names");
-    };
-    let Ok(display) = std::str::from_utf8(display_raw) else {
-        return cache_reject("invalid-utf8-names");
-    };
+/// 解析出的条目索引区（定长条目 + 名称偏移辅助列）。
+struct CacheEntries {
+    info: Vec<EntryInfo>,
+    lower_starts: Vec<u32>,
+    name_starts: Vec<u32>,
+    char_lens: Vec<u16>,
+}
 
+/// 解析 info 段：每条 32 字节定长条目，校验标志位 / 名称长度 / 目录 id 范围，
+/// 且必须恰好占满 `[start, info_end)`。
+fn parse_cache_entries(
+    bytes: &[u8],
+    start: usize,
+    info_end: usize,
+    header: &CacheHeader,
+) -> Option<CacheEntries> {
+    let entry_count = header.entry_count;
+    let dir_count = header.dir_count;
     let mut info = Vec::with_capacity(entry_count);
     let mut lower_starts = Vec::with_capacity(entry_count);
     let mut name_starts = Vec::with_capacity(entry_count);
     let mut char_lens = Vec::with_capacity(entry_count);
-    let mut pos = display_end;
+    let mut pos = start;
     for _ in 0..entry_count {
         let size = read_u64(bytes, pos)?;
         let modified = read_i64(bytes, pos + 8)?;
@@ -376,24 +471,12 @@ pub(crate) fn load_cache_bytes_impl(
     if pos != info_end {
         return cache_reject("info-length");
     }
-
-    if !validate_name_offsets(lower, &lower_starts, None) {
-        return cache_reject("name-offsets-lower");
-    }
-    if !validate_name_offsets(display, &name_starts, Some(&char_lens)) {
-        return cache_reject("name-offsets-display");
-    }
-
-    let mut index = Index::new(built_at, scope_sig, max_entries);
-    index.lower_names = lower.to_string();
-    index.display_names = display.to_string();
-    index.info = info;
-    index.dirs = dirs;
-    index.truncated = flags & 1 != 0;
-    index.incomplete = false;
-    index.unreadable = 0;
-    index.roots_readable = 1;
-    Some(index)
+    Some(CacheEntries {
+        info,
+        lower_starts,
+        name_starts,
+        char_lens,
+    })
 }
 
 pub(crate) fn validate_name_offsets(

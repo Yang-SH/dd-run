@@ -108,7 +108,7 @@ fn manifest_json(id: &str) -> String {
 }
 
 fn main_py(id: &str) -> String {
-    format!(
+    let mut out = format!(
         r#"#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """{id} —— dd-run 最小扩展示例（脚手架生成，Python 3 仅标准库）。
@@ -163,7 +163,16 @@ def top_level_commands():
         {{"id": "hello", "title": "Hello", "section": "{id}",
           "command": {{"kind": "invoke"}}}},
     ]
+"#
+    );
+    out.push_str(&main_py_rest());
+    out
+}
 
+/// `main_py` 的固定后半段（`get_command` 起；无 `{id}` 插值，仍走 `format!`
+/// 折叠 Python 花括号）。
+fn main_py_rest() -> String {
+    r#"
 
 def get_command(cid):
     """§6.4 按 id 取回真实命令（桩复热用）；找不到返回 None → command: null。"""
@@ -175,11 +184,11 @@ def get_command(cid):
 def handle_invoke(params):
     """§6.5：result 字段就是 CommandResult 本体（不要再包一层）。"""
     cid = params.get("id")
-    context = params.get("context") or {{}}
+    context = params.get("context") or {}
     query = (context.get("query") or "").strip()
     if cid == "hello":
-        message = f"Hello，{{query}}" if query else "Hello，dd-run！"
-        return {{"kind": "ShowToast", "args": {{"message": message, "duration_ms": 2000}}}}
+        message = f"Hello，{query}" if query else "Hello，dd-run！"
+        return {"kind": "ShowToast", "args": {"message": message, "duration_ms": 2000}}
     return None  # → -32002 command_not_found
 
 
@@ -187,25 +196,25 @@ def handle(msg):
     """处理一条请求；返回 "exit" 表示可以退出。"""
     mid = msg.get("id")
     method = msg.get("method")
-    params = msg.get("params") or {{}}
+    params = msg.get("params") or {}
 
     if method is None or mid is None:
         return None  # 对端响应 / 通知：忽略（§3.1、§3.3）
 
     if method == "initialize":
-        reply(mid, {{
+        reply(mid, {
             "protocol_version": PROTOCOL_VERSION,
-            "provider": {{"id": PROVIDER_ID, "display_name": PROVIDER_ID,
-                          "frozen": False, "has_fallback": False}},
+            "provider": {"id": PROVIDER_ID, "display_name": PROVIDER_ID,
+                          "frozen": False, "has_fallback": False},
             "capabilities": [],   # 要用 host/* 时在此声明（§7.4：未声明回 -32601）
-        }})
+        })
         return None
     if method == "top_level_commands":
-        reply(mid, {{"commands": top_level_commands()}})
+        reply(mid, {"commands": top_level_commands()})
         return None
     if method == "get_command":
         cid = params.get("id")
-        reply(mid, {{"command": get_command(cid) if isinstance(cid, str) else None}})
+        reply(mid, {"command": get_command(cid) if isinstance(cid, str) else None})
         return None
     if method == "invoke":
         result = handle_invoke(params)
@@ -215,7 +224,7 @@ def handle(msg):
             reply(mid, result)
         return None
     if method == "close":
-        reply(mid, {{}})       # §6.6：回 result 后尽快自行退出
+        reply(mid, {})       # §6.6：回 result 后尽快自行退出
         return "exit"
     reply_error(mid, -32601, "Method not found")
     return None
@@ -232,7 +241,7 @@ def main():
             msg = json.loads(raw)
         except json.JSONDecodeError as exc:
             reply_error(None, -32700, "Parse error")
-            log(f"parse error: {{exc}}")
+            log(f"parse error: {exc}")
             continue
         if isinstance(msg, list):
             reply_error(None, -32600, "Invalid Request")
@@ -245,7 +254,7 @@ def main():
 if __name__ == "__main__":
     main()
 "#
-    )
+    .to_string()
 }
 
 fn start_sh(id: &str) -> String {

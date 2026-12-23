@@ -458,16 +458,29 @@ pub fn assess_sidecar_with_policy(
     publisher: &Option<ed25519_dalek::VerifyingKey>,
     allow_repin_rebuilt: bool,
 ) -> (Assessment, bool) {
-    let id = ext.manifest.id.clone();
-    let mut assessment = Assessment {
-        id,
+    let assessment = Assessment {
+        id: ext.manifest.id.clone(),
         trust: Trust::AutoTrusted,
         origin: ExtOrigin::Sidecar,
         sidecar_tampered: false,
         sig_invalid: false,
     };
-    // O14/F12 批次一：发行方签名三态先于钉扎链（选型稿 §4-D5）。Valid = 发行方
-    // 背书免同意，但用户 Deny 优先；Invalid = fail-closed 告警；Absent = 原钉扎链。
+    let assessment = match assess_signed_sidecar(ext, ledger, publisher, assessment) {
+        Ok(assessment) => assessment,
+        Err(early) => return early,
+    };
+    assess_pinned_sidecar(ext, host_version, ledger, allow_repin_rebuilt, assessment)
+}
+
+/// 发行方签名三态优先于钉扎链（选型稿 §4-D5）：`Valid` = 发行方背书免同意
+/// （用户 Deny 优先）；`Invalid` = fail-closed 告警；`Absent` = 原钉扎链
+/// （返回 `Ok(assessment)` 交回调用方继续）。
+fn assess_signed_sidecar(
+    ext: &LoadedExtension,
+    ledger: &TrustLedger,
+    publisher: &Option<ed25519_dalek::VerifyingKey>,
+    mut assessment: Assessment,
+) -> Result<Assessment, (Assessment, bool)> {
     match publisher {
         Some(vk) => match signing::check_signature(ext, vk) {
             signing::SigCheck::Valid => {
@@ -478,7 +491,7 @@ pub fn assess_sidecar_with_policy(
                     Some(entry) if entry.decision == Decision::Deny => Trust::Pending,
                     _ => Trust::AutoTrusted,
                 };
-                return (assessment, false);
+                return Err((assessment, false));
             }
             signing::SigCheck::Invalid(reason) => {
                 log::warn!(
@@ -487,13 +500,24 @@ pub fn assess_sidecar_with_policy(
                 );
                 assessment.trust = Trust::Pending;
                 assessment.sig_invalid = true;
-                return (assessment, false);
+                return Err((assessment, false));
             }
             signing::SigCheck::Absent => {}
         },
         // 注入公钥缺失（防御式）：视作无签名能力，落回钉扎链
         None => log::warn!("[dd-host] 内置发行方公钥解析失败——签名检查本轮停用"),
     }
+    Ok(assessment)
+}
+
+/// 钉扎链判定（首钉 / 有效 / 补版本 / 同版篡改或自建重钉 / 用户 Deny / 升级重钉）。
+fn assess_pinned_sidecar(
+    ext: &LoadedExtension,
+    host_version: &str,
+    ledger: &mut TrustLedger,
+    allow_repin_rebuilt: bool,
+    mut assessment: Assessment,
+) -> (Assessment, bool) {
     match ledger.entry(&ext.manifest.id).cloned() {
         None => {
             // ① 首跑钉扎

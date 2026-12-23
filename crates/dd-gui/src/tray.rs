@@ -258,20 +258,31 @@ fn ensure_icon_file() -> Option<std::path::PathBuf> {
 /// 「退出」入口缺失可接受，托盘不可用的场景由用户经任务管理器结束）。
 #[cfg(windows)]
 fn message_loop(tx: Sender<TrayEvent>, ctx: eframe::egui::Context, click_flag: Arc<AtomicBool>) {
-    use windows_sys::Win32::Graphics::Gdi::{GetDC, GetDeviceCaps, ReleaseDC, LOGPIXELSX};
-    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::UI::Shell::{
-        Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NOTIFYICONDATAW,
-    };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DispatchMessageW, GetMessageW, LoadImageW, RegisterClassW,
-        SetWindowLongPtrW, TranslateMessage, IMAGE_ICON, LR_LOADFROMFILE, MSG, WNDCLASSW,
-    };
-
     // 1) 物化 + 加载图标（按 DPI 取档，D22）。
-    let Some(ico_path) = ensure_icon_file() else {
+    let Some((dpi, px, hicon)) = load_tray_icon() else {
         return;
     };
+    // 2) 隐藏窗口（托盘回调的宿主）。
+    let Some((hwnd, _class_name)) = create_tray_window(tx, ctx, click_flag) else {
+        return;
+    };
+    // 3) 注册托盘（D22/D24/D25）。
+    if !register_tray_icon(hwnd, hicon) {
+        return;
+    }
+    log::info!("[dd-gui] 托盘已注册（{px}px 图标，dpi={dpi}）");
+    // 4) 消息循环。
+    run_tray_message_loop();
+}
+
+/// 物化 `.ico` 并按 DPI 取档加载托盘图标：返回 `(dpi, 物理边长 px, HICON)`。
+/// 任一步失败记日志返回 `None`（托盘降级）。
+#[cfg(windows)]
+fn load_tray_icon() -> Option<(i32, i32, windows_sys::Win32::UI::WindowsAndMessaging::HICON)> {
+    use windows_sys::Win32::Graphics::Gdi::{GetDC, GetDeviceCaps, ReleaseDC, LOGPIXELSX};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{LoadImageW, IMAGE_ICON, LR_LOADFROMFILE};
+
+    let ico_path = ensure_icon_file()?;
     let dpi = unsafe {
         let hdc = GetDC(std::ptr::null_mut());
         if hdc.is_null() {
@@ -303,11 +314,26 @@ fn message_loop(tx: Sender<TrayEvent>, ctx: eframe::egui::Context, click_flag: A
             "[dd-gui] 托盘图标加载失败（{ico_path:?} @ {px}px，托盘降级）：{}",
             std::io::Error::last_os_error()
         );
-        return;
+        return None;
     }
+    Some((dpi, px, hicon))
+}
 
-    // 2) 隐藏窗口（托盘回调的宿主；不 ShowWindow，不参与任务栏）。
-    let (hwnd, _class_name) = unsafe {
+/// 建托盘回调的隐藏窗口（不 ShowWindow，不参与任务栏），返回 `(HWND, 类名宽串)`
+/// ——类名宽串须随返回值活到消息循环结束（`WNDCLASSW.lpszClassName` 指向它）。
+/// 注册窗口类或建窗失败记日志返回 `None`（托盘降级）。
+#[cfg(windows)]
+fn create_tray_window(
+    tx: Sender<TrayEvent>,
+    ctx: eframe::egui::Context,
+    click_flag: Arc<AtomicBool>,
+) -> Option<(windows_sys::Win32::Foundation::HWND, Vec<u16>)> {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, RegisterClassW, SetWindowLongPtrW, WNDCLASSW,
+    };
+
+    let (hwnd, class_name) = unsafe {
         let hinstance = GetModuleHandleW(std::ptr::null());
         let class_name = to_wide(TRAY_CLASS);
         let mut wc: WNDCLASSW = std::mem::zeroed();
@@ -319,7 +345,7 @@ fn message_loop(tx: Sender<TrayEvent>, ctx: eframe::egui::Context, click_flag: A
                 "[dd-gui] 托盘窗口类注册失败（托盘降级）：{}",
                 std::io::Error::last_os_error()
             );
-            return;
+            return None;
         }
         let hwnd = CreateWindowExW(
             0,
@@ -340,7 +366,7 @@ fn message_loop(tx: Sender<TrayEvent>, ctx: eframe::egui::Context, click_flag: A
                 "[dd-gui] 托盘窗口创建失败（托盘降级）：{}",
                 std::io::Error::last_os_error()
             );
-            return;
+            return None;
         }
         let state = Box::into_raw(Box::new(TrayState {
             tx,
@@ -354,8 +380,20 @@ fn message_loop(tx: Sender<TrayEvent>, ctx: eframe::egui::Context, click_flag: A
         );
         (hwnd, class_name)
     };
+    Some((hwnd, class_name))
+}
 
-    // 3) 注册托盘（D22/D24/D25：ICON + 回调消息 + 静态 Tooltip）。
+/// 注册托盘图标（D22/D24/D25：ICON + 回调消息 + 静态 Tooltip）。
+/// `Shell_NotifyIconW(NIM_ADD)` 失败记日志返回 `false`（托盘降级）。
+#[cfg(windows)]
+fn register_tray_icon(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    hicon: windows_sys::Win32::UI::WindowsAndMessaging::HICON,
+) -> bool {
+    use windows_sys::Win32::UI::Shell::{
+        Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NOTIFYICONDATAW,
+    };
+
     unsafe {
         let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
         nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
@@ -372,12 +410,19 @@ fn message_loop(tx: Sender<TrayEvent>, ctx: eframe::egui::Context, click_flag: A
                 "[dd-gui] Shell_NotifyIconW(NIM_ADD) 失败（托盘降级）：{}",
                 std::io::Error::last_os_error()
             );
-            return;
+            return false;
         }
     }
-    log::info!("[dd-gui] 托盘已注册（{px}px 图标，dpi={dpi}）");
+    true
+}
 
-    // 4) 消息循环（结构同 hotkey：GetMessage 阻塞，进程退出即终止线程）。
+/// 托盘消息循环（结构同 hotkey：GetMessage 阻塞，进程退出即终止线程）。
+#[cfg(windows)]
+fn run_tray_message_loop() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, GetMessageW, TranslateMessage, MSG,
+    };
+
     loop {
         let mut msg: MSG = unsafe { std::mem::zeroed() };
         unsafe {
