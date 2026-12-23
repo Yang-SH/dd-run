@@ -536,42 +536,17 @@ impl PaletteApp {
         // ScrollArea 闭包结束（NLL），期间禁止 `&mut self`（写回全部后置）。
         // 置于骨架/空态分支前——`items.is_empty()` 空态判定即消费它。
         let items: Vec<(usize, &PanelItem)> = self.view.stack.current().list.filtered().collect();
+        let items_empty = items.is_empty();
 
-        if is_loading {
-            // C 组批次 C2（§07.2）：Spinner + 3 条骨架行替换纯文本；
-            // 动画驱动：egui 按需重绘，加载期间 ~30fps 轮询重绘。
-            let dark = ui.visuals().dark_mode;
-            // A-07：同首屏骨架——系统减少动画时静态展示。
-            let animations = self.animations_enabled();
-            let time = if animations { ui.ctx().time() } else { 0.0 };
-            draw_loading_state(ui, self.view.lang_effective, &p, dark, time, metrics);
-            if animations {
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(33));
-            }
-            return;
-        }
-        if let Some(empty) = empty {
-            draw_empty_state(ui, &p, &empty, None);
-            return;
-        }
-        if items.is_empty() {
-            if query_empty {
-                // 设计稿 02 屏纯空态：图标 + 标题 + 描述
-                draw_empty_state(
-                    ui,
-                    &p,
-                    self.tr("empty.no_commands"),
-                    Some(self.tr("empty.no_commands_hint")),
-                );
-            } else {
-                draw_empty_state(
-                    ui,
-                    &p,
-                    self.tr("empty.no_match"),
-                    Some(self.tr("empty.no_match_hint")),
-                );
-            }
+        if self.draw_list_placeholder(
+            ui,
+            &p,
+            metrics,
+            is_loading,
+            empty.as_deref(),
+            query_empty,
+            items_empty,
+        ) {
             return;
         }
 
@@ -583,34 +558,14 @@ impl PaletteApp {
         // 渲染：一份按相关性排好的结果，行右侧类别徽标（应用/命令/网页/文件…）
         // 承担来源标识；分组标题只留给空查询的首屏启动器。
         let flat = !query_empty;
-        let mut groups: Vec<(&str, Vec<(usize, &PanelItem)>)> = Vec::new();
-        if flat {
-            groups.push(("", items.clone()));
-        } else {
-            for (idx, item) in &items {
-                match groups.iter_mut().find(|(s, _)| *s == item.section.as_str()) {
-                    Some((_, list)) => list.push((*idx, *item)),
-                    None => groups.push((item.section.as_str(), vec![(*idx, *item)])),
-                }
-            }
-        }
+        let groups = build_list_groups(&items, flat);
 
         // M5 批次 2：ScrollArea 闭包外预解析图标（F8：只读解析 + 缓存写收集
         // 后置——`&self` 只读与 items 不可变借用共存；`ingest_icon_writes` 在
         // 闭包结束、借用结束后统一落盘）
         let (icon_views, icon_writes) = self.resolve_icons_readonly(ui.ctx(), &items);
 
-        let mut hovered: Option<usize> = None;
-        let mut clicked: Option<usize> = None;
-        // T7（2026-09-20）：单击激活关闭时，单击只选中（不激活）——收集后单独回写。
-        let mut select_only: Option<usize> = None;
         let single_click = self.draft.settings.single_click_activation;
-        // v4.4（D19）：右键行 → 打开菜单（锚点 = 右键点）；选中行矩形仅在
-        // 键盘触发（Shift+F10）时用于锚定行底边左缘（D20）。
-        let mut right_clicked: Option<(usize, egui::Pos2)> = None;
-        let mut selected_rect: Option<egui::Rect> = None;
-        // 本帧行矩形存档（菜单开着时右键另一行的命中依据，见 `reopen_ctx_menu_at`）。
-        let mut row_rects: Vec<(usize, egui::Rect)> = Vec::new();
         let scroll_follow = self.window.scroll_follow;
         // 2026-12-03 真机反馈：用户主动唤起复位后，本次实际绘制直接把
         // ScrollArea 偏移置 0（`vertical_scroll_offset` 在 begin 即生效，本帧
@@ -637,102 +592,102 @@ impl PaletteApp {
                 .mouse_hide
                 .as_ref()
                 .is_none_or(|s| s.pointer_engaged());
-        let mut scroll_area = egui::ScrollArea::vertical();
-        if reset_scroll_instant {
-            scroll_area = scroll_area.vertical_scroll_offset(0.0);
-        }
-        scroll_area.show(ui, |ui| {
-            if scroll_to_top {
-                let content_top = ui.min_rect().min;
-                ui.scroll_to_rect(
-                    egui::Rect::from_min_size(content_top, egui::Vec2::ZERO),
-                    Some(egui::Align::TOP),
-                );
-            }
-            // `.results` 容器：padding 6px 6px 8px（CSS 简写 = 上 6 / 左右 6 /
-            // 下 8；行相对搜索栏再内收 6px、列表底部留 8px。egui Frame
-            // inner_margin 承担——与顶行 padding-bottom 4 合计 10px，同设计稿）。
-            egui::Frame::default()
-                .inner_margin(egui::Margin {
-                    left: 6,
-                    right: 6,
-                    top: 6,
-                    bottom: 8,
-                })
-                .show(ui, |ui| {
-                    for (section, group_items) in &groups {
-                        if !section.is_empty() {
-                            // 分组标题（CSS `.section-label` v4/D14：caption1Strong
-                            // 12/16·600、text-3、上方留白 12、下方 4；组间留白无分隔线）。
-                            // B1：600 字重经 semibold 字体族真实呈现（原 .strong() 只变色）。
-                            ui.add_space(12.0);
-                            ui.horizontal(|ui| {
-                                ui.add_space(10.0);
-                                ui.label(theme::semibold_title(*section, 12.0).color(p.text3));
-                            });
-                            ui.add_space(4.0);
-                        } else {
-                            ui.add_space(4.0);
-                        }
-                        for (idx, item) in group_items {
-                            let resp = draw_item_row(
-                                ui,
-                                item,
-                                Some(*idx) == selected,
-                                icon_views.get(idx),
-                                hover_visual,
-                                row_fills,
-                                metrics,
-                                // N6：Root 列表的标题命中下标（空查询/嵌套页/fallback
-                                // 恒空切片；嵌套页本就走 passthrough 无本地模糊）。
-                                self.view.stack.current().list.title_highlight(*idx),
-                                // A-4：键盘导航可见性（选中行焦点环；不抢搜索框焦点）。
-                                self.window.keyboard_nav_visible,
-                                // U1：分组态（空查询）不画与组标题重复的类别徽标；
-                                // 扁平（非空查询）照旧回落到类别标签。
-                                flat,
-                            );
-                            row_rects.push((*idx, resp.rect));
-                            if Some(*idx) == selected {
-                                if scroll_follow && !scroll_to_top {
-                                    // 选中项滚入可视区（仅键盘选中时跟随；鼠标选中不滚动，
-                                    // 避免内容在静止指针下移动造成高亮与光标错位）
-                                    resp.scroll_to_me(None);
-                                }
-                                // v4.4：记录选中行矩形（Shift+F10 菜单锚定用）
-                                selected_rect = Some(resp.rect);
-                            }
-                            if resp.hovered() {
-                                hovered = Some(*idx);
-                            }
-                            if resp.clicked() {
-                                // T7（2026-09-20）：单击激活开关——开（默认）= 单击即
-                                // 执行（既有行为）；关 = 单击仅选中、双击才执行。
-                                if single_click {
-                                    clicked = Some(*idx);
-                                } else {
-                                    select_only = Some(*idx);
-                                }
-                            }
-                            if !single_click && resp.double_clicked() {
-                                clicked = Some(*idx);
-                            }
-                            if resp.secondary_clicked() {
-                                if let Some(pos) = resp.interact_pointer_pos() {
-                                    right_clicked = Some((*idx, pos));
-                                }
-                            }
-                        }
-                    }
-                });
-        });
+        let outcome = draw_list_scroll(
+            ui,
+            DrawListScrollArgs {
+                groups: &groups,
+                list: &self.view.stack.current().list,
+                icon_views: &icon_views,
+                selected,
+                hover_visual,
+                row_fills,
+                metrics,
+                keyboard_nav_visible: self.window.keyboard_nav_visible,
+                flat,
+                single_click,
+                scroll_follow,
+                scroll_to_top,
+                reset_scroll_instant,
+            },
+        );
         if scroll_to_top {
             self.view.stack.current_mut().take_scroll_to_top();
         }
-        self.overlay.ctx_row_rects = row_rects;
+        self.overlay.ctx_row_rects = outcome.row_rects;
         // F8：图标缓存写落盘（items 借用已随 ScrollArea 闭包结束，`&mut self` 合法）
         self.ingest_icon_writes(icon_writes);
 
+        self.write_back_list_selection(
+            ui,
+            current_hover_pos,
+            outcome.select_only,
+            outcome.clicked,
+            outcome.hovered,
+        );
+        self.apply_list_context_menu_triggers(ui, outcome.right_clicked, outcome.selected_rect);
+    }
+
+    /// 绘制列表占位态（Loading 骨架 / 各类空态）；返回 `true` 表示本帧已结束。
+    #[allow(clippy::too_many_arguments)]
+    fn draw_list_placeholder(
+        &self,
+        ui: &mut egui::Ui,
+        p: &theme::Palette,
+        metrics: theme::ListMetrics,
+        is_loading: bool,
+        empty: Option<&str>,
+        query_empty: bool,
+        items_empty: bool,
+    ) -> bool {
+        if is_loading {
+            // C 组批次 C2（§07.2）：Spinner + 3 条骨架行替换纯文本；
+            // 动画驱动：egui 按需重绘，加载期间 ~30fps 轮询重绘。
+            let dark = ui.visuals().dark_mode;
+            // A-07：同首屏骨架——系统减少动画时静态展示。
+            let animations = self.animations_enabled();
+            let time = if animations { ui.ctx().time() } else { 0.0 };
+            draw_loading_state(ui, self.view.lang_effective, p, dark, time, metrics);
+            if animations {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(33));
+            }
+            return true;
+        }
+        if let Some(empty) = empty {
+            draw_empty_state(ui, p, empty, None);
+            return true;
+        }
+        if items_empty {
+            if query_empty {
+                // 设计稿 02 屏纯空态：图标 + 标题 + 描述
+                draw_empty_state(
+                    ui,
+                    p,
+                    self.tr("empty.no_commands"),
+                    Some(self.tr("empty.no_commands_hint")),
+                );
+            } else {
+                draw_empty_state(
+                    ui,
+                    p,
+                    self.tr("empty.no_match"),
+                    Some(self.tr("empty.no_match_hint")),
+                );
+            }
+            return true;
+        }
+        false
+    }
+
+    /// 回写列表的鼠标选择结果（单击/双击/悬停接管）。
+    fn write_back_list_selection(
+        &mut self,
+        ui: &mut egui::Ui,
+        current_hover_pos: Option<egui::Pos2>,
+        select_only: Option<usize>,
+        clicked: Option<usize>,
+        hovered: Option<usize>,
+    ) {
         // 回写鼠标结果：
         // - clicked：选中并直接执行（与 Enter 等价），不受 hover 冲突规则影响；
         // - hovered：**仅当鼠标指针本帧真正移动过**（`current_hover_pos` ≠ 上一帧），
@@ -777,21 +732,19 @@ impl PaletteApp {
         }
         // 更新指针坐标基准（无论是否移动都记录，供下一帧比较）。
         self.window.last_pointer_pos = current_hover_pos;
+    }
 
+    /// 右键行 / `Shift+F10` 触发上下文菜单。
+    fn apply_list_context_menu_triggers(
+        &mut self,
+        ui: &mut egui::Ui,
+        right_clicked: Option<(usize, egui::Pos2)>,
+        selected_rect: Option<egui::Rect>,
+    ) {
         // ── v4.4 右键菜单触发（D19）───────────────────────────────
         // 右键行：置选中（与键盘选中视觉一致）+ 打开菜单（锚点 = 右键点 + 2,2）。
         if let Some((idx, pos)) = right_clicked {
-            // F8：items 借用已结束——按 index 重查 + 单次 clone（每帧 0 次，
-            // 仅真实右键时发生；`current()` 只读借用先结束再 `current_mut()`）
-            let hit = self
-                .view
-                .stack
-                .current()
-                .list
-                .filtered()
-                .find(|(i, _)| *i == idx)
-                .map(|(_, it)| it.clone());
-            if let Some(item) = hit {
+            if let Some(item) = self.filtered_item_clone(idx) {
                 self.view.stack.current_mut().list.set_selected(idx);
                 self.window.last_hovered_index = Some(idx);
                 self.window.scroll_follow = false;
@@ -809,16 +762,7 @@ impl PaletteApp {
             self.overlay.want_ctx_menu_for_selected = false;
             let selected_now = self.view.stack.current().list.selected_index();
             if let (Some(sel), Some(rect)) = (selected_now, selected_rect) {
-                // F8：借用结束后按 index 重查 + 单次 clone（仅键盘触发时发生）
-                let hit = self
-                    .view
-                    .stack
-                    .current()
-                    .list
-                    .filtered()
-                    .find(|(i, _)| *i == sel)
-                    .map(|(_, it)| it.clone());
-                if let Some(item) = hit {
+                if let Some(item) = self.filtered_item_clone(sel) {
                     let anchor = egui::pos2(rect.left(), rect.bottom());
                     self.open_ctx_menu(sel, &item, anchor);
                     ui.ctx().request_repaint();
@@ -826,6 +770,176 @@ impl PaletteApp {
             }
         }
     }
+
+    /// F8：按 index 重查可见项并 clone（仅在真实右键 / Shift+F10 时发生）。
+    fn filtered_item_clone(&self, idx: usize) -> Option<PanelItem> {
+        self.view
+            .stack
+            .current()
+            .list
+            .filtered()
+            .find(|(i, _)| *i == idx)
+            .map(|(_, it)| it.clone())
+    }
+}
+
+/// 按 section 分组；非空查询一律扁平渲染（见 `draw_list` 中的说明）。
+fn build_list_groups<'a>(
+    items: &[(usize, &'a PanelItem)],
+    flat: bool,
+) -> Vec<(&'a str, Vec<(usize, &'a PanelItem)>)> {
+    if flat {
+        return vec![("", items.to_vec())];
+    }
+    let mut groups: Vec<(&str, Vec<(usize, &PanelItem)>)> = Vec::new();
+    for (idx, item) in items {
+        match groups.iter_mut().find(|(s, _)| *s == item.section.as_str()) {
+            Some((_, list)) => list.push((*idx, *item)),
+            None => groups.push((item.section.as_str(), vec![(*idx, *item)])),
+        }
+    }
+    groups
+}
+
+struct DrawListScrollArgs<'a> {
+    groups: &'a [(&'a str, Vec<(usize, &'a PanelItem)>)],
+    list: &'a crate::state::PanelState,
+    icon_views: &'a std::collections::HashMap<usize, crate::ui::icons::IconView>,
+    selected: Option<usize>,
+    hover_visual: bool,
+    row_fills: theme::RowFills,
+    metrics: theme::ListMetrics,
+    keyboard_nav_visible: bool,
+    flat: bool,
+    single_click: bool,
+    scroll_follow: bool,
+    scroll_to_top: bool,
+    reset_scroll_instant: bool,
+}
+
+#[derive(Default)]
+struct DrawListScrollOutcome {
+    hovered: Option<usize>,
+    clicked: Option<usize>,
+    // T7（2026-09-20）：单击激活关闭时，单击只选中（不激活）——收集后单独回写。
+    select_only: Option<usize>,
+    // v4.4（D19）：右键行 → 打开菜单（锚点 = 右键点）；选中行矩形仅在
+    // 键盘触发（Shift+F10）时用于锚定行底边左缘（D20）。
+    right_clicked: Option<(usize, egui::Pos2)>,
+    selected_rect: Option<egui::Rect>,
+    // 本帧行矩形存档（菜单开着时右键另一行的命中依据，见 `reopen_ctx_menu_at`）。
+    row_rects: Vec<(usize, egui::Rect)>,
+}
+
+/// 绘制滚动区内的分组与行，收集本帧鼠标交互结果（不触碰 `&mut PaletteApp`）。
+fn draw_list_scroll(ui: &mut egui::Ui, args: DrawListScrollArgs<'_>) -> DrawListScrollOutcome {
+    let p = theme::Palette::of(ui.visuals().dark_mode);
+    let DrawListScrollArgs {
+        groups,
+        list,
+        icon_views,
+        selected,
+        hover_visual,
+        row_fills,
+        metrics,
+        keyboard_nav_visible,
+        flat,
+        single_click,
+        scroll_follow,
+        scroll_to_top,
+        reset_scroll_instant,
+    } = args;
+    let mut outcome = DrawListScrollOutcome::default();
+    let mut scroll_area = egui::ScrollArea::vertical();
+    if reset_scroll_instant {
+        scroll_area = scroll_area.vertical_scroll_offset(0.0);
+    }
+    scroll_area.show(ui, |ui| {
+        if scroll_to_top {
+            let content_top = ui.min_rect().min;
+            ui.scroll_to_rect(
+                egui::Rect::from_min_size(content_top, egui::Vec2::ZERO),
+                Some(egui::Align::TOP),
+            );
+        }
+        // `.results` 容器：padding 6px 6px 8px（CSS 简写 = 上 6 / 左右 6 /
+        // 下 8；行相对搜索栏再内收 6px、列表底部留 8px。egui Frame
+        // inner_margin 承担——与顶行 padding-bottom 4 合计 10px，同设计稿）。
+        egui::Frame::default()
+            .inner_margin(egui::Margin {
+                left: 6,
+                right: 6,
+                top: 6,
+                bottom: 8,
+            })
+            .show(ui, |ui| {
+                for (section, group_items) in groups {
+                    if !section.is_empty() {
+                        // 分组标题（CSS `.section-label` v4/D14：caption1Strong
+                        // 12/16·600、text-3、上方留白 12、下方 4；组间留白无分隔线）。
+                        // B1：600 字重经 semibold 字体族真实呈现（原 .strong() 只变色）。
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(10.0);
+                            ui.label(theme::semibold_title(*section, 12.0).color(p.text3));
+                        });
+                        ui.add_space(4.0);
+                    } else {
+                        ui.add_space(4.0);
+                    }
+                    for (idx, item) in group_items {
+                        let resp = draw_item_row(
+                            ui,
+                            item,
+                            Some(*idx) == selected,
+                            icon_views.get(idx),
+                            hover_visual,
+                            row_fills,
+                            metrics,
+                            // N6：Root 列表的标题命中下标（空查询/嵌套页/fallback
+                            // 恒空切片；嵌套页本就走 passthrough 无本地模糊）。
+                            list.title_highlight(*idx),
+                            // A-4：键盘导航可见性（选中行焦点环；不抢搜索框焦点）。
+                            keyboard_nav_visible,
+                            // U1：分组态（空查询）不画与组标题重复的类别徽标；
+                            // 扁平（非空查询）照旧回落到类别标签。
+                            flat,
+                        );
+                        outcome.row_rects.push((*idx, resp.rect));
+                        if Some(*idx) == selected {
+                            if scroll_follow && !scroll_to_top {
+                                // 选中项滚入可视区（仅键盘选中时跟随；鼠标选中不滚动，
+                                // 避免内容在静止指针下移动造成高亮与光标错位）
+                                resp.scroll_to_me(None);
+                            }
+                            // v4.4：记录选中行矩形（Shift+F10 菜单锚定用）
+                            outcome.selected_rect = Some(resp.rect);
+                        }
+                        if resp.hovered() {
+                            outcome.hovered = Some(*idx);
+                        }
+                        if resp.clicked() {
+                            // T7（2026-09-20）：单击激活开关——开（默认）= 单击即
+                            // 执行（既有行为）；关 = 单击仅选中、双击才执行。
+                            if single_click {
+                                outcome.clicked = Some(*idx);
+                            } else {
+                                outcome.select_only = Some(*idx);
+                            }
+                        }
+                        if !single_click && resp.double_clicked() {
+                            outcome.clicked = Some(*idx);
+                        }
+                        if resp.secondary_clicked() {
+                            if let Some(pos) = resp.interact_pointer_pos() {
+                                outcome.right_clicked = Some((*idx, pos));
+                            }
+                        }
+                    }
+                }
+            });
+    });
+    outcome
 }
 
 /// 键盘主导判定（纯函数，可单测）：指针本帧**有活动**（移动/按下/滚轮）→ 交还
