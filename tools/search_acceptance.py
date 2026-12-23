@@ -80,7 +80,7 @@ def find_extension_exe(explicit: str | None) -> Path:
             return c
     raise SystemExit(
         "未找到 dd-ext-search 产物。请先运行：\n"
-        "  cargo +stable-x86_64-pc-windows-gnu build --release -p dd-ext\n"
+        "  cargo +stable-x86_64-pc-windows-gnu build --release -p dd-ext-search\n"
         "或用 --ext 指定路径。"
     )
 

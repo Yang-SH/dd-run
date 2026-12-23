@@ -4,12 +4,12 @@
 //! `es.exe` 都不可用时接管文件搜索；Everything 可用时不读索引、不扫描、不改变
 //! 现有排序（方案 v0.4 §1.1）。
 //!
-//! **落点**：本文件位于 `crates/dd-ext/src/search_index.rs`，由 `src/bin/search.rs`
-//! 以 `#[path = "../search_index.rs"] mod search_index;` 纳入 `dd-ext-search` bin，
+//! **落点**：本模块位于独立 crate `crates/dd-ext-search` 的 `src/search_index/`，
+//! 由同 crate 的 `src/main.rs` 以普通模块 `mod search_index;` 引用，
 //! 不进入 `dd-ext` lib、不增大宿主 exe。
 //!
 //! **阶段**：配置/根目录解析、索引内核、缓存、搜索与状态机均已就绪，并由
-//! `search.rs` 的 `available=false` 分支接入。
+//! 同 crate `main.rs` 的 `available=false` 分支接入。
 
 use dd_ext::index_scope::IndexScope;
 use std::collections::HashMap;

@@ -103,7 +103,7 @@ def run_query(ext: "Ext", q: str) -> dict:
 def group_by_key(rows: list[dict]) -> dict:
     """「缓存键 → 图标文件|指纹」分组（只看磁盘上确为文件的条目）。
 
-    键的期望语义与 `dd-ext/src/bin/search.rs::icon_cache_key_for` 一致：
+    键的期望语义与 `dd-ext-search/src/main.rs::icon_cache_key_for` 一致：
     目录 → `dir`；`.exe`/`.lnk`/`.msi`/`.url` → 真实路径；其余 → 扩展名共图。
     """
     groups: "OrderedDict[str, set]" = OrderedDict()

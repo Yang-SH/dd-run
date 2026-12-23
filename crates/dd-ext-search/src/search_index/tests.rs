@@ -2038,7 +2038,7 @@ fn perf_index_30k() -> Index {
 }
 
 #[test]
-#[ignore = "perf: cargo test -p dd-ext --bin dd-ext-search perf_ -- --ignored --nocapture"]
+#[ignore = "perf: cargo test -p dd-ext-search perf_ -- --ignored --nocapture"]
 fn perf_cache_roundtrip_30k() {
     let index = perf_index_30k();
     let tmp = TempDir::new();
@@ -2058,7 +2058,7 @@ fn perf_cache_roundtrip_30k() {
 }
 
 #[test]
-#[ignore = "perf: cargo test -p dd-ext --bin dd-ext-search perf_ -- --ignored --nocapture"]
+#[ignore = "perf: cargo test -p dd-ext-search perf_ -- --ignored --nocapture"]
 fn perf_search_30k_three_char_p50_p95() {
     let index = perf_index_30k();
     let mut samples = Vec::with_capacity(100);
@@ -2079,7 +2079,7 @@ fn perf_search_30k_three_char_p50_p95() {
 }
 
 #[test]
-#[ignore = "perf: cargo test -p dd-ext --bin dd-ext-search perf_ -- --ignored --nocapture"]
+#[ignore = "perf: cargo test -p dd-ext-search perf_ -- --ignored --nocapture"]
 fn perf_cheap_rank_all_hit_truncation() {
     let index = perf_index_30k();
     let t = Instant::now();

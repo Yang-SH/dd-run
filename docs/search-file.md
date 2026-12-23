@@ -406,7 +406,7 @@
 
 ### 11.10 性能实测（T14，2026-12-04）
 
-> 口径：`perf_` 系列为 `#[ignore]` 测试，默认不进 CI；release 合成 3 万条 + 真机 30,010 文件扫描。命令：`cargo test --release -p dd-ext --bin dd-ext-search perf_ -- --ignored --nocapture`。
+> 口径：`perf_` 系列为 `#[ignore]` 测试，默认不进 CI；release 合成 3 万条 + 真机 30,010 文件扫描。命令：`cargo test --release -p dd-ext-search perf_ -- --ignored --nocapture`。
 
 | 指标 | 目标 | 实测 | 结论 |
 | --- | ---: | ---: | --- |
