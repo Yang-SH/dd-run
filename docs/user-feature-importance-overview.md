@@ -66,7 +66,7 @@
 - Steam 游戏默认不混入搜索结果，可在设置 → 搜索中开启。
 - macOS / Linux 已有应用枚举实现，但成熟度低于 Windows。
 
-实现：`crates/dd-ext/src/builtins/apps.rs`、`crates/dd-ext/src/win_launch.rs`、`crates/dd-gui/src/app/ctx_menu.rs`。
+实现：`crates/dd-ext/src/builtins/apps/`、`crates/dd-ext/src/win_launch.rs`、`crates/dd-gui/src/app/ctx_menu.rs`。
 
 ### 2.4 文件搜索与目录浏览
 

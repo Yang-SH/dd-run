@@ -3,7 +3,7 @@
 // 规则：
 //   ① crates/dd-gui/src/{ui,platform}/ 禁止 `impl PaletteApp`（error；1-C 第2步清零后转拦截）；
 //   ② crates/dd-gui/src/lib.rs 禁止新增 `#![recursion_limit ...]` 提升（error）；
-//   ③ 生产代码单文件 > 1500 行或单函数 > 120 行给出告警清单（先告警不拦截，清零后转拦截）。
+//   ③ 生产代码单文件 > 1500 行或单函数 > 120 行（error；超长函数与超长文件清零后转拦截）。
 //
 // 用法：node tools/arch-guard.mjs
 
@@ -111,8 +111,8 @@ for (const crate of ["dd-gui", "dd-host", "dd-ext", "dd-ext-search", "dd-protoco
 
 longFiles.sort();
 longFns.sort((a, b) => Number(b.match(/\((\d+)/)[1]) - Number(a.match(/\((\d+)/)[1]));
-if (longFiles.length) warnings.push(`生产文件 > ${LONG_FILE} 行：${longFiles.join("、")}`);
-if (longFns.length) warnings.push(`生产函数 > ${LONG_FN} 行（${longFns.length} 个）：${longFns.slice(0, 12).join("、")}${longFns.length > 12 ? " …" : ""}`);
+if (longFiles.length) errors.push(`生产文件 > ${LONG_FILE} 行：${longFiles.join("、")}`);
+if (longFns.length) errors.push(`生产函数 > ${LONG_FN} 行（${longFns.length} 个）：${longFns.slice(0, 12).join("、")}${longFns.length > 12 ? " …" : ""}`);
 
 for (const w of warnings) console.log(`WARN  ${w}`);
 for (const e of errors) console.log(`ERROR ${e}`);
