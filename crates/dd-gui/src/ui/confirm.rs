@@ -218,125 +218,150 @@ fn draw_confirm_area(
                     );
                     // 键位提示（最左，hint margin-right auto）：Enter 键帽 +
                     // 确认 + Esc 键帽 + 取消（caption1 12 text-3）。
-                    let esc_kw = keycap_width(ui, "Esc");
-                    // §10.1 键帽行「↵ Enter 确认 / Esc 取消」：↵ 入键帽
-                    let enter_cap = "↵ Enter";
-                    let enter_kw = keycap_width(ui, enter_cap);
-                    let que_w =
-                        text_width(ui, &view.confirm_label, egui::FontId::proportional(12.0));
-                    let qux_w =
-                        text_width(ui, &view.cancel_label, egui::FontId::proportional(12.0));
-                    let hint_w = enter_kw + 4.0 + que_w + 12.0 + esc_kw + 4.0 + qux_w;
-                    let cy = row.center().y;
-                    if cancel_rect.left() - row.min.x > hint_w + 12.0 {
-                        let mut x = row.min.x;
-                        paint_keycap(
-                            ui,
-                            egui::Rect::from_min_size(
-                                egui::pos2(x, cy - theme::KEYCAP_H / 2.0),
-                                egui::vec2(enter_kw, theme::KEYCAP_H),
-                            ),
-                            enter_cap,
-                            &p,
-                        );
-                        x += enter_kw + 4.0;
-                        ui.painter().text(
-                            egui::pos2(x, cy),
-                            egui::Align2::LEFT_CENTER,
-                            &view.confirm_label,
-                            egui::FontId::proportional(12.0),
-                            p.text3,
-                        );
-                        x += que_w + 12.0;
-                        paint_keycap(
-                            ui,
-                            egui::Rect::from_min_size(
-                                egui::pos2(x, cy - theme::KEYCAP_H / 2.0),
-                                egui::vec2(esc_kw, theme::KEYCAP_H),
-                            ),
-                            "Esc",
-                            &p,
-                        );
-                        x += esc_kw + 4.0;
-                        ui.painter().text(
-                            egui::pos2(x, cy),
-                            egui::Align2::LEFT_CENTER,
-                            &view.cancel_label,
-                            egui::FontId::proportional(12.0),
-                            p.text3,
-                        );
-                    }
+                    draw_confirm_keycaps(ui, row, cancel_rect, view, &p);
                     // 确认按钮：默认 accent 底白字；critical → C-05 改用
                     // `danger_bg` 危险填充（白字 ≥4.5:1）+ hover/pressed 三态。
-                    let (fill, hover_fill, pressed_fill) = if view.is_critical {
-                        (p.danger_bg, p.danger_bg_hover, p.danger_bg_pressed)
-                    } else {
-                        (p.accent, p.accent_hover, p.accent.gamma_multiply(0.8))
-                    };
-                    // A-06：强调底前景 = `on_accent()`（常规白 / HC 的
-                    // highlightText）；危险填充仍用白（红底配对已 ≥4.5:1）。
-                    let confirm_text = if view.is_critical {
-                        egui::Color32::WHITE
-                    } else {
-                        p.on_accent()
-                    };
-                    if interactive {
-                        if draw_dialog_button(
-                            ui,
-                            confirm_rect,
-                            "confirm",
-                            &view.confirm_label,
-                            fill,
-                            confirm_text,
-                            false,
-                            true,
-                            true,
-                            hover_fill,
-                            pressed_fill,
-                        ) {
-                            confirmed = true;
-                        }
-                        // 取消按钮：secondary 形态（card 底 + border-strong 描边）
-                        if draw_dialog_button(
-                            ui,
-                            cancel_rect,
-                            "cancel",
-                            &view.cancel_label,
-                            p.card,
-                            p.text,
-                            true,
-                            true,
-                            true,
-                            p.control_hover,
-                            p.row_pressed,
-                        ) {
-                            cancelled = true;
-                        }
-                    } else {
-                        paint_dialog_button(
-                            ui,
-                            confirm_rect,
-                            &view.confirm_label,
-                            fill,
-                            confirm_text,
-                            false,
-                            &p,
-                        );
-                        paint_dialog_button(
-                            ui,
-                            cancel_rect,
-                            &view.cancel_label,
-                            p.card,
-                            p.text,
-                            true,
-                            &p,
-                        );
-                    }
+                    draw_confirm_buttons(
+                        ui,
+                        confirm_rect,
+                        cancel_rect,
+                        view,
+                        &p,
+                        interactive,
+                        &mut confirmed,
+                        &mut cancelled,
+                    );
                 });
             dialog_rect = frame.response.rect;
         });
 
     (confirmed, cancelled, dialog_rect)
+}
+
+/// 绘制确认框底部键位提示（Enter 确认 / Esc 取消）。
+fn draw_confirm_keycaps(
+    ui: &mut egui::Ui,
+    row: egui::Rect,
+    cancel_rect: egui::Rect,
+    view: &ConfirmView,
+    p: &theme::Palette,
+) {
+    let esc_kw = keycap_width(ui, "Esc");
+    // §10.1 键帽行「↵ Enter 确认 / Esc 取消」：↵ 入键帽
+    let enter_cap = "↵ Enter";
+    let enter_kw = keycap_width(ui, enter_cap);
+    let que_w = text_width(ui, &view.confirm_label, egui::FontId::proportional(12.0));
+    let qux_w = text_width(ui, &view.cancel_label, egui::FontId::proportional(12.0));
+    let hint_w = enter_kw + 4.0 + que_w + 12.0 + esc_kw + 4.0 + qux_w;
+    let cy = row.center().y;
+    if cancel_rect.left() - row.min.x > hint_w + 12.0 {
+        let mut x = row.min.x;
+        paint_keycap(
+            ui,
+            egui::Rect::from_min_size(
+                egui::pos2(x, cy - theme::KEYCAP_H / 2.0),
+                egui::vec2(enter_kw, theme::KEYCAP_H),
+            ),
+            enter_cap,
+            p,
+        );
+        x += enter_kw + 4.0;
+        ui.painter().text(
+            egui::pos2(x, cy),
+            egui::Align2::LEFT_CENTER,
+            &view.confirm_label,
+            egui::FontId::proportional(12.0),
+            p.text3,
+        );
+        x += que_w + 12.0;
+        paint_keycap(
+            ui,
+            egui::Rect::from_min_size(
+                egui::pos2(x, cy - theme::KEYCAP_H / 2.0),
+                egui::vec2(esc_kw, theme::KEYCAP_H),
+            ),
+            "Esc",
+            p,
+        );
+        x += esc_kw + 4.0;
+        ui.painter().text(
+            egui::pos2(x, cy),
+            egui::Align2::LEFT_CENTER,
+            &view.cancel_label,
+            egui::FontId::proportional(12.0),
+            p.text3,
+        );
+    }
+}
+
+/// 绘制确认/取消按钮（交互态注册点击与 UIA，非交互态仅绘制）。
+#[allow(clippy::too_many_arguments)]
+fn draw_confirm_buttons(
+    ui: &mut egui::Ui,
+    confirm_rect: egui::Rect,
+    cancel_rect: egui::Rect,
+    view: &ConfirmView,
+    p: &theme::Palette,
+    interactive: bool,
+    confirmed: &mut bool,
+    cancelled: &mut bool,
+) {
+    let (fill, hover_fill, pressed_fill) = if view.is_critical {
+        (p.danger_bg, p.danger_bg_hover, p.danger_bg_pressed)
+    } else {
+        (p.accent, p.accent_hover, p.accent.gamma_multiply(0.8))
+    };
+    // A-06：强调底前景 = `on_accent()`（常规白 / HC 的
+    // highlightText）；危险填充仍用白（红底配对已 ≥4.5:1）。
+    let confirm_text = if view.is_critical {
+        egui::Color32::WHITE
+    } else {
+        p.on_accent()
+    };
+    if interactive {
+        if draw_dialog_button(
+            ui,
+            confirm_rect,
+            "confirm",
+            &view.confirm_label,
+            fill,
+            confirm_text,
+            false,
+            true,
+            true,
+            hover_fill,
+            pressed_fill,
+        ) {
+            *confirmed = true;
+        }
+        // 取消按钮：secondary 形态（card 底 + border-strong 描边）
+        if draw_dialog_button(
+            ui,
+            cancel_rect,
+            "cancel",
+            &view.cancel_label,
+            p.card,
+            p.text,
+            true,
+            true,
+            true,
+            p.control_hover,
+            p.row_pressed,
+        ) {
+            *cancelled = true;
+        }
+    } else {
+        paint_dialog_button(
+            ui,
+            confirm_rect,
+            &view.confirm_label,
+            fill,
+            confirm_text,
+            false,
+            p,
+        );
+        paint_dialog_button(ui, cancel_rect, &view.cancel_label, p.card, p.text, true, p);
+    }
 }
 
 /// 对话框按钮的稳定 id（A-4/A-6）：`confirm`/`cancel`/`save`/`reset` 不随

@@ -67,9 +67,44 @@ pub(crate) fn draw_toast(app: &mut PaletteApp, ctx: &egui::Context) {
         Some(p) => (1.0 - p, 8.0 * p),
         None => (enter, theme::entrance_offset(enter)),
     };
-    let mut close_clicked = false;
     // S-17：模态（确认框/热键捕获）期间关闭按钮禁用，避免越过模态层。
     let modal_open = app.overlay.confirm.is_some() || app.hotkeys.hotkey_capturing;
+    let (close_clicked, toast_rect) = draw_toast_area(
+        app, ctx, &message, kind, opacity, offset, exiting, modal_open,
+    );
+    // S-17：悬停暂停——指针落在这条 Toast 上时冻结计时（`mod.rs` 的到期
+    // 判定被 `paused_at` 短路），离开时把暂停时长整体顺延，恢复的是**剩余**
+    // 时间而不是重新计时。淡出副本不参与（它已经是历史帧）。
+    if !exiting {
+        let hovered = ctx
+            .input(|i| i.pointer.latest_pos())
+            .is_some_and(|pos| toast_rect.contains(pos));
+        if let Some(toast) = app.overlay.toast.as_mut() {
+            if toast.set_hovered(hovered) {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
+    }
+    if close_clicked {
+        if let Some(toast) = app.overlay.toast.take() {
+            app.overlay.toast_exit = Some(ToastExit::new(toast.message, toast.kind));
+        }
+    }
+}
+
+/// 绘制 Toast 浮层本体：卡片、图标、正文、关闭按钮与无障碍 live region。
+#[allow(clippy::too_many_arguments)]
+fn draw_toast_area(
+    app: &PaletteApp,
+    ctx: &egui::Context,
+    message: &str,
+    kind: crate::app::toast_state::ToastKind,
+    opacity: f32,
+    offset: f32,
+    exiting: bool,
+    modal_open: bool,
+) -> (bool, egui::Rect) {
+    let mut close_clicked = false;
     let area = egui::Area::new(egui::Id::new("dd-gui-toast"))
         .order(egui::Order::Foreground)
         .anchor(
@@ -90,7 +125,7 @@ pub(crate) fn draw_toast(app: &mut PaletteApp, ctx: &egui::Context) {
             if !exiting {
                 crate::ui::focus::a11y_live_region(
                     &live_resp,
-                    &message,
+                    message,
                     kind == crate::app::toast_state::ToastKind::Error,
                 );
             }
@@ -131,7 +166,7 @@ pub(crate) fn draw_toast(app: &mut PaletteApp, ctx: &egui::Context) {
                                 ui.set_min_width(text_w);
                                 ui.add(
                                     egui::Label::new(
-                                        theme::semibold_title(&message, 14.0).color(p.text),
+                                        theme::semibold_title(message, 14.0).color(p.text),
                                     )
                                     .wrap(),
                                 );
@@ -168,23 +203,5 @@ pub(crate) fn draw_toast(app: &mut PaletteApp, ctx: &egui::Context) {
                     });
                 });
         });
-    // S-17：悬停暂停——指针落在这条 Toast 上时冻结计时（`mod.rs` 的到期
-    // 判定被 `paused_at` 短路），离开时把暂停时长整体顺延，恢复的是**剩余**
-    // 时间而不是重新计时。淡出副本不参与（它已经是历史帧）。
-    if !exiting {
-        let toast_rect = area.response.rect;
-        let hovered = ctx
-            .input(|i| i.pointer.latest_pos())
-            .is_some_and(|pos| toast_rect.contains(pos));
-        if let Some(toast) = app.overlay.toast.as_mut() {
-            if toast.set_hovered(hovered) {
-                ctx.request_repaint_after(std::time::Duration::from_millis(100));
-            }
-        }
-    }
-    if close_clicked {
-        if let Some(toast) = app.overlay.toast.take() {
-            app.overlay.toast_exit = Some(ToastExit::new(toast.message, toast.kind));
-        }
-    }
+    (close_clicked, area.response.rect)
 }

@@ -1,6 +1,6 @@
 //! 右键菜单浮层绘制（设计稿 10B）。
 
-use crate::app::ctx_menu::CtxRow;
+use crate::app::ctx_menu::{CtxEntry, CtxRow};
 use crate::app::PaletteApp;
 use crate::theme;
 use crate::ui::widgets::text_width;
@@ -223,110 +223,24 @@ fn draw_ctx_menu_body(
                     let mut entry_i = 0usize;
                     for row in rows {
                         match row {
-                            CtxRow::Separator => {
-                                let (r, _) = ui.allocate_exact_size(
-                                    egui::vec2(item_w, theme::CTX_SEP_H),
-                                    egui::Sense::hover(),
-                                );
-                                ui.painter().hline(
-                                    (r.min.x + theme::CTX_SEP_INSET)
-                                        ..=(r.max.x - theme::CTX_SEP_INSET),
-                                    r.center().y,
-                                    egui::Stroke::new(1.0, p.border),
-                                );
-                            }
+                            CtxRow::Separator => draw_ctx_menu_separator(ui, item_w, p),
                             CtxRow::Entry(e) => {
-                                let (rect, resp) = ui.allocate_exact_size(
-                                    egui::vec2(item_w, theme::CTX_ITEM_H),
-                                    egui::Sense::click(),
+                                let (is_activated, is_hovered) = draw_ctx_menu_entry(
+                                    ui,
+                                    e,
+                                    item_w,
+                                    entry_i,
+                                    focus,
+                                    exiting,
+                                    p,
+                                    font14.clone(),
+                                    font12.clone(),
                                 );
-                                // A-08：菜单项 → Button + 文案（淡出副本不再注册，
-                                // 否则同一项会在退出窗口里重复暴露给 UIA）。
-                                if !exiting {
-                                    crate::ui::focus::a11y_label(
-                                        &resp,
-                                        egui::WidgetType::Button,
-                                        &e.label,
-                                    );
-                                }
-                                // C-07：hover 用几何判定（`Response::hovered()`
-                                // 在本应用链路已知失效）；hover 与键盘焦点同为
-                                // row_hover 底（10B.1）。淡出期间不再响应 hover。
-                                let hovered = !exiting && ui.rect_contains_pointer(rect);
-                                if hovered || (!exiting && entry_i == focus) {
-                                    ui.painter().rect_filled(
-                                        rect,
-                                        egui::CornerRadius::same(4),
-                                        p.row_hover,
-                                    );
-                                }
-                                if hovered {
+                                if is_hovered {
                                     hover_focus = Some(entry_i);
                                 }
-                                if !exiting && resp.clicked() {
+                                if is_activated {
                                     activated = Some(entry_i);
-                                }
-                                // C-07：hover/键盘焦点时图标转 accent_stroke，
-                                // 形成「当前项」的双通道提示（底 + 图标）。
-                                ui.painter().text(
-                                    egui::pos2(rect.min.x + theme::CTX_ITEM_PAD_X, rect.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    e.glyph,
-                                    egui::FontId::proportional(theme::CTX_ICON),
-                                    if hovered || entry_i == focus {
-                                        p.accent_stroke
-                                    } else {
-                                        p.text2
-                                    },
-                                );
-                                // C-07：菜单标签 text → text2；G-05：超 300
-                                // 时按可用宽截断并补省略号（快捷键优先保位）。
-                                let shortcut_w = if e.shortcut.is_empty() {
-                                    0.0
-                                } else {
-                                    theme::CTX_ITEM_GAP
-                                        + crate::ui::widgets::text_width(
-                                            ui,
-                                            e.shortcut,
-                                            font12.clone(),
-                                        )
-                                };
-                                let label_avail = (rect.width()
-                                    - 2.0 * theme::CTX_ITEM_PAD_X
-                                    - theme::CTX_ICON
-                                    - theme::CTX_ITEM_GAP
-                                    - shortcut_w)
-                                    .max(24.0);
-                                let label = crate::ui::widgets::truncate_to_width(
-                                    ui,
-                                    &e.label,
-                                    font14.clone(),
-                                    label_avail,
-                                );
-                                ui.painter().text(
-                                    egui::pos2(
-                                        rect.min.x
-                                            + theme::CTX_ITEM_PAD_X
-                                            + theme::CTX_ICON
-                                            + theme::CTX_ITEM_GAP,
-                                        rect.center().y,
-                                    ),
-                                    egui::Align2::LEFT_CENTER,
-                                    &label,
-                                    font14.clone(),
-                                    p.text2,
-                                );
-                                if !e.shortcut.is_empty() {
-                                    ui.painter().text(
-                                        egui::pos2(
-                                            rect.max.x - theme::CTX_ITEM_PAD_X,
-                                            rect.center().y,
-                                        ),
-                                        egui::Align2::RIGHT_CENTER,
-                                        e.shortcut,
-                                        font12.clone(),
-                                        p.text3,
-                                    );
                                 }
                                 entry_i += 1;
                             }
@@ -335,4 +249,92 @@ fn draw_ctx_menu_body(
                 });
         });
     (activated, hover_focus)
+}
+
+/// 绘制右键菜单分隔线。
+fn draw_ctx_menu_separator(ui: &mut egui::Ui, item_w: f32, p: &theme::Palette) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(item_w, theme::CTX_SEP_H), egui::Sense::hover());
+    ui.painter().hline(
+        (r.min.x + theme::CTX_SEP_INSET)..=(r.max.x - theme::CTX_SEP_INSET),
+        r.center().y,
+        egui::Stroke::new(1.0, p.border),
+    );
+}
+
+/// 绘制右键菜单项：图标、截断标签、快捷键与 hover / 焦点反馈。
+#[allow(clippy::too_many_arguments)]
+fn draw_ctx_menu_entry(
+    ui: &mut egui::Ui,
+    e: &CtxEntry,
+    item_w: f32,
+    entry_i: usize,
+    focus: usize,
+    exiting: bool,
+    p: &theme::Palette,
+    font14: egui::FontId,
+    font12: egui::FontId,
+) -> (bool, bool) {
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(item_w, theme::CTX_ITEM_H), egui::Sense::click());
+    // A-08：菜单项 → Button + 文案（淡出副本不再注册，
+    // 否则同一项会在退出窗口里重复暴露给 UIA）。
+    if !exiting {
+        crate::ui::focus::a11y_label(&resp, egui::WidgetType::Button, &e.label);
+    }
+    // C-07：hover 用几何判定（`Response::hovered()`
+    // 在本应用链路已知失效）；hover 与键盘焦点同为
+    // row_hover 底（10B.1）。淡出期间不再响应 hover。
+    let hovered = !exiting && ui.rect_contains_pointer(rect);
+    if hovered || (!exiting && entry_i == focus) {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(4), p.row_hover);
+    }
+    let activated = !exiting && resp.clicked();
+    // C-07：hover/键盘焦点时图标转 accent_stroke，
+    // 形成「当前项」的双通道提示（底 + 图标）。
+    ui.painter().text(
+        egui::pos2(rect.min.x + theme::CTX_ITEM_PAD_X, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        e.glyph,
+        egui::FontId::proportional(theme::CTX_ICON),
+        if hovered || entry_i == focus {
+            p.accent_stroke
+        } else {
+            p.text2
+        },
+    );
+    // C-07：菜单标签 text → text2；G-05：超 300
+    // 时按可用宽截断并补省略号（快捷键优先保位）。
+    let shortcut_w = if e.shortcut.is_empty() {
+        0.0
+    } else {
+        theme::CTX_ITEM_GAP + crate::ui::widgets::text_width(ui, e.shortcut, font12.clone())
+    };
+    let label_avail = (rect.width()
+        - 2.0 * theme::CTX_ITEM_PAD_X
+        - theme::CTX_ICON
+        - theme::CTX_ITEM_GAP
+        - shortcut_w)
+        .max(24.0);
+    let label = crate::ui::widgets::truncate_to_width(ui, &e.label, font14.clone(), label_avail);
+    ui.painter().text(
+        egui::pos2(
+            rect.min.x + theme::CTX_ITEM_PAD_X + theme::CTX_ICON + theme::CTX_ITEM_GAP,
+            rect.center().y,
+        ),
+        egui::Align2::LEFT_CENTER,
+        &label,
+        font14.clone(),
+        p.text2,
+    );
+    if !e.shortcut.is_empty() {
+        ui.painter().text(
+            egui::pos2(rect.max.x - theme::CTX_ITEM_PAD_X, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            e.shortcut,
+            font12.clone(),
+            p.text3,
+        );
+    }
+    (activated, hovered)
 }
