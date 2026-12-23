@@ -1317,9 +1317,33 @@ impl eframe::App for PaletteApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let prime_frame_t0 = self.ui_frame_prelude(ui, frame);
+        if !self.window.visible {
+            self.paint_hidden_frame(ui);
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        self.ui_background_pumps(&ctx);
+        self.expire_toast(&ctx);
+        self.handle_keys(&ctx);
+        // 设置页与根页窗口尺寸不同：按当前栈顶页帧间 diff 同步 `InnerSize`。
+        let want_settings = self.view.stack.current().is_settings;
+        self.sync_panel_geometry_and_dirty_state(&ctx, want_settings);
+        self.ui_frame_tail(ui, &ctx, prime_frame_t0);
+    }
+}
+
+impl PaletteApp {
+    /// 帧首准备：诊断采样、首帧 HWND/材质、动画与高对比度刷新、窗口首次显形。
+    /// 返回唤起首帧计时起点（仅 cloaking 待揭开的首帧有值）。
+    fn ui_frame_prelude(
+        &mut self,
+        ui: &mut egui::Ui,
+        frame: &mut eframe::Frame,
+    ) -> Option<Instant> {
         // 唤起闸门期间的帧耗时诊断（只在唤起那一两帧采样，常态零开销）：
         // 用来区分「首帧真在画」与「首帧迟迟不来」（后者 = 唤醒/调度问题）。
-        let prime_frame_t0 = self.window.show_cloak_pending.then(std::time::Instant::now);
+        let prime_frame_t0 = self.window.show_cloak_pending.then(Instant::now);
         // v4.7 D31：首个 ui 帧捕获 HWND 并按已加载设置应用材质（成功 → 面板
         // 透明化；失败 → 回退不透明，后续帧不再重复调用）。
         let had_hwnd = self.window.hwnd.is_some();
@@ -1397,40 +1421,45 @@ impl eframe::App for PaletteApp {
         // 时运行期系统切暗，egui 面板自动换暗色 Style，但 DWM 描边/着色只在首帧
         // 应用过一次 → 描边色停在亮色 #D1D1D1。每帧比对实际明暗，变了才重写。
         self.sync_backdrop_theme(ui.ctx());
-        if !self.window.visible {
-            // 真隐藏路径（`DDRUN_LEGACY_HIDE` 回滚 / DWM 不支持 cloak）：窗口是
-            // `Visible(false)`，DWM 里没有「就绪帧」可揭开，隐藏帧画了也没人看到。
-            if !self.window.cloak_supported {
-                return;
-            }
-            // 隐藏期每个被唤醒的帧都重画「就绪帧」。
-            //
-            // 为什么不早返回：eframe 每帧先 clear + present 再跑 ui()，早返回
-            // 会把缓冲 present 成纯色空表面——DWM 里那张「就绪帧」就被换掉了，
-            // 快速路径揭开时用户会看到空白（P0 真机已验证该风险，见方案 §15.4）。
-            // 隐藏期本来只在有唤醒源时出帧（聚合 tick / warm 回收 tick /
-            // 外观变更），多这一次 1ms 级绘制不新增唤醒。
-            let paint_hide_frame = std::mem::take(&mut self.window.paint_hide_frame);
-            self.window.ready_dirty = false;
-            let ctx = ui.ctx().clone();
-            self.draw_panel(ui);
-            self.mark_ready_frame(&ctx);
-            self.e2e_report(); // E2E：隐藏帧同样结算，避免隐藏期计入下次可见帧
-                               // 内存优化 M3+M1（docs/memory-optimization-plan.md §3）：每张隐藏帧画完
-                               // 立即释放图标纹理（下一张从落盘 PNG 惰性重解码，读的是缓存）；
-                               // 工作集修剪只在 hide() 的收尾帧做，避免聚合/回收 tick 反复 trim。
-            let icon_n = self.view.icon_cache.len();
-            if icon_n > 0 {
-                self.view.icon_cache.clear();
-                log::debug!("[dd-gui] 隐藏帧收尾：icon_cache 清空（{icon_n} 项纹理）");
-            }
-            if paint_hide_frame {
-                crate::platform::trim_working_set();
-            }
+        prime_frame_t0
+    }
+
+    /// 隐藏帧：继续绘制「就绪帧」，并在收尾释放图标纹理 / 按需修剪工作集。
+    fn paint_hidden_frame(&mut self, ui: &mut egui::Ui) {
+        // 真隐藏路径（`DDRUN_LEGACY_HIDE` 回滚 / DWM 不支持 cloak）：窗口是
+        // `Visible(false)`，DWM 里没有「就绪帧」可揭开，隐藏帧画了也没人看到。
+        if !self.window.cloak_supported {
             return;
         }
+        // 隐藏期每个被唤醒的帧都重画「就绪帧」。
+        //
+        // 为什么不早返回：eframe 每帧先 clear + present 再跑 ui()，早返回
+        // 会把缓冲 present 成纯色空表面——DWM 里那张「就绪帧」就被换掉了，
+        // 快速路径揭开时用户会看到空白（P0 真机已验证该风险，见方案 §15.4）。
+        // 隐藏期本来只在有唤醒源时出帧（聚合 tick / warm 回收 tick /
+        // 外观变更），多这一次 1ms 级绘制不新增唤醒。
+        let paint_hide_frame = std::mem::take(&mut self.window.paint_hide_frame);
+        self.window.ready_dirty = false;
         let ctx = ui.ctx().clone();
-        self.poll_invoke(&ctx);
+        self.draw_panel(ui);
+        self.mark_ready_frame(&ctx);
+        self.e2e_report(); // E2E：隐藏帧同样结算，避免隐藏期计入下次可见帧
+                           // 内存优化 M3+M1（docs/memory-optimization-plan.md §3）：每张隐藏帧画完
+                           // 立即释放图标纹理（下一张从落盘 PNG 惰性重解码，读的是缓存）；
+                           // 工作集修剪只在 hide() 的收尾帧做，避免聚合/回收 tick 反复 trim。
+        let icon_n = self.view.icon_cache.len();
+        if icon_n > 0 {
+            self.view.icon_cache.clear();
+            log::debug!("[dd-gui] 隐藏帧收尾：icon_cache 清空（{icon_n} 项纹理）");
+        }
+        if paint_hide_frame {
+            crate::platform::trim_working_set();
+        }
+    }
+
+    /// 可见帧：后台轮询与清理（invoke 唤醒、页面/内联文件/宿主/剪贴板/fallback）。
+    fn ui_background_pumps(&mut self, ctx: &egui::Context) {
+        self.poll_invoke(ctx);
         // invoke 在途轮询唤醒：egui 按需重绘，invoke 结果经 channel 返回不会自动
         // 触发重绘——若此刻无输入事件，Dismiss 等裁决会滞留到下一次外部事件
         // （典型：被启动应用夺焦）或过滤框光标 blink 节拍（≤0.5s，附带依赖、
@@ -1444,15 +1473,18 @@ impl eframe::App for PaletteApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
         self.poll_page();
-        self.poll_inline_files(&ctx);
+        self.poll_inline_files(ctx);
         self.poll_notifications();
-        self.poll_host_requests(&ctx); // M4 P2：host/* 副作用（Toast/剪贴板/开 URL）
+        self.poll_host_requests(ctx); // M4 P2：host/* 副作用（Toast/剪贴板/开 URL）
         self.poll_clipboard_results(); // R-07：剪贴板写入结果 → toast 反馈
-        self.poll_fallback(&ctx); // M4 宿主 fallback：兜底模板拉取结果
+        self.poll_fallback(ctx); // M4 宿主 fallback：兜底模板拉取结果
         self.tick_refresh();
         self.cleanup_inline_files();
-        self.try_dispatch_deferred_page(&ctx);
+        self.try_dispatch_deferred_page(ctx);
+    }
 
+    /// Toast 到期清除；未到期则预约重绘。
+    fn expire_toast(&mut self, ctx: &egui::Context) {
         // Toast 到期清除；未到期则预约重绘。F-04：清除时留一份出场副本，
         // `overlay.toast` 的语义（到期即 `None`）保持不变。
         // S-17：悬停暂停期间不计到期（deadline 由 `draw_toast` 在离开时顺延）；
@@ -1469,26 +1501,27 @@ impl eframe::App for PaletteApp {
                 ctx.request_repaint_after(toast.expires - now);
             }
         }
+    }
 
-        self.handle_keys(&ctx);
+    /// 设置页与根页窗口尺寸同步、拖拽落盘防抖、离开设置页时消费配置脏标记。
+    fn sync_panel_geometry_and_dirty_state(&mut self, ctx: &egui::Context, want_settings: bool) {
         // 设置页与根页窗口尺寸不同：按当前栈顶页帧间 diff 同步 `InnerSize`。
         // 进设置页放大、返回/出栈/清栈缩回——所有路径（Esc/Dismiss/show 复位）
         // 都经此处收口，不依赖各转换点逐一接线。
         // v4.12 D37：目标尺寸不再用固定常量——根页 = 基准/记忆值按工作区
         // clamp；设置页 = max(650×640, 根页有效尺寸) 再 clamp（work area 缺失
         // 时不 clamp）。
-        let want_settings = self.view.stack.current().is_settings;
         if want_settings != self.window.settings_sized {
             // 尺寸 + 最小尺寸 + 参照三者由单一收口点下发（见
             // [`Self::apply_panel_geometry`]：min 先于 size，避免返回根页的
             // 收缩被上一页的最小尺寸顶住）。
-            let (w, h) = self.apply_panel_geometry(&ctx, want_settings);
+            let (w, h) = self.apply_panel_geometry(ctx, want_settings);
             // v4.15 真机反馈修（2026-09-06）：程序性尺寸变化（进/出设置页）
             // 同时**重新居中**——否则移动过的窗口按原左上角缩放，移动设置页
             // 后退回再进，面板出现在移动后的位置而非默认居中位置。隐藏态
             // 不发（下次 show() 会统一居中）。
             if self.window.visible {
-                self.center_on_cursor(&ctx, (w, h));
+                self.center_on_cursor(ctx, (w, h));
             }
         }
         // v4.12 D37 补强：面板可见期间，尺寸偏离程序设定值（shown_size）持续
@@ -1511,7 +1544,7 @@ impl eframe::App for PaletteApp {
                         .resize_pending_since
                         .get_or_insert(Instant::now());
                     if since.elapsed() >= std::time::Duration::from_millis(500) {
-                        self.persist_panel_size(&ctx);
+                        self.persist_panel_size(ctx);
                         // 重新对齐参照：已落盘的尺寸即新的「程序已知值」，防重复触发
                         self.window.shown_size = Some((w, h));
                         self.window.resize_pending_since = None;
@@ -1532,6 +1565,16 @@ impl eframe::App for PaletteApp {
             self.draft.lang_dirty = false;
             self.restart_aggregation();
         }
+    }
+
+    /// 可见帧收尾：鼠标隐藏/光标、面板与覆盖层绘制、帧尾 chrome、材质防闪、
+    /// 唤起亮窗闸门。
+    fn ui_frame_tail(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        prime_frame_t0: Option<Instant>,
+    ) {
         // v4.11 修正：帧首判定空白区拖拽候选（不再注册占屏拖拽 widget——
         // 全屏 drag widget 会令前台控件 click 被 is_decidedly_dragging 抑制）。
         // 仅当指针落在非交互空白区才记候选，移动超阈值发 StartDrag，前台
@@ -1540,23 +1583,23 @@ impl eframe::App for PaletteApp {
         // 重设，因 chrome_end 会按缩放热区覆盖为 Resize 光标；守卫必须早于
         // chrome_begin 才能稳定隐藏主体区域、边缘仍显 Resize 反馈）。
         if let Some(scope) = self.window.mouse_hide.as_mut() {
-            scope.apply(&ctx);
+            scope.apply(ctx);
         }
-        crate::ui::chrome::chrome_begin(self, &ctx);
+        crate::ui::chrome::chrome_begin(self, ctx);
         self.draw_panel(ui);
         self.e2e_report(); // E2E：本帧绘制完成 → 结算首屏样本（若落地发生在本帧）
-        self.draw_toast(&ctx);
-        self.draw_confirm(&ctx);
-        self.draw_context_menu(&ctx, ui);
+        self.draw_toast(ctx);
+        self.draw_confirm(ctx);
+        self.draw_context_menu(ctx, ui);
         // 启动首帧强制隐藏：搜索框 TextEdit、结果行 hover、图标按钮会在绘制
         // 阶段把早段 `None` 覆盖成 Text/Default/PointingHand。用户真实移动前
         // 在此再压一次 `None`；移动后不再强制，控件 hover 光标恢复。
         if let Some(scope) = self.window.mouse_hide.as_mut() {
-            scope.enforce_launch_hide(&ctx);
+            scope.enforce_launch_hide(ctx);
         }
         // v4.10 D36：帧尾缩放热区光标覆盖 + 按下发起 BeginResize（帧尾调用
         // 让光标图标覆盖任何控件 hover 光标，如输入框 Text）。
-        crate::ui::chrome::chrome_end(self, &ctx);
+        crate::ui::chrome::chrome_end(self, ctx);
         // v4.7 材质切换防闪：本帧绘制/呈现完毕后递减倒计时，归零时窗口已连续
         // 呈现多个不透明帧，此时清 DWM 材质不可见（材质在不透明面板后面）。
         if self.window.backdrop_clear_countdown > 0 {
