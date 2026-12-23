@@ -28,7 +28,7 @@ fn atomic_writer(tmp: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 /// `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`，可直接覆盖既有目标。失败时尽力
 /// 删除 `.tmp` 残留。刻意不做 fsync：调用方（UI 线程高频落盘）优先低延迟，
 /// 崩溃窗口从「整个写入时长」缩到「一次 rename」。
-pub(crate) fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     atomic_write_with(path, bytes, atomic_writer)
 }
 
@@ -36,7 +36,7 @@ pub(crate) fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Res
 /// `.tmp` 路径。测试传恒 `Err` 的桩注入写盘失败——不再依赖 OS 权限语义
 /// （root 容器无视 `chmod`、`share_mode(0)` 仅 Windows 可用），注入分支
 /// （`share_mode` / `chmod`）已删，root/非 root 行为一致。
-pub(crate) fn atomic_write_with(
+pub fn atomic_write_with(
     path: &std::path::Path,
     bytes: &[u8],
     writer: impl Fn(&std::path::Path, &[u8]) -> std::io::Result<()>,
@@ -63,6 +63,21 @@ pub(crate) fn atomic_write_with(
             Err(e)
         }
     }
+}
+
+/// 持久化变体（加固①）：`tmp` 落盘后 `sync_all` 再 rename（FlushFileBuffers 语义由
+/// [`std::fs::File::sync_all`] 承载）。仅低频且关键的显式保存链使用（设置保存 /
+/// 备份导出）；高频路径保持 [`atomic_write`] 快速分层，与之互不冲突。
+pub fn atomic_write_durable(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    atomic_write_with(path, bytes, durable_writer)
+}
+
+/// 生产 durable 写入器：显式句柄写入 + `sync_all`（确保落盘后再 rename）。
+fn durable_writer(tmp: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut f = std::fs::File::create(tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()
 }
 
 #[cfg(test)]
