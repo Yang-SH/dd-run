@@ -83,7 +83,7 @@ test("release metadata stays synchronized without pinning prose", () => {
   }
 
   const lock = rootFile("Cargo.lock");
-  for (const pkg of ["dd-dev", "dd-ext", "dd-ext-sample", "dd-gui", "dd-host", "dd-run-cli"]) {
+  for (const pkg of ["dd-dev", "dd-ext", "dd-ext-sample", "dd-ext-search", "dd-gui", "dd-host", "dd-run-cli"]) {
     assert.match(lock, new RegExp(`name = "${pkg}"\\r?\\nversion = "${version.replace(/\./g, "\\.")}"`), pkg);
   }
   assert.doesNotMatch(lock, new RegExp(`name = "dd-protocol"\\r?\\nversion = "${version.replace(/\./g, "\\.")}"`));

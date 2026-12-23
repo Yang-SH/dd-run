@@ -68,7 +68,7 @@ export async function main() {
   const tempDir = mkdtempSync(join(tmpdir(), "ddrun-cli-integration-"));
   try {
     if (platform === "windows") {
-      const buildStatus = await runStep("build-search", ["build", "-p", "dd-ext", "--bin", "dd-ext-search"]);
+      const buildStatus = await runStep("build-search", ["build", "-p", "dd-ext-search"]);
       if (buildStatus !== 0) return buildStatus;
       const sidecar = join(resolveDebugDir(ROOT, process.env), "dd-ext-search.exe");
       if (!existsSync(sidecar)) {

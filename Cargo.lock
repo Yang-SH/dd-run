@@ -1051,8 +1051,6 @@ dependencies = [
  "anyhow",
  "chrono",
  "dd-protocol",
- "everything-ipc",
- "fuzzy-matcher",
  "image",
  "log",
  "serde",
@@ -1067,6 +1065,22 @@ dependencies = [
  "dd-protocol",
  "log",
  "serde_json",
+]
+
+[[package]]
+name = "dd-ext-search"
+version = "0.4.5"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dd-ext",
+ "dd-protocol",
+ "everything-ipc",
+ "fuzzy-matcher",
+ "log",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
