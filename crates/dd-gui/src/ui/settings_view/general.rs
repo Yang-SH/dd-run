@@ -1050,178 +1050,18 @@ impl PaletteApp {
     pub(super) fn draw_custom_commands_card(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
         let lang = self.view.lang_effective;
         let cmds = self.draft.settings.custom_commands.clone();
-        let kind_labels = [
-            crate::text::t(lang, "set.custom.kind_url"),
-            crate::text::t(lang, "set.custom.kind_path"),
-        ];
         let kind_idx = self.draft.custom_kind_idx;
         let mut remove_keyword: Option<String> = None;
         let mut kind_picked: Option<usize> = None;
         let mut add_clicked = false;
 
         draw_settings_card_frame(ui, p, self.window.backdrop_active, |card| {
-            // ── 卡头：图标 + 名称 + 描述 ──
-            card.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                let (icon_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-                ui.painter().text(
-                    icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上
-                    egui::Align2::CENTER_CENTER,
-                    '\u{E71B}', // Link：直达语义
-                    egui::FontId::proportional(CARD_ICON),
-                    p.text2,
-                );
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    ui.set_min_height(36.0);
-                    ui.label(
-                        crate::theme::semibold_title(crate::text::t(lang, "set.custom.name"), 14.0)
-                            .color(p.text),
-                    );
-                    ui.add_space(2.0);
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(crate::text::t(lang, "set.custom.desc"))
-                                .size(12.0)
-                                .line_height(Some(theme::DESC_LINE_H))
-                                .color(p.text3),
-                        )
-                        .wrap(),
-                    );
-                });
-            });
+            self.draw_custom_commands_header(card, lang, p);
+            draw_custom_command_rows(card, &cmds, lang, p, &mut remove_keyword);
             card.add_space(8.0);
-            // ── 已有命令列表：名称 + 关键词 + 目标截断 + 删除（同引擎行 32px，
-            // hover 底与 tooltip 惯用法一致）──
-            for c in &cmds {
-                let (row_rect, _row_resp) = card.allocate_exact_size(
-                    egui::vec2(card.available_width(), 32.0),
-                    egui::Sense::hover(),
-                );
-                let hovered_now = crate::ui::focus::hover_ok(card, row_rect);
-                if hovered_now {
-                    card.painter().rect_filled(
-                        row_rect,
-                        egui::CornerRadius::same(4),
-                        p.control_hover,
-                    );
-                }
-                let mut row_ui = card.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(row_rect)
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
-                row_ui.spacing_mut().item_spacing.x = 0.0;
-                row_ui.add_space(CARD_ICON + 12.0);
-                row_ui.label(egui::RichText::new(&c.title).size(14.0).color(p.text));
-                row_ui.add_space(12.0);
-                row_ui.label(
-                    egui::RichText::new(format!("@{}", c.keyword))
-                        .size(12.0)
-                        .line_height(Some(16.0))
-                        .color(p.text3)
-                        .monospace(),
-                );
-                row_ui.add_space(12.0);
-                let del_label = crate::text::t(lang, "set.custom.delete");
-                let font12 = egui::FontId::proportional(12.0);
-                let btn_w = (text_width(&row_ui, del_label, font12) + 16.0).max(32.0);
-                let font_mono = egui::FontId::monospace(12.0);
-                let target_avail = (row_ui.available_width() - btn_w - 12.0).max(1.0);
-                let target_truncated = text_width(&row_ui, &c.target, font_mono) > target_avail;
-                let target_resp = row_ui.add_sized(
-                    egui::vec2(target_avail, 16.0),
-                    egui::Label::new(
-                        egui::RichText::new(&c.target)
-                            .size(12.0)
-                            .line_height(Some(16.0))
-                            .color(p.text3)
-                            .monospace(),
-                    )
-                    .truncate()
-                    // A-12：命令目标可 Tab 聚焦，聚焦时出完整文本。
-                    .sense(egui::Sense::focusable_noninteractive()),
-                );
-                row_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(4.0);
-                    if fluent_button_small(ui, del_label, p) {
-                        remove_keyword = Some(c.keyword.clone());
-                    }
-                });
-                if target_truncated && (hovered_now || target_resp.has_focus()) {
-                    target_resp.show_tooltip_text(c.target.clone());
-                }
-            }
-            if cmds.is_empty() {
-                card.horizontal(|ui| {
-                    ui.add_space(CARD_ICON + 12.0);
-                    ui.label(
-                        egui::RichText::new(crate::text::t(lang, "set.custom.none"))
-                            .size(12.0)
-                            .line_height(Some(16.0))
-                            .color(p.text3),
-                    );
-                });
-            }
-            card.add_space(8.0);
-            // ── 添加区 · 行 1：类型下拉 + 名称 + 关键词（均 CONTROL_H 高同线）──
-            card.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.add_space(CARD_ICON + 12.0);
-                if let Some(idx) = draw_fluent_dropdown(ui, kind_idx, &kind_labels, 110.0, p, true)
-                {
-                    kind_picked = Some(idx);
-                }
-                let pair_w = (ui.available_width() - 8.0) / 2.0;
-                draw_fluent_textbox(
-                    ui,
-                    pair_w,
-                    "dd-custom-title",
-                    &mut self.draft.custom_title_buf,
-                    crate::text::t(lang, "set.custom.title_hint"),
-                    p,
-                );
-                draw_fluent_textbox(
-                    ui,
-                    pair_w,
-                    "dd-custom-keyword",
-                    &mut self.draft.custom_keyword_buf,
-                    crate::text::t(lang, "set.custom.keyword_hint"),
-                    p,
-                );
-            });
-            card.add_space(8.0);
-            // ── 添加区 · 行 2：目标输入（flex）+「添加」按钮 ──
-            card.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.add_space(CARD_ICON + 12.0);
-                let add_label = crate::text::t(lang, "set.custom.add");
-                let btn_w = fluent_button_width(ui, add_label, CONTROL_H);
-                let target_w = (ui.available_width() - btn_w - 8.0).max(160.0);
-                draw_fluent_textbox(
-                    ui,
-                    target_w,
-                    "dd-custom-target",
-                    &mut self.draft.custom_target_buf,
-                    crate::text::t(lang, "set.custom.target_hint"),
-                    p,
-                );
-                if fluent_button(ui, add_label, p) {
-                    add_clicked = true;
-                }
-            });
-            if let Some(err) = &self.draft.custom_add_err {
-                card.horizontal(|ui| {
-                    ui.add_space(CARD_ICON + 12.0);
-                    ui.label(
-                        egui::RichText::new(err.clone())
-                            .size(12.0)
-                            .line_height(Some(16.0))
-                            .color(p.danger_text),
-                    );
-                });
-            }
+            let (picked, added) = self.draw_custom_command_add_form(card, lang, p, kind_idx);
+            kind_picked = picked;
+            add_clicked = added;
         });
 
         // ── 闭包外应用交互结果 ──
@@ -1232,44 +1072,241 @@ impl PaletteApp {
             self.delete_custom_command(&keyword);
         }
         if add_clicked {
-            let kind = if self.draft.custom_kind_idx == 0 {
-                crate::settings::CustomCommandKind::Url
-            } else {
-                crate::settings::CustomCommandKind::Path
-            };
-            match crate::settings::CustomCommand::new(
-                &self.draft.custom_title_buf,
-                &self.draft.custom_keyword_buf,
-                kind,
-                &self.draft.custom_target_buf,
-            ) {
-                Some(c) => {
-                    if self.draft.settings.custom_commands.iter().any(|x| {
-                        // N19：段级唯一——新命令的任一关键词段与既有任一段
-                        // 重复即拒绝（单关键词形态 = 单段，行为不变）。
-                        c.keyword
-                            .split(',')
-                            .any(|seg| x.keyword.split(',').any(|e| e == seg))
-                    }) {
-                        self.draft.custom_add_err =
-                            Some(crate::text::t(lang, "set.custom.dup_keyword").to_string());
-                    } else {
-                        self.draft.settings.custom_commands.push(c);
-                        self.draft.custom_title_buf.clear();
-                        self.draft.custom_keyword_buf.clear();
-                        self.draft.custom_target_buf.clear();
-                        self.draft.custom_add_err = None;
-                        // 与删除同一落盘 + 重聚合口径（复用 engines_dirty 消费点）。
-                        self.draft.engines_dirty = true;
-                        self.save_settings_with_feedback();
-                    }
-                }
-                None => {
+            self.apply_custom_command_add(lang);
+        }
+    }
+
+    /// 自定义命令卡头：图标 + 名称 + 描述 + 间距。
+    fn draw_custom_commands_header(
+        &self,
+        card: &mut egui::Ui,
+        lang: crate::settings::Lang,
+        p: &theme::Palette,
+    ) {
+        card.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let (icon_rect, _) =
+                ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
+            ui.painter().text(
+                icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上
+                egui::Align2::CENTER_CENTER,
+                '\u{E71B}', // Link：直达语义
+                egui::FontId::proportional(CARD_ICON),
+                p.text2,
+            );
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
+                ui.set_min_height(36.0);
+                ui.label(
+                    crate::theme::semibold_title(crate::text::t(lang, "set.custom.name"), 14.0)
+                        .color(p.text),
+                );
+                ui.add_space(2.0);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(crate::text::t(lang, "set.custom.desc"))
+                            .size(12.0)
+                            .line_height(Some(theme::DESC_LINE_H))
+                            .color(p.text3),
+                    )
+                    .wrap(),
+                );
+            });
+        });
+        card.add_space(8.0);
+    }
+
+    /// 添加区（下拉类型 + 名称/关键词 + 目标 + 错误行），返回 `(类型选择, 是否添加)`。
+    fn draw_custom_command_add_form(
+        &mut self,
+        card: &mut egui::Ui,
+        lang: crate::settings::Lang,
+        p: &theme::Palette,
+        kind_idx: usize,
+    ) -> (Option<usize>, bool) {
+        let kind_labels = [
+            crate::text::t(lang, "set.custom.kind_url"),
+            crate::text::t(lang, "set.custom.kind_path"),
+        ];
+        let mut kind_picked = None;
+        let mut add_clicked = false;
+        // ── 添加区 · 行 1：类型下拉 + 名称 + 关键词（均 CONTROL_H 高同线）──
+        card.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.add_space(CARD_ICON + 12.0);
+            if let Some(idx) = draw_fluent_dropdown(ui, kind_idx, &kind_labels, 110.0, p, true) {
+                kind_picked = Some(idx);
+            }
+            let pair_w = (ui.available_width() - 8.0) / 2.0;
+            draw_fluent_textbox(
+                ui,
+                pair_w,
+                "dd-custom-title",
+                &mut self.draft.custom_title_buf,
+                crate::text::t(lang, "set.custom.title_hint"),
+                p,
+            );
+            draw_fluent_textbox(
+                ui,
+                pair_w,
+                "dd-custom-keyword",
+                &mut self.draft.custom_keyword_buf,
+                crate::text::t(lang, "set.custom.keyword_hint"),
+                p,
+            );
+        });
+        card.add_space(8.0);
+        // ── 添加区 · 行 2：目标输入（flex）+「添加」按钮 ──
+        card.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.add_space(CARD_ICON + 12.0);
+            let add_label = crate::text::t(lang, "set.custom.add");
+            let btn_w = fluent_button_width(ui, add_label, CONTROL_H);
+            let target_w = (ui.available_width() - btn_w - 8.0).max(160.0);
+            draw_fluent_textbox(
+                ui,
+                target_w,
+                "dd-custom-target",
+                &mut self.draft.custom_target_buf,
+                crate::text::t(lang, "set.custom.target_hint"),
+                p,
+            );
+            if fluent_button(ui, add_label, p) {
+                add_clicked = true;
+            }
+        });
+        if let Some(err) = &self.draft.custom_add_err {
+            card.horizontal(|ui| {
+                ui.add_space(CARD_ICON + 12.0);
+                ui.label(
+                    egui::RichText::new(err.clone())
+                        .size(12.0)
+                        .line_height(Some(16.0))
+                        .color(p.danger_text),
+                );
+            });
+        }
+        (kind_picked, add_clicked)
+    }
+
+    /// 应用「添加自定义命令」：校验、重复关键词检查、写入并保存。
+    fn apply_custom_command_add(&mut self, lang: crate::settings::Lang) {
+        let kind = if self.draft.custom_kind_idx == 0 {
+            crate::settings::CustomCommandKind::Url
+        } else {
+            crate::settings::CustomCommandKind::Path
+        };
+        match crate::settings::CustomCommand::new(
+            &self.draft.custom_title_buf,
+            &self.draft.custom_keyword_buf,
+            kind,
+            &self.draft.custom_target_buf,
+        ) {
+            Some(c) => {
+                if self.draft.settings.custom_commands.iter().any(|x| {
+                    // N19：段级唯一——新命令的任一关键词段与既有任一段
+                    // 重复即拒绝（单关键词形态 = 单段，行为不变）。
+                    c.keyword
+                        .split(',')
+                        .any(|seg| x.keyword.split(',').any(|e| e == seg))
+                }) {
                     self.draft.custom_add_err =
-                        Some(crate::text::t(lang, "set.custom.invalid").to_string());
+                        Some(crate::text::t(lang, "set.custom.dup_keyword").to_string());
+                } else {
+                    self.draft.settings.custom_commands.push(c);
+                    self.draft.custom_title_buf.clear();
+                    self.draft.custom_keyword_buf.clear();
+                    self.draft.custom_target_buf.clear();
+                    self.draft.custom_add_err = None;
+                    // 与删除同一落盘 + 重聚合口径（复用 engines_dirty 消费点）。
+                    self.draft.engines_dirty = true;
+                    self.save_settings_with_feedback();
                 }
             }
+            None => {
+                self.draft.custom_add_err =
+                    Some(crate::text::t(lang, "set.custom.invalid").to_string());
+            }
         }
+    }
+}
+
+/// 已有自定义命令列表（名称 + 关键词 + 目标截断 + 删除；空态提示）。
+fn draw_custom_command_rows(
+    card: &mut egui::Ui,
+    cmds: &[crate::settings::CustomCommand],
+    lang: crate::settings::Lang,
+    p: &theme::Palette,
+    remove_keyword: &mut Option<String>,
+) {
+    // ── 已有命令列表：名称 + 关键词 + 目标截断 + 删除（同引擎行 32px，
+    // hover 底与 tooltip 惯用法一致）──
+    for c in cmds {
+        let (row_rect, _row_resp) = card.allocate_exact_size(
+            egui::vec2(card.available_width(), 32.0),
+            egui::Sense::hover(),
+        );
+        let hovered_now = crate::ui::focus::hover_ok(card, row_rect);
+        if hovered_now {
+            card.painter()
+                .rect_filled(row_rect, egui::CornerRadius::same(4), p.control_hover);
+        }
+        let mut row_ui = card.new_child(
+            egui::UiBuilder::new()
+                .max_rect(row_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        row_ui.spacing_mut().item_spacing.x = 0.0;
+        row_ui.add_space(CARD_ICON + 12.0);
+        row_ui.label(egui::RichText::new(&c.title).size(14.0).color(p.text));
+        row_ui.add_space(12.0);
+        row_ui.label(
+            egui::RichText::new(format!("@{}", c.keyword))
+                .size(12.0)
+                .line_height(Some(16.0))
+                .color(p.text3)
+                .monospace(),
+        );
+        row_ui.add_space(12.0);
+        let del_label = crate::text::t(lang, "set.custom.delete");
+        let font12 = egui::FontId::proportional(12.0);
+        let btn_w = (text_width(&row_ui, del_label, font12) + 16.0).max(32.0);
+        let font_mono = egui::FontId::monospace(12.0);
+        let target_avail = (row_ui.available_width() - btn_w - 12.0).max(1.0);
+        let target_truncated = text_width(&row_ui, &c.target, font_mono) > target_avail;
+        let target_resp = row_ui.add_sized(
+            egui::vec2(target_avail, 16.0),
+            egui::Label::new(
+                egui::RichText::new(&c.target)
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.text3)
+                    .monospace(),
+            )
+            .truncate()
+            // A-12：命令目标可 Tab 聚焦，聚焦时出完整文本。
+            .sense(egui::Sense::focusable_noninteractive()),
+        );
+        row_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(4.0);
+            if fluent_button_small(ui, del_label, p) {
+                *remove_keyword = Some(c.keyword.clone());
+            }
+        });
+        if target_truncated && (hovered_now || target_resp.has_focus()) {
+            target_resp.show_tooltip_text(c.target.clone());
+        }
+    }
+    if cmds.is_empty() {
+        card.horizontal(|ui| {
+            ui.add_space(CARD_ICON + 12.0);
+            ui.label(
+                egui::RichText::new(crate::text::t(lang, "set.custom.none"))
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.text3),
+            );
+        });
     }
 }
 
