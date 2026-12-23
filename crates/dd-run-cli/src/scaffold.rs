@@ -169,8 +169,8 @@ def top_level_commands():
     out
 }
 
-/// `main_py` 的固定后半段（`get_command` 起；无 `{id}` 插值，仍走 `format!`
-/// 折叠 Python 花括号）。
+/// `main_py` 的固定后半段（`get_command` 起；无 `{id}` 插值，普通原始字符串，
+/// 花括号已是 Python 字面量）。
 fn main_py_rest() -> String {
     r#"
 
