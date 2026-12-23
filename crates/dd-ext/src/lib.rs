@@ -241,6 +241,16 @@ pub fn run(spec: &ExtensionSpec) {
         }
     }
     log(spec, "退出");
+    // §6.6：close result 已由 write_message 写出并 flush；Windows 正常返回会走
+    // CRT/DLL 卸载清理，高载下偶发超过 1 s 退出窗口（宿主判 ForceKilled）。
+    // 协议只要求返回 result 后尽快自行退出，直接以退出码 0 结束进程最稳。
+    #[cfg(windows)]
+    unsafe {
+        windows_sys::Win32::System::Threading::TerminateProcess(
+            windows_sys::Win32::System::Threading::GetCurrentProcess(),
+            0,
+        );
+    }
 }
 
 /// 处理单行请求（纯函数，便于单测）。返回 `(待发送消息列表, 是否应退出)`。
