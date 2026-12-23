@@ -48,8 +48,8 @@ fn draw_setting_row_desc(
     ui: &mut egui::Ui,
     lang: crate::settings::Lang,
     p: &theme::Palette,
-    name_key: &str,
-    desc_key: &str,
+    name_key: &'static str,
+    desc_key: &'static str,
     left_w: f32,
 ) {
     ui.allocate_ui(egui::vec2(left_w, 40.0), |ui| {
@@ -81,9 +81,9 @@ fn draw_toggle_setting_row(
     card: &mut egui::Ui,
     lang: crate::settings::Lang,
     p: &theme::Palette,
-    name_key: &str,
-    desc_key: &str,
-    switch_label_key: &str,
+    name_key: &'static str,
+    desc_key: &'static str,
+    switch_label_key: &'static str,
     on: bool,
 ) -> bool {
     card.add_space(12.0);
