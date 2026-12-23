@@ -1603,7 +1603,7 @@ impl eframe::App for PaletteApp {
     }
 }
 
-/// v4.12 D37 尺寸纯函数单测（设计稿 G1–G4 的可量化口径）。
+// v4.12 D37 尺寸纯函数单测（设计稿 G1–G4 的可量化口径）。
 
 #[cfg(test)]
 mod tests;

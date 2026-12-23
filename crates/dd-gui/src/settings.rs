@@ -1249,10 +1249,12 @@ impl Settings {
     }
 }
 
+#[cfg(test)]
+pub(crate) use dd_host::atomic_write_with;
 /// R-02 原子写盘（快速 / durable 两档 + 可注入形态）统一由 `dd_host` 提供，本模块再导出
 /// 以保持 `crate::settings::atomic_write*` 既有调用口径（`save` / `save_to` / `save_backup_to` /
 /// `usage::Usage::save` / `query_history` 及单测）。
-pub(crate) use dd_host::{atomic_write, atomic_write_durable, atomic_write_with};
+pub(crate) use dd_host::{atomic_write, atomic_write_durable};
 
 /// 加固①：滚动备份环文件名（config.json 同目录；上限 3）。
 const BACKUP_RING: [&str; 3] = [
