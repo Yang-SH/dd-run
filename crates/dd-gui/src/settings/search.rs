@@ -6,7 +6,7 @@
 //! 不依赖 egui——盘类型与目录存在性由 sidecar 判定，宿主只做语法校验。
 
 /// 搜索引擎配置（2026-09-05 新增设置项：可配置搜索引擎）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SearchEngine {
     /// 展示名（如 `Google`；也用于扩展侧命令 id 的 slug）。
     pub name: String,

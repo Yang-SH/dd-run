@@ -495,9 +495,10 @@ impl ListDensity {
 }
 
 /// T9（2026-10-05）：背景图适应方式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BgImageFit {
     /// 等比裁剪铺满（cover）——保持宽高比，裁掉超出部分（对齐 CmdPal Fill）。
+    #[default]
     Fill,
     /// 拉伸至面板尺寸（忽略宽高比）。
     Stretch,
