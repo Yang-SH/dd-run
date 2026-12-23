@@ -10,6 +10,95 @@ fn history_toggle_state(was_enabled: bool, enabled: &mut bool) -> bool {
     was_enabled
 }
 
+/// 按键与交互卡头：键盘图标 + 名称 + 描述。
+fn draw_keys_card_header(card: &mut egui::Ui, lang: crate::settings::Lang, p: &theme::Palette) {
+    card.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let (icon_rect, _) =
+            ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
+        ui.painter().text(
+            icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移（Fluent glyph 重心偏上）
+            egui::Align2::CENTER_CENTER,
+            '\u{E765}', // KeyboardClassic
+            egui::FontId::proportional(CARD_ICON),
+            p.text2,
+        );
+        ui.add_space(12.0);
+        ui.vertical(|ui| {
+            ui.set_min_height(36.0);
+            ui.label(
+                crate::theme::semibold_title(crate::text::t(lang, "set.keys.name"), 14.0)
+                    .color(p.text),
+            );
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(crate::text::t(lang, "set.keys.desc"))
+                        .size(12.0)
+                        .line_height(Some(theme::DESC_LINE_H))
+                        .color(p.text3),
+                )
+                .wrap(),
+            );
+        });
+    });
+}
+
+/// 设置行左描述块（行名 14/20 semibold + 描述 12/16 text3），固定宽 `left_w`、高 40。
+fn draw_setting_row_desc(
+    ui: &mut egui::Ui,
+    lang: crate::settings::Lang,
+    p: &theme::Palette,
+    name_key: &str,
+    desc_key: &str,
+    left_w: f32,
+) {
+    ui.allocate_ui(egui::vec2(left_w, 40.0), |ui| {
+        ui.vertical(|ui| {
+            ui.label(
+                egui::RichText::new(crate::text::t(lang, name_key))
+                    .size(14.0)
+                    .line_height(Some(20.0))
+                    .font(crate::theme::semibold(14.0))
+                    .color(p.text),
+            );
+            // D42/K1：行名→描述 +2（与自启/语言卡统一口径）
+            ui.add_space(2.0);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(crate::text::t(lang, desc_key))
+                        .size(12.0)
+                        .line_height(Some(theme::DESC_LINE_H))
+                        .color(p.text3),
+                )
+                .wrap(),
+            );
+        });
+    });
+}
+
+/// 开关设置行：左描述 + 右开关，返回本帧是否点击切换。
+fn draw_toggle_setting_row(
+    card: &mut egui::Ui,
+    lang: crate::settings::Lang,
+    p: &theme::Palette,
+    name_key: &str,
+    desc_key: &str,
+    switch_label_key: &str,
+    on: bool,
+) -> bool {
+    card.add_space(12.0);
+    let left_w = (card.available_width() - 40.0 - 16.0).max(160.0);
+    let mut toggled = false;
+    card.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        draw_setting_row_desc(ui, lang, p, name_key, desc_key, left_w);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            toggled = draw_switch_fn(ui, on, crate::text::t(lang, switch_label_key), p);
+        });
+    });
+    toggled
+}
+
 impl PaletteApp {
     /// 搜索栏：「搜索行为」卡（原「搜索应用」卡，2026-09-12）——四行同卡：
     /// ① 搜索应用（名称 + 描述 + 贴右功能态开关，排版同「窗口材质」卡的
@@ -450,63 +539,13 @@ impl PaletteApp {
             .position(|b| *b == esc_pref)
             .unwrap_or(0);
         draw_settings_card_frame(ui, p, self.window.backdrop_active, |card| {
-            // ── 卡头：图标 + 名称 + 描述 ──
-            card.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                let (icon_rect, _) =
-                    ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-                ui.painter().text(
-                    icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移（Fluent glyph 重心偏上）
-                    egui::Align2::CENTER_CENTER,
-                    '\u{E765}', // KeyboardClassic
-                    egui::FontId::proportional(CARD_ICON),
-                    p.text2,
-                );
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    ui.set_min_height(36.0);
-                    ui.label(
-                        crate::theme::semibold_title(crate::text::t(lang, "set.keys.name"), 14.0)
-                            .color(p.text),
-                    );
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(crate::text::t(lang, "set.keys.desc"))
-                                .size(12.0)
-                                .line_height(Some(theme::DESC_LINE_H))
-                                .color(p.text3),
-                        )
-                        .wrap(),
-                    );
-                });
-            });
+            draw_keys_card_header(card, lang, p);
             // ── 行 1：Esc 键行为（左描述 + 右下拉）──
             card.add_space(12.0);
             let left_w = (card.available_width() - combo_w - 16.0).max(160.0);
             card.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.allocate_ui(egui::vec2(left_w, 40.0), |ui| {
-                    ui.vertical(|ui| {
-                        ui.label(
-                            egui::RichText::new(crate::text::t(lang, "set.esc.name"))
-                                .size(14.0)
-                                .line_height(Some(20.0))
-                                .font(crate::theme::semibold(14.0))
-                                .color(p.text),
-                        );
-                        // D42/K1：行名→描述 +2（与自启/语言卡统一口径）
-                        ui.add_space(2.0);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(crate::text::t(lang, "set.esc.desc"))
-                                    .size(12.0)
-                                    .line_height(Some(theme::DESC_LINE_H))
-                                    .color(p.text3),
-                            )
-                            .wrap(),
-                        );
-                    });
-                });
+                draw_setting_row_desc(ui, lang, p, "set.esc.name", "set.esc.desc", left_w);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some(idx) =
                         draw_fluent_dropdown(ui, selected_idx, &labels, combo_w, p, true)
@@ -515,106 +554,34 @@ impl PaletteApp {
                     }
                 });
             });
-            // ── 行 2：退格键返回（左描述 + 右开关）──
-            card.add_space(12.0);
-            let left_w2 = (card.available_width() - 40.0 - 16.0).max(160.0);
-            card.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.allocate_ui(egui::vec2(left_w2, 40.0), |ui| {
-                    ui.vertical(|ui| {
-                        ui.label(
-                            egui::RichText::new(crate::text::t(lang, "set.backspace.name"))
-                                .size(14.0)
-                                .line_height(Some(20.0))
-                                .font(crate::theme::semibold(14.0))
-                                .color(p.text),
-                        );
-                        // D42/K1：行名→描述 +2（与自启/语言卡统一口径）
-                        ui.add_space(2.0);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(crate::text::t(lang, "set.backspace.desc"))
-                                    .size(12.0)
-                                    .line_height(Some(theme::DESC_LINE_H))
-                                    .color(p.text3),
-                            )
-                            .wrap(),
-                        );
-                    });
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    backspace_toggled = draw_switch_fn(
-                        ui,
-                        backspace_on,
-                        crate::text::t(lang, "set.backspace.name"),
-                        p,
-                    );
-                });
-            });
-            // ── 行 3：单击激活（T7；左描述 + 右开关）──
-            card.add_space(12.0);
-            let left_w3 = (card.available_width() - 40.0 - 16.0).max(160.0);
-            card.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.allocate_ui(egui::vec2(left_w3, 40.0), |ui| {
-                    ui.vertical(|ui| {
-                        ui.label(
-                            egui::RichText::new(crate::text::t(lang, "set.click.name"))
-                                .size(14.0)
-                                .line_height(Some(20.0))
-                                .font(crate::theme::semibold(14.0))
-                                .color(p.text),
-                        );
-                        // D42/K1：行名→描述 +2（与自启/语言卡统一口径）
-                        ui.add_space(2.0);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(crate::text::t(lang, "set.click.desc"))
-                                    .size(12.0)
-                                    .line_height(Some(theme::DESC_LINE_H))
-                                    .color(p.text3),
-                            )
-                            .wrap(),
-                        );
-                    });
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    click_toggled =
-                        draw_switch_fn(ui, click_on, crate::text::t(lang, "set.click.name"), p);
-                });
-            });
-            // ── 行 4：界面动效（T8；左描述 + 右开关）──
-            card.add_space(12.0);
-            let left_w4 = (card.available_width() - 40.0 - 16.0).max(160.0);
-            card.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                ui.allocate_ui(egui::vec2(left_w4, 40.0), |ui| {
-                    ui.vertical(|ui| {
-                        ui.label(
-                            egui::RichText::new(crate::text::t(lang, "set.anim.name"))
-                                .size(14.0)
-                                .line_height(Some(20.0))
-                                .font(crate::theme::semibold(14.0))
-                                .color(p.text),
-                        );
-                        // D42/K1：行名→描述 +2（与自启/语言卡统一口径）
-                        ui.add_space(2.0);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(crate::text::t(lang, "set.anim.desc"))
-                                    .size(12.0)
-                                    .line_height(Some(theme::DESC_LINE_H))
-                                    .color(p.text3),
-                            )
-                            .wrap(),
-                        );
-                    });
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    anim_toggled =
-                        draw_switch_fn(ui, anim_on, crate::text::t(lang, "set.anim.name"), p);
-                });
-            });
+            // ── 行 2~4：开关项（退格返回 / 单击激活 / 界面动效）──
+            backspace_toggled = draw_toggle_setting_row(
+                card,
+                lang,
+                p,
+                "set.backspace.name",
+                "set.backspace.desc",
+                "set.backspace.name",
+                backspace_on,
+            );
+            click_toggled = draw_toggle_setting_row(
+                card,
+                lang,
+                p,
+                "set.click.name",
+                "set.click.desc",
+                "set.click.name",
+                click_on,
+            );
+            anim_toggled = draw_toggle_setting_row(
+                card,
+                lang,
+                p,
+                "set.anim.name",
+                "set.anim.desc",
+                "set.anim.name",
+                anim_on,
+            );
         });
         if let Some(b) = esc_picked {
             self.apply_esc_behavior(b);
