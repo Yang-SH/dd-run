@@ -28,6 +28,16 @@ pub(crate) const SEARCH_GLYPH: char = '\u{E721}';
 /// 跨帧不稳定，显式固定）。
 pub(crate) const QUERY_BOX_ID_STR: &str = "query_box";
 
+/// 把搜索框 TextEdit 光标移到文本末尾（R-23 截断与 Ctrl+F 回填共用）。
+fn move_text_cursor_to_end(ctx: &egui::Context, id: egui::Id, char_count: usize) {
+    if let Some(mut st) = egui::TextEdit::load_state(ctx, id) {
+        let tail = egui::text::CCursor::new(char_count);
+        st.cursor
+            .set_char_range(Some(egui::text_selection::CCursorRange::one(tail)));
+        egui::TextEdit::store_state(ctx, id, st);
+    }
+}
+
 impl PaletteApp {
     // ── 渲染 ─────────────────────────────────────────────────
 
@@ -37,100 +47,16 @@ impl PaletteApp {
     }
 
     pub(crate) fn draw_panel(&mut self, ui: &mut egui::Ui) {
-        // A-6/A-05：热键捕获框关闭后的焦点归还（目标已消失 → 搜索框）。
-        if let Some(target) = self.hotkeys.focus_restore.take() {
-            let id = if ui.ctx().read_response(target).is_some() {
-                target
-            } else {
-                egui::Id::new(QUERY_BOX_ID_STR)
-            };
-            ui.ctx().memory_mut(|m| m.request_focus(id));
-        }
+        self.restore_panel_focus(ui);
         // A-6/A-05：确认框/热键捕获期间背景整体禁用——不可聚焦、不显示
         // hover（模态层由遮罩设置，另行阻断命中测试）。
         if self.overlay.confirm.is_some() || self.hotkeys.hotkey_capturing {
             ui.disable();
         }
-        // 底部固定栏：源状态 + 键位提示（始终贴窗口底，不受中央列表高度影响；
-        // 解决 M3 实测"列表长时把页脚挤出 460px 窗口"——之前把它们放进
-        // CentralPanel 内的 ScrollArea 之后，长列表时整个 footer 块被推到
-        // 视口下方。Panel::bottom 是 egui 0.36 处理 chrome vs content 的标准做法）。
-        // 这里对 self 做不可变再借用，闭包结束后即可变借用给下面的 CentralPanel。
-        // 批次 4.2：设置页**也**渲染全局页脚——`draw_status_footer` 内按 `is_settings`
-        // 早返回到「左说明文案 + 右 Esc 返回」分支（设计稿 §08 line 1223-1226 + D15 line 971）。
-        let mut open_settings = false;
-        // T9（2026-10-05）：背景图纹理（(路径, mtime) 门控缓存；须在 self_ref
-        // 不可变再借用之前完成 &mut self.view.backdrop_cache 访问）。
-        let bg_path = self.draft.settings.background_image_path.clone();
-        let bg_tex = bg_path.and_then(|path| {
-            self.view
-                .backdrop_cache
-                .texture(ui.ctx(), Some(&path))
-                .cloned()
-        });
-        let self_ref: &Self = &*self;
         let p = theme::Palette::of(ui.visuals().dark_mode);
-        // T9（2026-10-05）：背景图层（互斥语义）——帧首先把图铺满整窗，页脚 /
-        // CentralPanel 的 Frame 填充在背景图生效时置透明让图层透出（行 / 卡片
-        // 自带不透明底，可读性不受影响）；读盘 / 解码失败（负缓存命中）→
-        // bg_active = false 回落无图（面板底已由 refresh_backdrop 按回退路径
-        // 注册实色，视觉与关闭背景图一致）。
-        let bg_active = bg_tex.is_some();
-        if let Some(tex) = &bg_tex {
-            let rect = ui.max_rect();
-            // 先铺**不透明面板色**底：低不透明度时透出的必须是面板色——直接
-            // 透 clear_color 会在材质未生效路径（clear = 半透明暗色
-            // `from_rgba_unmultiplied(12,12,12,180)`）上得到暗浊底（T9 走查
-            // 腿 C 像素取样实证：底色 (81,80,80) 而非面板色）。
-            ui.painter_at(rect).rect_filled(rect, 0.0, p.panel);
-            crate::ui::backdrop_image::paint_backdrop_image(
-                ui,
-                rect,
-                tex,
-                self.draft.settings.background_image_fit,
-                self.draft.settings.background_image_opacity,
-                self.draft.settings.background_image_tint_intensity,
-                p.panel,
-            );
-        }
-        // 材质态页脚填充（P2 v5 修复「底部栏未同步修复效果」，2026-09-13）：
-        // D31 时代页脚 = 纯 TRANSPARENT（彼时面板也没有浓淡层，透明对透明一致）；
-        // M1 起面板有了浓淡层（panel_fill = tint 基色 × alpha，只由 CentralPanel
-        // 绘制、不覆盖页脚矩形），页脚带露出的就成了**未 tint 的原始 DWM 材质**
-        // ——面板 tint 越重底部色差带越明显。现改为与面板**同源** `panel_fill`
-        // （同一份浓淡层），材质态页脚与面板一体；全关/回退时仍为 --panel-2 不
-        // 透明（fallback 观感不变）。
-        let footer_fill = if bg_active {
-            // T9：背景图生效 → 页脚透明（背景图层透出）
-            egui::Color32::TRANSPARENT
-        } else if self.window.backdrop_active {
-            ui.style().visuals.panel_fill
-        } else {
-            p.panel_2
-        };
-        // 批次 4.0：页脚最左齿轮按钮的点击旗标（闭包内置位，面板结束后消费）。
-        let footer =
-            egui::containers::Panel::bottom("status_footer")
-                // 关掉内建分隔线：它用 `widgets.noninteractive.bg_stroke`（默认灰），
-                // 颜色与 `--border` 不一致，下面按设计稿手绘 1px `--border` 顶边。
-                .show_separator_line(false)
-                // CSS `.panel-footer`：background `--panel-2` + padding 8px 16px。
-                // `Panel` 默认 frame 是 `Frame::side_top_panel`：fill 取 `--panel`
-                // （页脚与列表区同色，失去区隔）且 margin 仅 (8,2)。
-                .frame(egui::Frame::default().fill(footer_fill).inner_margin(
-                    egui::Margin::symmetric(theme::FOOTER_PAD_X as i8, theme::FOOTER_PAD_Y as i8),
-                ))
-                .show(ui, |ui| {
-                    open_settings = self_ref.draw_status_footer(ui);
-                });
-        // 顶部 1px `--border`（CSS `.panel-footer` border-top）；贴面板外框上沿，
-        // 因此用返回的 response.rect（= 面板外矩形），而非闭包内被 margin 收缩过的 max_rect。
-        ui.painter().hline(
-            footer.response.rect.x_range(),
-            footer.response.rect.top(),
-            egui::Stroke::new(1.0, p.border),
-        );
-        if open_settings {
+        let bg_active = self.draw_panel_backdrop(ui, &p);
+        // 批次 4.0：页脚最左齿轮按钮的点击旗标（面板结束后消费）。
+        if self.draw_panel_footer(ui, &p, bg_active) {
             self.open_settings();
         }
 
@@ -152,162 +78,246 @@ impl PaletteApp {
                         bottom: 8,
                     }),
             )
-            .show(ui, |ui| {
-                // ── 设置页（批次 4.0）：独立视图，不走 searchbar/列表链路 ──
-                if self.view.stack.current().is_settings {
-                    self.draw_settings(ui);
-                    return;
-                }
-                // ── 统一顶行（设计稿 §07.1 v4，C 组批次 C1）──────────────
-                // Root = 搜索框占满；嵌套页 = 返回按钮 28×28 + 搜索框 flex:1，
-                // 页标题进 placeholder、ext_id 徽标移页脚右端（D2）。
-                // 三页顶行完全同构（同 40px 高），切换零位移（验收 A1/A5）。
-                // 旧实现（嵌套页独立标题行 + "[Esc] 返回" 文本）已废弃。
-                let page = self.view.stack.current();
-                let is_nested = page.page_id.is_some() && !page.is_settings;
-                let page_title = if is_nested {
-                    page.title.clone()
-                } else {
-                    String::new()
-                };
-                let mut go_back_clicked = false;
-                let (row_rect, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), theme::SEARCHBAR_H),
-                    egui::Sense::hover(),
-                );
-                let mut search_rect = row_rect;
-                if is_nested {
-                    // 返回按钮：32×32 子区垂直居中（G-11，与设置页顶行同构，
-                    // `draw_back_btn` 恰好填满子区）
-                    let back_rect = egui::Rect::from_min_size(
-                        egui::pos2(row_rect.min.x, row_rect.center().y - theme::BACK_SIZE / 2.0),
-                        egui::vec2(theme::BACK_SIZE, theme::BACK_SIZE),
-                    );
-                    let mut back_ui = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(back_rect)
-                            .layout(egui::Layout::left_to_right(egui::Align::Min)),
-                    );
-                    go_back_clicked = draw_back_btn(&mut back_ui, &p, self.tr("ui.tooltip.back"));
-                    search_rect.min.x = back_rect.right() + 8.0;
-                }
-                let mut query = self.view.stack.current().list.query().to_owned();
-                let prev_query = query.clone(); // 渲染前页内查询（v3.3 变化检测基线）
-                let placeholder = if is_nested {
-                    nested_search_placeholder(self.view.lang_effective, &page_title)
-                } else {
-                    crate::text::t(self.view.lang_effective, "ph.root").to_string()
-                };
-                // 补拉在飞指示（真机 2026-09-14）：当前嵌套页有 get_items 在途
-                // → 搜索框右端小 spinner。有旧结果 / 延迟骨架窗口内都不闪骨架
-                // （见 PageState::begin_refetch），spinner 是这段时间唯一的「正在搜索」信号。
-                let cur_ext = self.view.stack.current().ext_id.clone();
-                let page_busy =
-                    is_nested && !cur_ext.is_empty() && self.pool.inflight.contains(&cur_ext);
-                let search_ui = &mut ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(search_rect)
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
-                let animations = self.animations_enabled();
-                let resp = draw_searchbar(
-                    search_ui,
-                    &mut query,
-                    &placeholder,
-                    page_busy,
-                    animations,
-                    self.window.backdrop_active,
-                    self.tr("ui.tooltip.clear"),
-                );
-                let query_changed = query != prev_query; // v3.3：渲染后变化检测（set_query 会 move query）
-                {
-                    let page = self.view.stack.current_mut();
-                    // N10 真机核对轮修正（2026-11-22）：根页直达条目**逐键维护**——
-                    // 聚合重建仅在启动/配置脏时发生，其查询恒为空，wave-1 挂在
-                    // rebuild 上的注入实践中永不出现（真机抓出）。查询为 URL/路径
-                    // 形态 → 维护「打开 …」直达条目；其余查询 → 清除。嵌套页
-                    // （page_id 有值）不受影响——条目语义归扩展侧。
-                    if page.page_id.is_none() {
-                        let direct = crate::aggregator::url_path_direct_item(
-                            &query,
-                            self.view.lang_effective,
-                        );
-                        page.list.set_direct_item(direct);
-                    }
-                    // R-23：截断发生时把输入框光标置尾（粘贴 300 字符 → 显示
-                    // 前 256、光标落在文本末，续接输入语义自然）。
-                    let truncated = page.list.set_query(query);
-                    if truncated {
-                        if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), resp.id) {
-                            let tail = egui::text::CCursor::new(page.list.query().chars().count());
-                            st.cursor.set_char_range(Some(
-                                egui::text_selection::CCursorRange::one(tail),
-                            ));
-                            egui::TextEdit::store_state(ui.ctx(), resp.id, st);
-                        }
-                    }
-                    if self.window.want_focus {
-                        resp.request_focus();
-                        self.window.want_focus = false;
-                        // Ctrl+F 带词进页：query 经 `set_query` 绕过输入框回填数据模型，
-                        // TextEditState 的光标不随之外移（新档默认行首 / 旧档留在根页
-                        // 位置）——回填非空时显式置尾，续接输入语义自然（2026-10-07
-                        // 真机反馈「光标跑到最前面」）。与上方 R-23 截断置尾同一手法。
-                        if !page.list.query().is_empty() {
-                            if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), resp.id) {
-                                let tail =
-                                    egui::text::CCursor::new(page.list.query().chars().count());
-                                st.cursor.set_char_range(Some(
-                                    egui::text_selection::CCursorRange::one(tail),
-                                ));
-                                egui::TextEdit::store_state(ui.ctx(), resp.id, st);
-                            }
-                        }
-                    }
-                }
-                if go_back_clicked {
-                    self.go_back_focused(); // 返回 + 聚焦回落后页面的搜索框
-                }
-                // v3.3：页内二次输入 → 去抖重拉 get_items（嵌套页边打边搜）。
-                // set_query 内部 q == self.state.query 时早退，故 query 未变（非按键帧）
-                // 不会误触发；连续打字会持续刷新去抖到期时刻。
-                if is_nested && query_changed {
-                    self.view.stack.current_mut().mark_query_scroll_pending();
-                    self.view.e2e_input_at = Some(Instant::now()); // E2E：页内输入变化 = 感知计时起点
-                    self.schedule_page_query_debounce();
-                }
-                // 根页内联文件结果：查询变化后同步尾部分组/去抖派发。
-                // 必须位于 `set_query` 之后、`sync_fallback` 之前，保证同一帧
-                // 的 fallback 判定看到最新文件结果。
-                self.sync_inline_files(ui.ctx());
-                // M4 宿主 fallback：查询变化后同步兜底展示/拉取（页面借用已释放）
-                self.sync_fallback();
-                ui.add_space(4.0);
+            .show(ui, |ui| self.draw_panel_center(ui, &p));
+    }
 
-                // ── 列表区 ───────────────────────────────────
-                // C2（§4.1）：流式聚合——加载骨架只挡**零项期**；部分结果已
-                // 到达即画列表（快扩展先回先渲染，不被 spawn 序里的慢扩展扣住）。
-                if self.pool.aggregating && self.view.stack.root().list.visible_count() == 0 {
-                    // C 组批次 C2（§07.2）：首屏聚合加载与子页拉取共用同一
-                    // Loading 组件（Spinner 22px accent + 3 条骨架行），替换
-                    // 旧纯文本占位「正在加载扩展…」（2026-09-05 真机核对不一致）。
-                    // 动画驱动：egui 按需重绘，加载期间 ~30fps 轮询重绘。
-                    let dark = ui.visuals().dark_mode;
-                    // A-07：系统「减少动画」/界面动效关闭 → 骨架静态（time=0），
-                    // 且不再按 30fps 轮询重绘。
-                    let animations = self.animations_enabled();
-                    let time = if animations { ui.ctx().time() } else { 0.0 };
-                    // F2：骨架行与结果行同源密度（与 draw_list 内一致）
-                    let metrics = theme::ListMetrics::of(self.draft.settings.density);
-                    draw_loading_state(ui, self.view.lang_effective, &p, dark, time, metrics);
-                    if animations {
-                        ui.ctx()
-                            .request_repaint_after(std::time::Duration::from_millis(33));
-                    }
-                } else {
-                    self.draw_list(ui);
+    /// A-6/A-05：热键捕获框关闭后的焦点归还（目标已消失 → 搜索框）。
+    fn restore_panel_focus(&mut self, ui: &mut egui::Ui) {
+        if let Some(target) = self.hotkeys.focus_restore.take() {
+            let id = if ui.ctx().read_response(target).is_some() {
+                target
+            } else {
+                egui::Id::new(QUERY_BOX_ID_STR)
+            };
+            ui.ctx().memory_mut(|m| m.request_focus(id));
+        }
+    }
+
+    /// T9（2026-10-05）：背景图层（互斥语义）——帧首先把图铺满整窗，页脚 /
+    /// CentralPanel 的 Frame 填充在背景图生效时置透明让图层透出。返回背景图是否生效。
+    fn draw_panel_backdrop(&mut self, ui: &mut egui::Ui, p: &theme::Palette) -> bool {
+        let bg_path = self.draft.settings.background_image_path.clone();
+        let bg_tex = bg_path.and_then(|path| {
+            self.view
+                .backdrop_cache
+                .texture(ui.ctx(), Some(&path))
+                .cloned()
+        });
+        let bg_active = bg_tex.is_some();
+        if let Some(tex) = &bg_tex {
+            let rect = ui.max_rect();
+            // 先铺**不透明面板色**底：低不透明度时透出的必须是面板色——直接
+            // 透 clear_color 会在材质未生效路径（clear = 半透明暗色
+            // `from_rgba_unmultiplied(12,12,12,180)`）上得到暗浊底（T9 走查
+            // 腿 C 像素取样实证：底色 (81,80,80) 而非面板色）。
+            ui.painter_at(rect).rect_filled(rect, 0.0, p.panel);
+            crate::ui::backdrop_image::paint_backdrop_image(
+                ui,
+                rect,
+                tex,
+                self.draft.settings.background_image_fit,
+                self.draft.settings.background_image_opacity,
+                self.draft.settings.background_image_tint_intensity,
+                p.panel,
+            );
+        }
+        bg_active
+    }
+
+    /// 底部固定栏：源状态 + 键位提示（始终贴窗口底，不受中央列表高度影响）。
+    /// 返回齿轮按钮是否被点击。
+    fn draw_panel_footer(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &theme::Palette,
+        bg_active: bool,
+    ) -> bool {
+        // 材质态页脚填充（P2 v5 修复「底部栏未同步修复效果」，2026-09-13）：
+        // D31 时代页脚 = 纯 TRANSPARENT（彼时面板也没有浓淡层，透明对透明一致）；
+        // M1 起面板有了浓淡层（panel_fill = tint 基色 × alpha，只由 CentralPanel
+        // 绘制、不覆盖页脚矩形），页脚带露出的就成了**未 tint 的原始 DWM 材质**
+        // ——面板 tint 越重底部色差带越明显。现改为与面板**同源** `panel_fill`
+        // （同一份浓淡层），材质态页脚与面板一体；全关/回退时仍为 --panel-2 不
+        // 透明（fallback 观感不变）。
+        let footer_fill = if bg_active {
+            // T9：背景图生效 → 页脚透明（背景图层透出）
+            egui::Color32::TRANSPARENT
+        } else if self.window.backdrop_active {
+            ui.style().visuals.panel_fill
+        } else {
+            p.panel_2
+        };
+        let mut open_settings = false;
+        let footer =
+            egui::containers::Panel::bottom("status_footer")
+                // 关掉内建分隔线：它用 `widgets.noninteractive.bg_stroke`（默认灰），
+                // 颜色与 `--border` 不一致，下面按设计稿手绘 1px `--border` 顶边。
+                .show_separator_line(false)
+                // CSS `.panel-footer`：background `--panel-2` + padding 8px 16px。
+                // `Panel` 默认 frame 是 `Frame::side_top_panel`：fill 取 `--panel`
+                // （页脚与列表区同色，失去区隔）且 margin 仅 (8,2)。
+                .frame(egui::Frame::default().fill(footer_fill).inner_margin(
+                    egui::Margin::symmetric(theme::FOOTER_PAD_X as i8, theme::FOOTER_PAD_Y as i8),
+                ))
+                .show(ui, |ui| {
+                    open_settings = self.draw_status_footer(ui);
+                });
+        // 顶部 1px `--border`（CSS `.panel-footer` border-top）；贴面板外框上沿，
+        // 因此用返回的 response.rect（= 面板外矩形），而非闭包内被 margin 收缩过的 max_rect。
+        ui.painter().hline(
+            footer.response.rect.x_range(),
+            footer.response.rect.top(),
+            egui::Stroke::new(1.0, p.border),
+        );
+        open_settings
+    }
+
+    /// 中央区域：设置页直出；否则顶行搜索栏 + 内联文件/fallback 同步 + 列表。
+    fn draw_panel_center(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+        // ── 设置页（批次 4.0）：独立视图，不走 searchbar/列表链路 ──
+        if self.view.stack.current().is_settings {
+            self.draw_settings(ui);
+            return;
+        }
+        self.draw_search_area(ui, p);
+        // 根页内联文件结果：查询变化后同步尾部分组/去抖派发。
+        // 必须位于 `set_query` 之后、`sync_fallback` 之前，保证同一帧
+        // 的 fallback 判定看到最新文件结果。
+        self.sync_inline_files(ui.ctx());
+        // M4 宿主 fallback：查询变化后同步兜底展示/拉取（页面借用已释放）
+        self.sync_fallback();
+        ui.add_space(4.0);
+
+        // ── 列表区 ───────────────────────────────────
+        // C2（§4.1）：流式聚合——加载骨架只挡**零项期**；部分结果已
+        // 到达即画列表（快扩展先回先渲染，不被 spawn 序里的慢扩展扣住）。
+        if self.pool.aggregating && self.view.stack.root().list.visible_count() == 0 {
+            // C 组批次 C2（§07.2）：首屏聚合加载与子页拉取共用同一
+            // Loading 组件（Spinner 22px accent + 3 条骨架行），替换
+            // 旧纯文本占位「正在加载扩展…」（2026-09-05 真机核对不一致）。
+            // 动画驱动：egui 按需重绘，加载期间 ~30fps 轮询重绘。
+            let dark = ui.visuals().dark_mode;
+            // A-07：系统「减少动画」/界面动效关闭 → 骨架静态（time=0），
+            // 且不再按 30fps 轮询重绘。
+            let animations = self.animations_enabled();
+            let time = if animations { ui.ctx().time() } else { 0.0 };
+            // F2：骨架行与结果行同源密度（与 draw_list 内一致）
+            let metrics = theme::ListMetrics::of(self.draft.settings.density);
+            draw_loading_state(ui, self.view.lang_effective, p, dark, time, metrics);
+            if animations {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(33));
+            }
+        } else {
+            self.draw_list(ui);
+        }
+    }
+
+    /// 统一顶行（设计稿 §07.1 v4）：嵌套页返回按钮 + 搜索框；处理查询写回、
+    /// 光标置尾、返回点击与页内查询去抖。
+    fn draw_search_area(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+        // ── 统一顶行（设计稿 §07.1 v4，C 组批次 C1）──────────────
+        // Root = 搜索框占满；嵌套页 = 返回按钮 28×28 + 搜索框 flex:1，
+        // 页标题进 placeholder、ext_id 徽标移页脚右端（D2）。
+        // 三页顶行完全同构（同 40px 高），切换零位移（验收 A1/A5）。
+        // 旧实现（嵌套页独立标题行 + "[Esc] 返回" 文本）已废弃。
+        let page = self.view.stack.current();
+        let is_nested = page.page_id.is_some() && !page.is_settings;
+        let page_title = if is_nested {
+            page.title.clone()
+        } else {
+            String::new()
+        };
+        let mut go_back_clicked = false;
+        let (row_rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), theme::SEARCHBAR_H),
+            egui::Sense::hover(),
+        );
+        let mut search_rect = row_rect;
+        if is_nested {
+            // 返回按钮：32×32 子区垂直居中（G-11，与设置页顶行同构，
+            // `draw_back_btn` 恰好填满子区）
+            let back_rect = egui::Rect::from_min_size(
+                egui::pos2(row_rect.min.x, row_rect.center().y - theme::BACK_SIZE / 2.0),
+                egui::vec2(theme::BACK_SIZE, theme::BACK_SIZE),
+            );
+            let mut back_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(back_rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Min)),
+            );
+            go_back_clicked = draw_back_btn(&mut back_ui, p, self.tr("ui.tooltip.back"));
+            search_rect.min.x = back_rect.right() + 8.0;
+        }
+        let mut query = self.view.stack.current().list.query().to_owned();
+        let prev_query = query.clone(); // 渲染前页内查询（v3.3 变化检测基线）
+        let placeholder = if is_nested {
+            nested_search_placeholder(self.view.lang_effective, &page_title)
+        } else {
+            crate::text::t(self.view.lang_effective, "ph.root").to_string()
+        };
+        // 补拉在飞指示（真机 2026-09-14）：当前嵌套页有 get_items 在途
+        // → 搜索框右端小 spinner。有旧结果 / 延迟骨架窗口内都不闪骨架
+        // （见 PageState::begin_refetch），spinner 是这段时间唯一的「正在搜索」信号。
+        let cur_ext = self.view.stack.current().ext_id.clone();
+        let page_busy = is_nested && !cur_ext.is_empty() && self.pool.inflight.contains(&cur_ext);
+        let search_ui = &mut ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(search_rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let animations = self.animations_enabled();
+        let resp = draw_searchbar(
+            search_ui,
+            &mut query,
+            &placeholder,
+            page_busy,
+            animations,
+            self.window.backdrop_active,
+            self.tr("ui.tooltip.clear"),
+        );
+        let query_changed = query != prev_query; // v3.3：渲染后变化检测（set_query 会 move query）
+        {
+            let page = self.view.stack.current_mut();
+            // N10 真机核对轮修正（2026-11-22）：根页直达条目**逐键维护**——
+            // 聚合重建仅在启动/配置脏时发生，其查询恒为空，wave-1 挂在
+            // rebuild 上的注入实践中永不出现（真机抓出）。查询为 URL/路径
+            // 形态 → 维护「打开 …」直达条目；其余查询 → 清除。嵌套页
+            // （page_id 有值）不受影响——条目语义归扩展侧。
+            if page.page_id.is_none() {
+                let direct =
+                    crate::aggregator::url_path_direct_item(&query, self.view.lang_effective);
+                page.list.set_direct_item(direct);
+            }
+            // R-23：截断发生时把输入框光标置尾（粘贴 300 字符 → 显示
+            // 前 256、光标落在文本末，续接输入语义自然）。
+            let truncated = page.list.set_query(query);
+            if truncated {
+                move_text_cursor_to_end(ui.ctx(), resp.id, page.list.query().chars().count());
+            }
+            if self.window.want_focus {
+                resp.request_focus();
+                self.window.want_focus = false;
+                // Ctrl+F 带词进页：query 经 `set_query` 绕过输入框回填数据模型，
+                // TextEditState 的光标不随之外移（新档默认行首 / 旧档留在根页
+                // 位置）——回填非空时显式置尾，续接输入语义自然（2026-10-07
+                // 真机反馈「光标跑到最前面」）。与上方 R-23 截断置尾同一手法。
+                if !page.list.query().is_empty() {
+                    move_text_cursor_to_end(ui.ctx(), resp.id, page.list.query().chars().count());
                 }
-            });
+            }
+        }
+        if go_back_clicked {
+            self.go_back_focused(); // 返回 + 聚焦回落后页面的搜索框
+        }
+        // v3.3：页内二次输入 → 去抖重拉 get_items（嵌套页边打边搜）。
+        // set_query 内部 q == self.state.query 时早退，故 query 未变（非按键帧）
+        // 不会误触发；连续打字会持续刷新去抖到期时刻。
+        if is_nested && query_changed {
+            self.view.stack.current_mut().mark_query_scroll_pending();
+            self.view.e2e_input_at = Some(Instant::now()); // E2E：页内输入变化 = 感知计时起点
+            self.schedule_page_query_debounce();
+        }
     }
 
     /// 底部固定栏内容：**设置按钮**（最左常驻，§6.1）+ **上下文动作提示**
