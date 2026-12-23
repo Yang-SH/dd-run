@@ -111,11 +111,46 @@ impl PaletteApp {
     /// "修改主题立即生效并持久化" + Esc 返回）。
     pub(crate) fn draw_settings(&mut self, ui: &mut egui::Ui) {
         let p = theme::Palette::of(ui.visuals().dark_mode);
+        if self.draw_settings_header(ui, &p) {
+            self.go_back_focused(); // 返回 + 聚焦回落后页面的搜索框
+        }
+        ui.add_space(8.0); // 顶行 padding-bottom
 
+        // ── A-14：只读横幅（更高版本写入的配置 → 保存被拒）──
+        // 放在 ScrollArea 之外、顶行下方：四栏常显，滚动内容不带走这条前提。
+        if self.draft.settings.read_only {
+            self.draw_readonly_banner(ui, &p);
+            ui.add_space(8.0);
+        }
+
+        // ── 左右分栏（§08 v4.6 D27）：[左栏 168][24 内容边距][内容区 flex 1] ──
+        // ctx 句柄预克隆：引擎卡片的 |card| 闭包内不能再用外层 `ui`（已被
+        // draw_settings_card_frame 的 &mut 借用），改用克隆的 Context 句柄。
+        let ctx = ui.ctx().clone();
+        let split = ui.available_rect_before_wrap();
+        let split_rect =
+            egui::Rect::from_min_max(split.min, egui::pos2(split.right(), split.bottom() - 12.0));
+        let nav_rect = egui::Rect::from_min_size(split.min, egui::vec2(NAV_W, split_rect.height()));
+        let content_rect = egui::Rect::from_min_max(
+            egui::pos2(
+                split.min.x + NAV_W + theme::SETTINGS_PAD_X,
+                split.min.y + 4.0,
+            ),
+            egui::pos2(split.right() - theme::SETTINGS_PAD_X, split_rect.max.y),
+        );
+        self.draw_settings_nav(ui, nav_rect, &p);
+        self.draw_settings_content(ui, content_rect, &p, &ctx);
+
+        // ── PowerToys 式热键捕获对话框（2026-09-30 seq 确认流配套）：ctx 层
+        // Area/Window，滚动内容之后绘制保证置顶；遮罩吞下层交互（模态语义）。
+        self.draw_hotkey_capture_dialog(ui.ctx(), &p);
+    }
+
+    /// 设置页顶行（D3 + §08.1）：返回按钮 / 标题 / 版本徽标，返回是否点击了返回。
+    fn draw_settings_header(&mut self, ui: &mut egui::Ui, p: &theme::Palette) -> bool {
         // ── 顶行（D3 + §08.1）：40px 高，与 01 / 07 顶行同构 ──
-        // 真机 2026-09-04 修复"标题上面空了很多"：旧实现先 allocate 40px 再另起
-        // horizontal 行——40px 成了死空间。改为在 40px 行矩形内手动锚定中心线 cy
-        // （返回按钮 28×28 子区、标题 painter 直绘、版本徽标精确子区，全部居中）。
+        // 在 40px 行矩形内手动锚定中心线 cy（返回按钮 28×28 子区、标题 painter
+        // 直绘、版本徽标精确子区，全部居中）。
         let total_w = ui.available_width();
         let (row_rect, _) = ui.allocate_exact_size(
             egui::vec2(total_w, theme::SEARCHBAR_H),
@@ -133,11 +168,10 @@ impl PaletteApp {
                 .max_rect(back_rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Min)),
         );
-        let back_clicked = draw_back_btn(&mut back_ui, &p, self.tr("ui.tooltip.back"));
+        let back_clicked = draw_back_btn(&mut back_ui, p, self.tr("ui.tooltip.back"));
 
         // 页标题：painter 直绘锚定 cy。T-02：Fluent subtitle1 20/28·600，
         // 0.05em 字距仅对 CJK 生效（拉丁标题保持 0 tracking）。
-        // painter.text 不支持字距/行高，故经 LayoutJob 排版后 galley 直绘。
         let title_text = self.tr("page.settings").to_owned();
         let mut title_job = egui::text::LayoutJob::single_section(
             title_text.clone(),
@@ -168,51 +202,27 @@ impl PaletteApp {
                 .max_rect(chip_rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Min)),
         );
-        draw_version_chip(&mut chip_ui, ui_version(), &p);
+        draw_version_chip(&mut chip_ui, ui_version(), p);
+        back_clicked
+    }
 
-        if back_clicked {
-            self.go_back_focused(); // 返回 + 聚焦回落后页面的搜索框
-        }
-        ui.add_space(8.0); // 顶行 padding-bottom
-
-        // ── A-14：只读横幅（更高版本写入的配置 → 保存被拒）──
-        // 放在 ScrollArea 之外、顶行下方：四栏常显，滚动内容不带走这条前提。
-        if self.draft.settings.read_only {
-            let (bar, _) = ui
-                .allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::hover());
-            ui.painter()
-                .rect_filled(bar, egui::CornerRadius::same(4), p.danger_bg);
-            ui.painter().text(
-                egui::pos2(bar.left() + 12.0, bar.center().y),
-                egui::Align2::LEFT_CENTER,
-                self.tr("set.readonly.banner"),
-                egui::FontId::proportional(12.0),
-                p.danger_text,
-            );
-            ui.add_space(8.0);
-        }
-
-        // ── 左右分栏（§08 v4.6 D27）：[左栏 168][24 内容边距][内容区 flex 1] ──
-        // 顶行与左栏固定、内容区独立滚动（B6）；底部留 12px。横向不再另加 8/12 的
-        // 壳层留白：内容边距只由 SETTINGS_PAD_X 计一次，两侧净边距才相等
-        // （旧口径左 32 = 8+24 / 右 36 = 12+24，卡片左紧右松、宽少 20）。
-        // ctx 句柄预克隆：引擎卡片的 |card| 闭包内不能再用外层 `ui`（已被
-        // draw_settings_card_frame 的 &mut 借用），改用克隆的 Context 句柄
-        // （廉价，egui::Context 内部 Arc），避免 ui 借用冲突。
-        let ctx = ui.ctx().clone();
-        let split = ui.available_rect_before_wrap();
-        let split_rect =
-            egui::Rect::from_min_max(split.min, egui::pos2(split.right(), split.bottom() - 12.0));
-        let nav_rect = egui::Rect::from_min_size(split.min, egui::vec2(NAV_W, split_rect.height()));
-        let content_rect = egui::Rect::from_min_max(
-            egui::pos2(
-                split.min.x + NAV_W + theme::SETTINGS_PAD_X,
-                split.min.y + 4.0,
-            ),
-            egui::pos2(split.right() - theme::SETTINGS_PAD_X, split_rect.max.y),
+    /// A-14：只读横幅（更高版本写入的配置 → 保存被拒）。
+    fn draw_readonly_banner(&mut self, ui: &mut egui::Ui, p: &theme::Palette) {
+        let (bar, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::hover());
+        ui.painter()
+            .rect_filled(bar, egui::CornerRadius::same(4), p.danger_bg);
+        ui.painter().text(
+            egui::pos2(bar.left() + 12.0, bar.center().y),
+            egui::Align2::LEFT_CENTER,
+            self.tr("set.readonly.banner"),
+            egui::FontId::proportional(12.0),
+            p.danger_text,
         );
+    }
 
-        // ── 左栏：四类栏目（NavigationView pane 语义，§08.1 v4.6）──
+    /// 左栏：四类栏目（NavigationView pane 语义，§08.1 v4.6）。
+    fn draw_settings_nav(&mut self, ui: &mut egui::Ui, nav_rect: egui::Rect, p: &theme::Palette) {
         // 项高 36、圆角 4、图标 16 + 文字 14/20（B4）；点击切换栏目，A-5 起
         // 支持键盘：进入设置页聚焦当前栏目，↑↓/Home/End 在左栏内循环并即时
         // 切页（焦点锁在垂直方向，不进入右侧内容区）。
@@ -325,7 +335,7 @@ impl PaletteApp {
             );
             // A-4/A-01：焦点环（Tab 停靠点可见）+ Space/Enter 切换栏目。
             if resp.has_focus() {
-                crate::ui::focus::paint_focus_ring(nav_ui.painter(), item_rect, radius, &p);
+                crate::ui::focus::paint_focus_ring(nav_ui.painter(), item_rect, radius, p);
                 // A-5/A-02：焦点锁在垂直箭头——↑↓ 只在左栏内循环，不进入
                 // 右侧内容区（Tab 仍可离开导航栏）。
                 nav_ui.ctx().memory_mut(|m| {
@@ -370,8 +380,16 @@ impl PaletteApp {
             nav_ui.ctx().memory_mut(|m| m.request_focus(nav_id(cat)));
             nav_ui.ctx().request_repaint();
         }
+    }
 
-        // ── 内容区：按栏目分发（独立 ScrollArea；卡片族规格沿用 v4.2）──
+    /// 内容区：按栏目分发（独立 ScrollArea；卡片族规格沿用 v4.2）。
+    fn draw_settings_content(
+        &mut self,
+        ui: &mut egui::Ui,
+        content_rect: egui::Rect,
+        p: &theme::Palette,
+        ctx: &egui::Context,
+    ) {
         let mut content_ui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(content_rect)
@@ -392,39 +410,35 @@ impl PaletteApp {
         egui::ScrollArea::vertical().show(&mut content_ui, |ui| {
             match self.draft.settings_category {
                 SettingsCategory::Appearance => {
-                    self.draw_appearance_card(ui, &p);
-                    self.draw_material_card(ui, &p, &ctx);
-                    self.draw_background_image_card(ui, &p, &ctx);
-                    self.draw_density_card(ui, &p);
+                    self.draw_appearance_card(ui, p);
+                    self.draw_material_card(ui, p, ctx);
+                    self.draw_background_image_card(ui, p, ctx);
+                    self.draw_density_card(ui, p);
                     ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
-                    self.draw_reset_appearance_card(ui, &p);
+                    self.draw_reset_appearance_card(ui, p);
                 }
                 SettingsCategory::General => {
-                    self.draw_general_cards(ui, &p);
+                    self.draw_general_cards(ui, p);
                     ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
-                    self.draw_keys_behavior_card(ui, &p);
+                    self.draw_keys_behavior_card(ui, p);
                     // P2-5.3②③：诊断卡（打开日志目录 / 导出诊断报告）。
                     ui.add_space(8.0);
-                    self.draw_diagnostics_card(ui, &p);
+                    self.draw_diagnostics_card(ui, p);
                 }
                 SettingsCategory::Search => {
-                    self.draw_search_behavior_card(ui, &p);
+                    self.draw_search_behavior_card(ui, p);
                     ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
                                                             // 2026-12-08：索引范围（独立卡，避免行为卡继续膨胀）。
-                    self.draw_index_scope_card(ui, &p);
+                    self.draw_index_scope_card(ui, p);
                     ui.add_space(theme::SETTINGS_CARD_GAP);
-                    self.draw_search_engine_card(ui, &p, &ctx);
+                    self.draw_search_engine_card(ui, p, ctx);
                     // N20：搜索历史卡（记录开关 + 清空）。
                     ui.add_space(8.0);
-                    self.draw_history_card(ui, &p);
+                    self.draw_history_card(ui, p);
                 }
-                SettingsCategory::Extensions => self.draw_extensions_card(ui, &p),
+                SettingsCategory::Extensions => self.draw_extensions_card(ui, p),
             }
         });
-
-        // ── PowerToys 式热键捕获对话框（2026-09-30 seq 确认流配套）：ctx 层
-        // Area/Window，滚动内容之后绘制保证置顶；遮罩吞下层交互（模态语义）。
-        self.draw_hotkey_capture_dialog(ui.ctx(), &p);
     }
 }
 
