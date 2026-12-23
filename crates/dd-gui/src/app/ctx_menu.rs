@@ -390,137 +390,22 @@ pub(crate) fn context_menu_rows_with_pin(
     item: &PanelItem,
     pin: Option<bool>,
 ) -> Vec<CtxRow> {
-    let pin_label = |pinned: bool| -> String {
-        crate::text::t(lang, if pinned { "ctx.unpin" } else { "ctx.pin" }).to_string()
-    };
-    let pin_row = |pinned: bool| -> CtxRow {
-        CtxRow::Entry(CtxEntry {
-            glyph: crate::text::CTX_GLYPH_PIN,
-            label: pin_label(pinned),
-            shortcut: "",
-            action: CtxAction::TogglePin {
-                key: crate::aggregator::pin_key_for(item),
-            },
-        })
-    };
     // N18（2026-11-22）：文本片段专属菜单——默认（= 复制，Enter 同径）+
     // 分隔线 + 复制 + 分隔线 + 删除此片段（宿主侧配置动作，
     // DeleteCustomCommand 同型）。
     if let Some(kw) = item.id.strip_prefix("snippet:") {
-        return vec![
-            CtxRow::Entry(CtxEntry {
-                glyph: default_action_glyph(item),
-                label: footer_action_text(lang, item),
-                shortcut: "↵ Enter",
-                action: CtxAction::Default,
-            }),
-            CtxRow::Separator,
-            CtxRow::Entry(CtxEntry {
-                glyph: CTX_GLYPH_COPY,
-                label: crate::text::t(lang, "ctx.copy_text").to_string(),
-                shortcut: "",
-                action: CtxAction::CopySnippet {
-                    keyword: kw.to_string(),
-                },
-            }),
-            CtxRow::Separator,
-            CtxRow::Entry(CtxEntry {
-                glyph: CTX_GLYPH_DELETE,
-                label: crate::text::t(lang, "set.snippet.delete").to_string(),
-                shortcut: "",
-                action: CtxAction::DeleteSnippet {
-                    keyword: kw.to_string(),
-                },
-            }),
-        ];
+        return snippet_menu_rows(lang, item, kw);
     }
-    // N1（2026-10-04）：自定义直达命令专属菜单——默认动作 + 分隔线 + 删除
-    // （spec「上下文菜单提供删除」）；不走静态类别映射（其 subtitle 是用户
-    // 配置目标，不适用 管理员/定位 腿）。
+    // N1（2026-10-04）/ N10：自定义直达命令专属菜单。
     if item.ext_id == crate::aggregator::HOST_CUSTOM_EXT_ID {
         if let Some(keyword) = item.id.strip_prefix(crate::aggregator::CUSTOM_ITEM_PREFIX) {
-            let mut rows = vec![
-                CtxRow::Entry(CtxEntry {
-                    glyph: default_action_glyph(item),
-                    label: footer_action_text(lang, item),
-                    shortcut: "↵ Enter",
-                    action: CtxAction::Default,
-                }),
-                CtxRow::Separator,
-                CtxRow::Entry(CtxEntry {
-                    glyph: CTX_GLYPH_DELETE,
-                    label: crate::text::t(lang, "ctx.delete_custom").to_string(),
-                    shortcut: "",
-                    action: CtxAction::DeleteCustomCommand {
-                        keyword: keyword.to_string(),
-                    },
-                }),
-            ];
-            // N11：自定义命令行同享置顶（键 = 宿主稳定 id 族，usage_key）。
-            if let Some(pinned) = pin {
-                rows.push(CtxRow::Separator);
-                rows.push(pin_row(pinned));
-            }
-            return rows;
+            return custom_command_menu_rows(lang, item, keyword, pin);
         }
-        // N10：URL/路径直达条目专属菜单——默认动作 + 分隔线 + 复制（链接/路径
-        // 按目标形态重分类）+ N19 转存（真机核对轮 2026-11-22 补：直达行是
-        // URL/路径查询的**实际承载行**，N19 的「URL 行转存」若只挂网页类别则
-        // 实践中不可达）。`direct:<目标>` 内嵌目标，无删除语义。
         if let Some(target) = item.id.strip_prefix(crate::aggregator::DIRECT_ITEM_PREFIX) {
-            let is_url = url_like(target).is_some();
-            return vec![
-                CtxRow::Entry(CtxEntry {
-                    glyph: default_action_glyph(item),
-                    label: footer_action_text(lang, item),
-                    shortcut: "↵ Enter",
-                    action: CtxAction::Default,
-                }),
-                CtxRow::Separator,
-                CtxRow::Entry(CtxEntry {
-                    glyph: if is_url {
-                        CTX_GLYPH_LINK
-                    } else {
-                        CTX_GLYPH_COPY
-                    },
-                    label: crate::text::t(
-                        lang,
-                        if is_url {
-                            "ctx.copy_link"
-                        } else {
-                            "ctx.copy_path"
-                        },
-                    )
-                    .to_string(),
-                    shortcut: "Ctrl+Shift+C",
-                    action: CtxAction::CopyText {
-                        text: target.to_string(),
-                    },
-                }),
-                CtxRow::Separator,
-                CtxRow::Entry(CtxEntry {
-                    glyph: CTX_GLYPH_SAVE,
-                    label: crate::text::t(lang, "ctx.save_as_command").to_string(),
-                    shortcut: "",
-                    action: CtxAction::SaveAsCommand {
-                        title: target.to_string(),
-                        target: target.to_string(),
-                        kind: if is_url {
-                            crate::settings::CustomCommandKind::Url
-                        } else {
-                            crate::settings::CustomCommandKind::Path
-                        },
-                    },
-                }),
-            ];
+            return direct_item_menu_rows(lang, item, target);
         }
     }
-    let mut rows = vec![CtxRow::Entry(CtxEntry {
-        glyph: default_action_glyph(item),
-        label: footer_action_text(lang, item),
-        shortcut: "↵ Enter",
-        action: CtxAction::Default,
-    })];
+    let mut rows = vec![default_action_row(lang, item)];
     // v3.3 P1：扩展自带 `more_commands`（§8.1）→ 以扩展动作渲染（分隔线隔开
     // 默认动作组），GUI 静态类别映射让位——扩展最清楚自己的二级动作；避免
     // 与静态动作重复（如文件搜索的 显示所在目录/复制路径）。
@@ -538,6 +423,138 @@ pub(crate) fn context_menu_rows_with_pin(
         }
         return rows;
     }
+    if !append_category_rows(lang, item, &mut rows) {
+        return rows;
+    }
+    // N11：置顶/取消置顶（根页条目通用尾项；独立分隔组，方案 §4.6 右键动作）。
+    if let Some(pinned) = pin {
+        rows.push(CtxRow::Separator);
+        rows.push(pin_entry_row(lang, item, pinned));
+    }
+    rows
+}
+
+/// 菜单首项：默认动作（Enter 同径）。
+fn default_action_row(lang: Lang, item: &PanelItem) -> CtxRow {
+    CtxRow::Entry(CtxEntry {
+        glyph: default_action_glyph(item),
+        label: footer_action_text(lang, item),
+        shortcut: "↵ Enter",
+        action: CtxAction::Default,
+    })
+}
+
+/// 置顶/取消置顶菜单项。
+fn pin_entry_row(lang: Lang, item: &PanelItem, pinned: bool) -> CtxRow {
+    CtxRow::Entry(CtxEntry {
+        glyph: crate::text::CTX_GLYPH_PIN,
+        label: crate::text::t(lang, if pinned { "ctx.unpin" } else { "ctx.pin" }).to_string(),
+        shortcut: "",
+        action: CtxAction::TogglePin {
+            key: crate::aggregator::pin_key_for(item),
+        },
+    })
+}
+
+/// 文本片段专属菜单（N18）：默认 + 分隔 + 复制 + 分隔 + 删除此片段。
+fn snippet_menu_rows(lang: Lang, item: &PanelItem, keyword: &str) -> Vec<CtxRow> {
+    vec![
+        default_action_row(lang, item),
+        CtxRow::Separator,
+        CtxRow::Entry(CtxEntry {
+            glyph: CTX_GLYPH_COPY,
+            label: crate::text::t(lang, "ctx.copy_text").to_string(),
+            shortcut: "",
+            action: CtxAction::CopySnippet {
+                keyword: keyword.to_string(),
+            },
+        }),
+        CtxRow::Separator,
+        CtxRow::Entry(CtxEntry {
+            glyph: CTX_GLYPH_DELETE,
+            label: crate::text::t(lang, "set.snippet.delete").to_string(),
+            shortcut: "",
+            action: CtxAction::DeleteSnippet {
+                keyword: keyword.to_string(),
+            },
+        }),
+    ]
+}
+
+/// N1：自定义直达命令专属菜单——默认动作 + 分隔线 + 删除 + 可选置顶（N11）。
+fn custom_command_menu_rows(
+    lang: Lang,
+    item: &PanelItem,
+    keyword: &str,
+    pin: Option<bool>,
+) -> Vec<CtxRow> {
+    let mut rows = vec![
+        default_action_row(lang, item),
+        CtxRow::Separator,
+        CtxRow::Entry(CtxEntry {
+            glyph: CTX_GLYPH_DELETE,
+            label: crate::text::t(lang, "ctx.delete_custom").to_string(),
+            shortcut: "",
+            action: CtxAction::DeleteCustomCommand {
+                keyword: keyword.to_string(),
+            },
+        }),
+    ];
+    // N11：自定义命令行同享置顶（键 = 宿主稳定 id 族，usage_key）。
+    if let Some(pinned) = pin {
+        rows.push(CtxRow::Separator);
+        rows.push(pin_entry_row(lang, item, pinned));
+    }
+    rows
+}
+
+/// N10：URL/路径直达条目专属菜单——默认动作 + 分隔线 + 复制 + N19 转存。
+fn direct_item_menu_rows(lang: Lang, item: &PanelItem, target: &str) -> Vec<CtxRow> {
+    let is_url = url_like(target).is_some();
+    vec![
+        default_action_row(lang, item),
+        CtxRow::Separator,
+        CtxRow::Entry(CtxEntry {
+            glyph: if is_url {
+                CTX_GLYPH_LINK
+            } else {
+                CTX_GLYPH_COPY
+            },
+            label: crate::text::t(
+                lang,
+                if is_url {
+                    "ctx.copy_link"
+                } else {
+                    "ctx.copy_path"
+                },
+            )
+            .to_string(),
+            shortcut: "Ctrl+Shift+C",
+            action: CtxAction::CopyText {
+                text: target.to_string(),
+            },
+        }),
+        CtxRow::Separator,
+        CtxRow::Entry(CtxEntry {
+            glyph: CTX_GLYPH_SAVE,
+            label: crate::text::t(lang, "ctx.save_as_command").to_string(),
+            shortcut: "",
+            action: CtxAction::SaveAsCommand {
+                title: target.to_string(),
+                target: target.to_string(),
+                kind: if is_url {
+                    crate::settings::CustomCommandKind::Url
+                } else {
+                    crate::settings::CustomCommandKind::Path
+                },
+            },
+        }),
+    ]
+}
+
+/// 按条目类别追加动作行；返回 `false` 表示「文件」类别但无路径形态（调用方
+/// 直接返回基线行，不追加置顶项——保持既有 N19 门控语义）。
+fn append_category_rows(lang: Lang, item: &PanelItem, rows: &mut Vec<CtxRow>) -> bool {
     // N19 真机核对轮修正（2026-11-22）：文件动作按**路径形态**兜底门控——文件
     // 搜索页行 `result_category` 缺省（sidecar 只设 section），`Some("文件")`
     // 臂在真实行型上不可达（与 Ctrl+Enter 的 Reveal 同族问题）。类别缺省但
@@ -586,7 +603,7 @@ pub(crate) fn context_menu_rows_with_pin(
         }
         Some("文件") => {
             let Some(path) = path_like(&item.subtitle) else {
-                return rows;
+                return false;
             };
             rows.push(CtxRow::Entry(CtxEntry {
                 glyph: CTX_GLYPH_FOLDER,
@@ -639,12 +656,7 @@ pub(crate) fn context_menu_rows_with_pin(
         // 命令 / 设置 / 未知类别：仅默认动作（10B.2）
         _ => {}
     }
-    // N11：置顶/取消置顶（根页条目通用尾项；独立分隔组，方案 §4.6 右键动作）。
-    if let Some(pinned) = pin {
-        rows.push(CtxRow::Separator);
-        rows.push(pin_row(pinned));
-    }
-    rows
+    true
 }
 
 #[cfg(test)]
