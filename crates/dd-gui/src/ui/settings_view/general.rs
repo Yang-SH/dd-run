@@ -154,68 +154,19 @@ fn draw_hotkey_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette)
             });
         });
         card.add_space(4.0);
-        // 当前组合行：「当前组合」+ 大号键帽 …… 右侧 [恢复默认][更改]
-        card.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.add_space(CARD_ICON + 12.0);
-            ui.set_min_height(36.0);
-            // combo 区：宽度 = available - buttons_total_w，下限 80px
-            let combo_w = (ui.available_width() - buttons_total_w).max(80.0);
-            ui.allocate_ui(egui::vec2(combo_w, 36.0), |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.label(
-                        egui::RichText::new(crate::text::t(lang, "set.hotkey.current"))
-                            .size(14.0)
-                            .color(p.text2),
-                    );
-                    ui.add_space(12.0);
-                    if capturing {
-                        let prompt_key = if capture_fallback {
-                            "set.hotkey.capturing_fallback"
-                        } else {
-                            "set.hotkey.capturing"
-                        };
-                        ui.label(
-                            egui::RichText::new(crate::text::t(lang, prompt_key))
-                                .size(14.0)
-                                .color(if capture_fallback {
-                                    p.danger_text
-                                } else {
-                                    p.accent_stroke
-                                }),
-                        );
-                    } else {
-                        for (i, cap) in caps.iter().enumerate() {
-                            if i > 0 {
-                                ui.add_space(4.0);
-                                ui.label(egui::RichText::new("+").size(12.0).color(p.text3));
-                                ui.add_space(4.0);
-                            }
-                            draw_keycap(ui, cap, p);
-                        }
-                    }
-                });
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(4.0);
-                // v4.9：Fluent 标准次级按钮（32px/文字 14）——旧 26px/12px
-                // 纯文字样式不符合 Fluent 控件规范（真机 2026-09-06 反馈
-                // "恢复默认/更改不像按钮"）。
-                if fluent_button(ui, change_text_btn, p) {
-                    capture_clicked = true;
-                }
-                // v4.15 三轮反馈：两按钮贴在一起——外层 horizontal 已置
-                // item_spacing.x=0 且被本子 ui 继承，按钮间需显式 8px
-                // （buttons_total_w 预算里已含此 8）。
-                ui.add_space(theme::SETTINGS_CARD_GAP);
-                // 2026-09-29 B 方案后 Win 修饰可经 LL 钩子捕获（Win+X 组合
-                // 可录）；本按钮仍保留——一键还原默认组合 Alt+Space。
-                if !capturing && fluent_button(ui, reset_text_btn, p) {
-                    default_clicked = true;
-                }
-            });
-        });
+        let (row_capture_clicked, row_default_clicked) = draw_hotkey_current_row(
+            card,
+            p,
+            lang,
+            capturing,
+            capture_fallback,
+            &caps,
+            change_text_btn,
+            reset_text_btn,
+            buttons_total_w,
+        );
+        capture_clicked = row_capture_clicked;
+        default_clicked = row_default_clicked;
     });
     if capture_clicked {
         app.start_hotkey_capture();
@@ -223,6 +174,86 @@ fn draw_hotkey_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette)
     if default_clicked {
         app.apply_hotkey_default();
     }
+}
+
+/// 常规栏「全局热键」卡：当前组合行 + 恢复默认 / 更改按钮。
+#[allow(clippy::too_many_arguments)]
+fn draw_hotkey_current_row(
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    lang: crate::settings::Lang,
+    capturing: bool,
+    capture_fallback: bool,
+    caps: &[&str],
+    change_text_btn: &str,
+    reset_text_btn: &str,
+    buttons_total_w: f32,
+) -> (bool, bool) {
+    let mut capture_clicked = false;
+    let mut default_clicked = false;
+    // 当前组合行：「当前组合」+ 大号键帽 …… 右侧 [恢复默认][更改]
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(CARD_ICON + 12.0);
+        ui.set_min_height(36.0);
+        // combo 区：宽度 = available - buttons_total_w，下限 80px
+        let combo_w = (ui.available_width() - buttons_total_w).max(80.0);
+        ui.allocate_ui(egui::vec2(combo_w, 36.0), |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.label(
+                    egui::RichText::new(crate::text::t(lang, "set.hotkey.current"))
+                        .size(14.0)
+                        .color(p.text2),
+                );
+                ui.add_space(12.0);
+                if capturing {
+                    let prompt_key = if capture_fallback {
+                        "set.hotkey.capturing_fallback"
+                    } else {
+                        "set.hotkey.capturing"
+                    };
+                    ui.label(
+                        egui::RichText::new(crate::text::t(lang, prompt_key))
+                            .size(14.0)
+                            .color(if capture_fallback {
+                                p.danger_text
+                            } else {
+                                p.accent_stroke
+                            }),
+                    );
+                } else {
+                    for (i, cap) in caps.iter().enumerate() {
+                        if i > 0 {
+                            ui.add_space(4.0);
+                            ui.label(egui::RichText::new("+").size(12.0).color(p.text3));
+                            ui.add_space(4.0);
+                        }
+                        draw_keycap(ui, cap, p);
+                    }
+                }
+            });
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(4.0);
+            // v4.9：Fluent 标准次级按钮（32px/文字 14）——旧 26px/12px
+            // 纯文字样式不符合 Fluent 控件规范（真机 2026-09-06 反馈
+            // "恢复默认/更改不像按钮"）。
+            if fluent_button(ui, change_text_btn, p) {
+                capture_clicked = true;
+            }
+            // v4.15 三轮反馈：两按钮贴在一起——外层 horizontal 已置
+            // item_spacing.x=0 且被本子 ui 继承，按钮间需显式 8px
+            // （buttons_total_w 预算里已含此 8）。
+            ui.add_space(theme::SETTINGS_CARD_GAP);
+            // 2026-09-29 B 方案后 Win 修饰可经 LL 钩子捕获（Win+X 组合
+            // 可录）；本按钮仍保留——一键还原默认组合 Alt+Space。
+            if !capturing && fluent_button(ui, reset_text_btn, p) {
+                default_clicked = true;
+            }
+        });
+    });
+    (capture_clicked, default_clicked)
 }
 
 /// 常规栏「开机自启」卡（1-D：自 draw_general_cards 拆出）。
@@ -618,83 +649,7 @@ pub(super) fn draw_snippets_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &th
         if !snippets.is_empty() {
             card.add_space(8.0);
         }
-        // ── 添加表单（名称 / 关键词 / 多行正文）──
-        // S-18：与同页 textbox 同源的 32px 自绘 Fluent 输入框（多行正文
-        // 走 84px 多行变体），不再混用 egui 默认 TextEdit 外观。
-        card.horizontal(|ui| {
-            ui.add_space(CARD_ICON + 12.0);
-            ui.label(
-                egui::RichText::new(crate::text::t(lang, "set.snippet.name_label"))
-                    .size(12.0)
-                    .line_height(Some(16.0))
-                    .color(p.text2),
-            );
-            ui.add_space(6.0);
-            draw_fluent_textbox(
-                ui,
-                140.0,
-                "set-snippet-name",
-                &mut app.draft.snippet_name_buf,
-                "",
-                p,
-            );
-            ui.add_space(12.0);
-            ui.label(
-                egui::RichText::new(crate::text::t(lang, "set.snippet.keyword_label"))
-                    .size(12.0)
-                    .line_height(Some(16.0))
-                    .color(p.text2),
-            );
-            ui.add_space(6.0);
-            draw_fluent_textbox(
-                ui,
-                120.0,
-                "set-snippet-keyword",
-                &mut app.draft.snippet_keyword_buf,
-                "",
-                p,
-            );
-        });
-        card.add_space(4.0);
-        card.horizontal(|ui| {
-            ui.add_space(CARD_ICON + 12.0);
-            let row_w = ui.available_width();
-            ui.vertical(|ui| {
-                ui.label(
-                    egui::RichText::new(crate::text::t(lang, "set.snippet.text_label"))
-                        .size(12.0)
-                        .line_height(Some(16.0))
-                        .color(p.text2),
-                );
-                ui.add_space(4.0);
-                draw_fluent_textbox_multiline(
-                    ui,
-                    row_w,
-                    "set-snippet-text",
-                    &mut app.draft.snippet_text_buf,
-                    "",
-                    p,
-                );
-            });
-        });
-        if let Some(e) = &app.draft.snippet_err {
-            card.horizontal(|ui| {
-                ui.add_space(CARD_ICON + 12.0);
-                ui.label(
-                    egui::RichText::new(e)
-                        .size(12.0)
-                        .line_height(Some(16.0))
-                        .color(p.danger_text),
-                );
-            });
-        }
-        card.add_space(4.0);
-        card.horizontal(|ui| {
-            ui.add_space(CARD_ICON + 12.0);
-            if !full && fluent_button_small(ui, crate::text::t(lang, "set.snippet.add"), p) {
-                add_clicked = true;
-            }
-        });
+        add_clicked = draw_snippet_add_form(app, card, p, lang, full);
     });
     if let Some(kw) = delete_kw {
         if app.draft.settings.remove_snippet(&kw) {
@@ -718,6 +673,95 @@ pub(super) fn draw_snippets_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &th
             Err(e) => app.draft.snippet_err = Some(e),
         }
     }
+}
+
+/// 常规栏「文本片段」卡：名称 / 关键词 / 多行正文添加表单。
+fn draw_snippet_add_form(
+    app: &mut PaletteApp,
+    card: &mut egui::Ui,
+    p: &theme::Palette,
+    lang: crate::settings::Lang,
+    full: bool,
+) -> bool {
+    let mut add_clicked = false;
+    // ── 添加表单（名称 / 关键词 / 多行正文）──
+    // S-18：与同页 textbox 同源的 32px 自绘 Fluent 输入框（多行正文
+    // 走 84px 多行变体），不再混用 egui 默认 TextEdit 外观。
+    card.horizontal(|ui| {
+        ui.add_space(CARD_ICON + 12.0);
+        ui.label(
+            egui::RichText::new(crate::text::t(lang, "set.snippet.name_label"))
+                .size(12.0)
+                .line_height(Some(16.0))
+                .color(p.text2),
+        );
+        ui.add_space(6.0);
+        draw_fluent_textbox(
+            ui,
+            140.0,
+            "set-snippet-name",
+            &mut app.draft.snippet_name_buf,
+            "",
+            p,
+        );
+        ui.add_space(12.0);
+        ui.label(
+            egui::RichText::new(crate::text::t(lang, "set.snippet.keyword_label"))
+                .size(12.0)
+                .line_height(Some(16.0))
+                .color(p.text2),
+        );
+        ui.add_space(6.0);
+        draw_fluent_textbox(
+            ui,
+            120.0,
+            "set-snippet-keyword",
+            &mut app.draft.snippet_keyword_buf,
+            "",
+            p,
+        );
+    });
+    card.add_space(4.0);
+    card.horizontal(|ui| {
+        ui.add_space(CARD_ICON + 12.0);
+        let row_w = ui.available_width();
+        ui.vertical(|ui| {
+            ui.label(
+                egui::RichText::new(crate::text::t(lang, "set.snippet.text_label"))
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.text2),
+            );
+            ui.add_space(4.0);
+            draw_fluent_textbox_multiline(
+                ui,
+                row_w,
+                "set-snippet-text",
+                &mut app.draft.snippet_text_buf,
+                "",
+                p,
+            );
+        });
+    });
+    if let Some(e) = &app.draft.snippet_err {
+        card.horizontal(|ui| {
+            ui.add_space(CARD_ICON + 12.0);
+            ui.label(
+                egui::RichText::new(e)
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.danger_text),
+            );
+        });
+    }
+    card.add_space(4.0);
+    card.horizontal(|ui| {
+        ui.add_space(CARD_ICON + 12.0);
+        if !full && fluent_button_small(ui, crate::text::t(lang, "set.snippet.add"), p) {
+            add_clicked = true;
+        }
+    });
+    add_clicked
 }
 
 /// 常规栏「关于」卡（§5.2）：当前版本 + 「检查更新」按钮 + 「启动时检查」
@@ -913,37 +957,7 @@ pub(super) fn draw_backup_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &them
     let backup_path = PaletteApp::settings_backup_path();
 
     draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
-        // ── 卡头：图标 + 名称 + 描述 ──
-        card.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon_rect, _) =
-                ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-            ui.painter().text(
-                icon_rect.center() + egui::vec2(0.0, 1.0),
-                egui::Align2::CENTER_CENTER,
-                '\u{E8AB}', // Sync：迁移语义
-                egui::FontId::proportional(CARD_ICON),
-                p.text2,
-            );
-            ui.add_space(12.0);
-            ui.vertical(|ui| {
-                ui.set_min_height(36.0);
-                ui.label(
-                    crate::theme::semibold_title(crate::text::t(lang, "set.backup.name"), 14.0)
-                        .color(p.text),
-                );
-                ui.add_space(2.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(crate::text::t(lang, "set.backup.desc"))
-                            .size(12.0)
-                            .line_height(Some(theme::DESC_LINE_H))
-                            .color(p.text3),
-                    )
-                    .wrap(),
-                );
-            });
-        });
+        draw_backup_card_header(card, p, lang);
         card.add_space(8.0);
         // ── 备份路径上屏（mono 截断，便于用户整行拷贝）──
         if let Some(path) = &backup_path {
@@ -998,6 +1012,41 @@ pub(super) fn draw_backup_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &them
             ui.ctx().request_repaint_after(ARM_WINDOW); // 超时后重绘 → 按钮复原
         }
     }
+}
+
+/// 常规栏「导入 / 导出设置」卡：卡头（图标 + 名称 + 描述）。
+fn draw_backup_card_header(card: &mut egui::Ui, p: &theme::Palette, lang: crate::settings::Lang) {
+    // ── 卡头：图标 + 名称 + 描述 ──
+    card.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let (icon_rect, _) =
+            ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
+        ui.painter().text(
+            icon_rect.center() + egui::vec2(0.0, 1.0),
+            egui::Align2::CENTER_CENTER,
+            '\u{E8AB}', // Sync：迁移语义
+            egui::FontId::proportional(CARD_ICON),
+            p.text2,
+        );
+        ui.add_space(12.0);
+        ui.vertical(|ui| {
+            ui.set_min_height(36.0);
+            ui.label(
+                crate::theme::semibold_title(crate::text::t(lang, "set.backup.name"), 14.0)
+                    .color(p.text),
+            );
+            ui.add_space(2.0);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(crate::text::t(lang, "set.backup.desc"))
+                        .size(12.0)
+                        .line_height(Some(theme::DESC_LINE_H))
+                        .color(p.text3),
+                )
+                .wrap(),
+            );
+        });
+    });
 }
 
 /// 常规栏「自定义命令」卡（N1，2026-10-04）：关键词直达 URL / 本地路径。

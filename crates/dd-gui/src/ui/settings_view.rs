@@ -250,93 +250,8 @@ fn draw_settings_nav(
         let label_key = *label_key;
         let selected = app.draft.settings_category == cat;
         let label = crate::text::t(app.view.lang_effective, label_key);
-        // A-4：稳定 id 的焦点停靠点（Tab 顺序 = 栏目声明序；id 不随语言
-        // 切换漂移）。占位用 hover sense，点击/焦点由下方 interact 承担。
-        let (item_rect, _) =
-            nav_ui.allocate_exact_size(egui::vec2(NAV_W, NAV_ITEM_H), egui::Sense::hover());
-        let resp = nav_ui.interact(item_rect, nav_id(cat), egui::Sense::click());
-        // A-08：导航项 → Button + 栏目名 + 选中态。
-        crate::ui::focus::a11y_selected(&resp, egui::WidgetType::Button, selected, label);
-        // B7 真机修订（2026-09-12）：`Response::hovered()` 在本应用不生效，
-        // 悬停/光标改用与列表行同款的几何判定（rect_contains_pointer）；
-        // A-4：模态/禁用时统一由 `hover_ok` 阻断。
-        let hovered_now = crate::ui::focus::hover_ok(&nav_ui, item_rect);
-        if hovered_now && !selected {
-            nav_ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        let pressed_now = hovered_now && resp.is_pointer_button_down_on();
-        let radius = egui::CornerRadius::same(4);
-        // B7 悬停语言：选中项不铺 hover（避免盖过选中语义，沿用原分支）；
-        // 未选项 hover = control_hover、按下 = row_pressed。
-        // F-08：未选 hover 填充 0.10s 插值（透明 → control_hover）。
-        let ht = theme::anim_bool(
-            nav_ui.ctx(),
-            nav_id(cat).with("hover"),
-            hovered_now && !selected,
-            theme::FASTER,
-        );
-        // M2b：选中填充与 accent 指示条 0.10s 过渡（FASTER）。目标值仍由
-        // 既有分支决定：未选按下直出 row_pressed；其余把 hover 混合层再向
-        // row_selected 插值（关闭动效 / 快照下直出 0/1，与旧分支逐字节一致）。
-        let st = theme::anim_bool(
-            nav_ui.ctx(),
-            nav_id(cat).with("sel"),
-            selected,
-            theme::FASTER,
-        );
-        if pressed_now && !selected {
-            nav_ui
-                .painter()
-                .rect_filled(item_rect, radius, p.row_pressed);
-        } else if ht > 0.001 || st > 0.001 {
-            let hover_layer = theme::mix(egui::Color32::TRANSPARENT, p.control_hover, ht);
-            nav_ui.painter().rect_filled(
-                item_rect,
-                radius,
-                theme::mix(hover_layer, p.row_selected, st),
-            );
-        }
-        if st > 0.004 {
-            // 左缘 4×20 accent 指示条（radius 2，垂直居中）——S-08 与
-            // 导航图标/文字档位同步加粗加长。M2b：随 `st` 淡入淡出。
-            let indicator = egui::Rect::from_min_size(
-                egui::pos2(item_rect.left(), item_rect.center().y - NAV_BAR_H / 2.0),
-                egui::vec2(NAV_BAR_W, NAV_BAR_H),
-            );
-            nav_ui.painter().rect_filled(
-                indicator,
-                egui::CornerRadius::same(2),
-                theme::mix(egui::Color32::TRANSPARENT, p.accent_stroke, st),
-            );
-        }
-        // S-08：图标 20（内边距 12 + 槽位 20 居中）；文字距 16（左+48）；
-        // 选中项走语义 600，未选中 400。
-        // B7：未选项 hover 时图标/文字 text2→text 提亮。
-        let fg = if selected || hovered_now {
-            p.text
-        } else {
-            p.text2
-        };
-        let cy = item_rect.center().y;
-        nav_ui.painter().text(
-            egui::pos2(item_rect.left() + 12.0 + NAV_ICON / 2.0, cy),
-            egui::Align2::CENTER_CENTER,
-            icon,
-            egui::FontId::proportional(NAV_ICON),
-            fg,
-        );
-        let label_font = if selected {
-            crate::theme::semibold(14.0)
-        } else {
-            egui::FontId::proportional(14.0)
-        };
-        nav_ui.painter().text(
-            egui::pos2(item_rect.left() + 12.0 + NAV_ICON + NAV_ICON_GAP, cy),
-            egui::Align2::LEFT_CENTER,
-            label,
-            label_font,
-            fg,
-        );
+        let (resp, item_rect, radius) =
+            draw_settings_nav_item(&mut nav_ui, p, cat, icon, label, selected);
         // A-4/A-01：焦点环（Tab 停靠点可见）+ Space/Enter 切换栏目。
         if resp.has_focus() {
             crate::ui::focus::paint_focus_ring(nav_ui.painter(), item_rect, radius, p);
@@ -384,6 +299,105 @@ fn draw_settings_nav(
         nav_ui.ctx().memory_mut(|m| m.request_focus(nav_id(cat)));
         nav_ui.ctx().request_repaint();
     }
+}
+
+/// 绘制单个设置页左栏导航项（交互、hover/选中过渡、指示条、图标与文字）。
+fn draw_settings_nav_item(
+    nav_ui: &mut egui::Ui,
+    p: &theme::Palette,
+    cat: SettingsCategory,
+    icon: char,
+    label: &str,
+    selected: bool,
+) -> (egui::Response, egui::Rect, egui::CornerRadius) {
+    // A-4：稳定 id 的焦点停靠点（Tab 顺序 = 栏目声明序；id 不随语言
+    // 切换漂移）。占位用 hover sense，点击/焦点由下方 interact 承担。
+    let (item_rect, _) =
+        nav_ui.allocate_exact_size(egui::vec2(NAV_W, NAV_ITEM_H), egui::Sense::hover());
+    let resp = nav_ui.interact(item_rect, nav_id(cat), egui::Sense::click());
+    // A-08：导航项 → Button + 栏目名 + 选中态。
+    crate::ui::focus::a11y_selected(&resp, egui::WidgetType::Button, selected, label);
+    // B7 真机修订（2026-09-12）：`Response::hovered()` 在本应用不生效，
+    // 悬停/光标改用与列表行同款的几何判定（rect_contains_pointer）；
+    // A-4：模态/禁用时统一由 `hover_ok` 阻断。
+    let hovered_now = crate::ui::focus::hover_ok(nav_ui, item_rect);
+    if hovered_now && !selected {
+        nav_ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let pressed_now = hovered_now && resp.is_pointer_button_down_on();
+    let radius = egui::CornerRadius::same(4);
+    // B7 悬停语言：选中项不铺 hover（避免盖过选中语义，沿用原分支）；
+    // 未选项 hover = control_hover、按下 = row_pressed。
+    // F-08：未选 hover 填充 0.10s 插值（透明 → control_hover）。
+    let ht = theme::anim_bool(
+        nav_ui.ctx(),
+        nav_id(cat).with("hover"),
+        hovered_now && !selected,
+        theme::FASTER,
+    );
+    // M2b：选中填充与 accent 指示条 0.10s 过渡（FASTER）。目标值仍由
+    // 既有分支决定：未选按下直出 row_pressed；其余把 hover 混合层再向
+    // row_selected 插值（关闭动效 / 快照下直出 0/1，与旧分支逐字节一致）。
+    let st = theme::anim_bool(
+        nav_ui.ctx(),
+        nav_id(cat).with("sel"),
+        selected,
+        theme::FASTER,
+    );
+    if pressed_now && !selected {
+        nav_ui
+            .painter()
+            .rect_filled(item_rect, radius, p.row_pressed);
+    } else if ht > 0.001 || st > 0.001 {
+        let hover_layer = theme::mix(egui::Color32::TRANSPARENT, p.control_hover, ht);
+        nav_ui.painter().rect_filled(
+            item_rect,
+            radius,
+            theme::mix(hover_layer, p.row_selected, st),
+        );
+    }
+    if st > 0.004 {
+        // 左缘 4×20 accent 指示条（radius 2，垂直居中）——S-08 与
+        // 导航图标/文字档位同步加粗加长。M2b：随 `st` 淡入淡出。
+        let indicator = egui::Rect::from_min_size(
+            egui::pos2(item_rect.left(), item_rect.center().y - NAV_BAR_H / 2.0),
+            egui::vec2(NAV_BAR_W, NAV_BAR_H),
+        );
+        nav_ui.painter().rect_filled(
+            indicator,
+            egui::CornerRadius::same(2),
+            theme::mix(egui::Color32::TRANSPARENT, p.accent_stroke, st),
+        );
+    }
+    // S-08：图标 20（内边距 12 + 槽位 20 居中）；文字距 16（左+48）；
+    // 选中项走语义 600，未选中 400。
+    // B7：未选项 hover 时图标/文字 text2→text 提亮。
+    let fg = if selected || hovered_now {
+        p.text
+    } else {
+        p.text2
+    };
+    let cy = item_rect.center().y;
+    nav_ui.painter().text(
+        egui::pos2(item_rect.left() + 12.0 + NAV_ICON / 2.0, cy),
+        egui::Align2::CENTER_CENTER,
+        icon,
+        egui::FontId::proportional(NAV_ICON),
+        fg,
+    );
+    let label_font = if selected {
+        crate::theme::semibold(14.0)
+    } else {
+        egui::FontId::proportional(14.0)
+    };
+    nav_ui.painter().text(
+        egui::pos2(item_rect.left() + 12.0 + NAV_ICON + NAV_ICON_GAP, cy),
+        egui::Align2::LEFT_CENTER,
+        label,
+        label_font,
+        fg,
+    );
+    (resp, item_rect, radius)
 }
 
 /// 内容区：按栏目分发（独立 ScrollArea；卡片族规格沿用 v4.2）。
