@@ -56,7 +56,10 @@ impl ConfirmView {
 /// 需要 app 层其余子状态），焦点归还在 invoke 分派之后执行以保持原时序。
 pub(crate) struct ConfirmOutcome {
     pub invoke: Option<(String, dd_protocol::messages::InvokeParams)>,
-    pub restore_focus: Option<egui::Id>,
+    /// 外层 `Some` 表示本帧关闭了确认框、需要把焦点还给内层目标
+    /// （`None` 按既有语义回落到搜索框）；外帧无确认框时保持 `None`，
+    /// 避免每帧无条件 `request_focus` 干扰当前页面焦点。
+    pub restore_focus: Option<Option<egui::Id>>,
 }
 
 /// 二次确认对话框（设计稿 §10 Fluent Dialog 语义，C 组批次 C3）：
@@ -160,7 +163,7 @@ pub(crate) fn draw_confirm(
         let params = taken.pending.confirmed_params();
         return ConfirmOutcome {
             invoke: Some((taken.ext_id, params)),
-            restore_focus: focus_return,
+            restore_focus: Some(focus_return),
         };
     } else if cancelled {
         begin_confirm_exit(overlay);

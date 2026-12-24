@@ -1135,7 +1135,9 @@ impl PaletteApp {
         if let Some((ext_id, params)) = confirm.invoke {
             self.dispatch_invoke(ctx, &ext_id, params);
         }
-        crate::ui::confirm::restore_focus(ctx, confirm.restore_focus);
+        if let Some(target) = confirm.restore_focus {
+            crate::ui::confirm::restore_focus(ctx, target);
+        }
         match crate::ui::context_menu::draw_context_menu(&mut self.overlay, ctx, ui) {
             crate::ui::context_menu::CtxMenuAction::None => {}
             crate::ui::context_menu::CtxMenuAction::Close => {
