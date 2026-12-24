@@ -1,7 +1,9 @@
 //! M4 宿主 fallback 轮：兜底模板拉取链路与渲染（协议 §6.2）。
 
-use crate::app::PaletteApp;
+use crate::app::inline_files::FILE_SEARCH_FALLBACK_ITEM_ID;
+use crate::app::{PaletteApp, FILE_SEARCH_EXT_ID};
 use crate::ext_client::ExtClient;
+use crate::state::PanelItem;
 use dd_protocol::model::CommandItem;
 use eframe::egui;
 use std::sync::mpsc;
@@ -31,11 +33,31 @@ pub(crate) fn sync_fallback_in(view: &mut crate::app::UiViewState, pool: &mut cr
         return;
     }
     // 无匹配：渲染缓存模板（缓存空 → 空集，列表区回落"没有匹配项"）
-    let lang = view.lang_effective;
-    let rendered = pool.fallback_store.render(&query, lang);
+    let rendered = render_fallback_items_in(view, pool, &query);
     view.stack.current_mut().list.set_fallback(rendered);
     // 若还有扩展未拉取模板且当前无在途请求 → 链式发起（每轮 1 个）
     start_fallback_fetch_chain_in(view, pool);
+}
+
+/// 渲染当前查询的兜底项（`sync_fallback_in` / `rerender_fallback` 共用）。
+///
+/// A2 去重：根页已有内联文件行时剔除文件搜索兜底入口（`files.search.query`
+/// 「在文件中搜索 {query}」）——它与文件分组末尾的「查看更多文件结果」是同一动作
+/// （带当前查询进文件页），同屏出现就是重复行；无内联文件行（无命中 / 内联关闭 /
+/// 尚未返回 / 被清空）时保留，用户仍可从兜底入口进文件页。其他扩展的兜底项
+/// 不受影响、顺序不变。
+pub(crate) fn render_fallback_items_in(
+    view: &crate::app::UiViewState,
+    pool: &crate::app::ExtPool,
+    query: &str,
+) -> Vec<PanelItem> {
+    let mut rendered = pool.fallback_store.render(query, view.lang_effective);
+    if view.stack.current().list.inline_len() > 0 {
+        rendered.retain(|it| {
+            !(it.ext_id == FILE_SEARCH_EXT_ID && it.id == FILE_SEARCH_FALLBACK_ITEM_ID)
+        });
+    }
+    rendered
 }
 
 /// 链式拉取（显式状态引用版本）：找第一个「需要模板 且 有 warm 进程」的
@@ -177,8 +199,7 @@ impl PaletteApp {
         if query.is_empty() {
             return;
         }
-        let lang = self.view.lang_effective;
-        let rendered = self.pool.fallback_store.render(&query, lang);
+        let rendered = render_fallback_items_in(&self.view, &self.pool, &query);
         self.view.stack.current_mut().list.set_fallback(rendered);
     }
 }

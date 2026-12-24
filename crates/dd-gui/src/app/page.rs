@@ -4,7 +4,7 @@ use crate::aggregator;
 use crate::app::e2e::E2eSample;
 use crate::app::inline_files::DeferredPage;
 use crate::app::pool::get_items_on;
-use crate::app::{PaletteApp, FILE_SEARCH_EXT_ID};
+use crate::app::{PaletteApp, FILE_SEARCH_EXT_ID, FILE_SEARCH_PAGE_ID};
 use crate::ext_client::ExtClient;
 use crate::navigation::PageState;
 use crate::state::PanelItem;
@@ -330,7 +330,72 @@ impl PaletteApp {
                 self.view.e2e_input_at = Some(Instant::now()); // E2E：带词进页（Ctrl+F / 入口项）= 感知起点
             }
         }
+        // A1：进页查询与刚落地的根页内联结果一致 → 直接用缓存做文件页首屏，不再
+        // 发起二次 get_items；其余情况（不同查询 / 空查询 / 无缓存 / 客户端不在
+        // 池内 / 有在途请求）走既有拉取路径（含内联在途时的 deferred_page）。
+        if self.try_seed_file_page(ext_id, page_id, search.as_deref()) {
+            return;
+        }
         self.dispatch_fetch_page(ext_id, page_id, search, command_id);
+    }
+
+    /// A1：进入文件搜索页时复用根页内联结果的完整副本作为首屏（返回 `true` =
+    /// 已落地，调用方跳过 `dispatch_fetch_page`）。
+    ///
+    /// 为什么不是「带 seed 进页 + 后台重拉」：重拉会把文件搜索客户端从池里取走并
+    /// 记入 `inflight`（`fetch_page_warm`），此刻用户在首屏上按 `Enter` 会命中
+    /// `dispatch_invoke` 的忙碌判定弹出「扩展忙」并丢掉这次打开——比空列表更糟。
+    /// 不发起首拉则客户端留在池内，`files.open.*` 的 pid 仍指向同一个 warm 进程，
+    /// 回车/右键立即可用；页内再输入走既有 200ms 去抖重拉。
+    ///
+    /// 复用条件（任一不满足即回退正常拉取）：文件搜索页、无在途（聚合 / 页请求 /
+    /// 内联请求 / inflight）、未熔断、客户端仍在池内、查询 trim 后与缓存一致。
+    fn try_seed_file_page(&mut self, ext_id: &str, page_id: &str, search: Option<&str>) -> bool {
+        if ext_id != FILE_SEARCH_EXT_ID || page_id != FILE_SEARCH_PAGE_ID {
+            return false;
+        }
+        if self.pool.aggregating
+            || self.pool.page_rx.is_some()
+            || self.pool.inline_files.rx.is_some()
+            || self.pool.inflight.contains(FILE_SEARCH_EXT_ID)
+            || self.is_crash_tripped(ext_id)
+            || !self.pool.processes.iter().any(|(id, _)| id == ext_id)
+        {
+            return false;
+        }
+        let query = search.unwrap_or("").trim();
+        let Some(seed) = self.pool.inline_files.seed.as_ref() else {
+            return false;
+        };
+        if seed.query != query {
+            return false;
+        }
+        let items = seed.items.clone();
+        let lang = self.view.lang_effective;
+        let page = self.view.stack.current_mut();
+        page.clear_refetch(); // 落地：撤销延迟骨架标记
+        page.is_loading = false;
+        page.empty = if items.is_empty() {
+            Some(crate::text::t(lang, "page.empty").to_string())
+        } else {
+            None
+        };
+        // v3.3 同款：整表重建后保留页内 query（`open_page` 已回填本次 search）。
+        let prev_query = page.list.query().to_owned();
+        page.list = PanelState::new(items);
+        page.list.set_passthrough(); // 嵌套页：扩展已过滤/排序，宿主不再二次过滤
+        if !prev_query.is_empty() {
+            page.list.set_query(prev_query);
+        }
+        page.finish_query_scroll(false);
+        let items_len = page.list.visible_count();
+        // 首屏直接复用缓存：没有 get_items 请求，不产生 E2E「输入→首屏」样本。
+        self.view.e2e_input_at = None;
+        self.view.e2e_dispatch_at = None;
+        log::debug!(
+            "[dd-gui] 文件页首屏复用内联结果：query={query:?} items={items_len}（不发起 get_items）"
+        );
+        true
     }
 
     /// `get_items` 分派：warm → take 直发；不在 → 桩复热后拉取（A6）。
