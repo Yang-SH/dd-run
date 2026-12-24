@@ -600,73 +600,10 @@ fn confirm_enter_cancels(focused: Option<egui::Id>) -> bool {
 }
 
 #[cfg(test)]
-mod confirm_enter_tests {
-    use super::confirm_enter_cancels;
-    use crate::ui::confirm::dialog_button_id;
-
-    #[test]
-    fn enter_on_cancel_button_cancels_instead_of_confirming() {
-        assert!(
-            confirm_enter_cancels(Some(dialog_button_id("cancel"))),
-            "焦点在「取消」时 Enter 必须取消"
-        );
-        assert!(
-            !confirm_enter_cancels(Some(dialog_button_id("confirm"))),
-            "焦点在「执行」时 Enter 仍是确认（默认焦点）"
-        );
-        assert!(
-            !confirm_enter_cancels(Some(dialog_button_id("save"))),
-            "其它对话框按钮不参与确认框判定"
-        );
-        assert!(!confirm_enter_cancels(None), "无焦点时按确认路径处理");
-    }
-}
+mod confirm_enter_tests;
 
 #[cfg(test)]
-mod history_nav_tests {
-    use super::history_nav_target;
-
-    /// 回归（UI 走查 2026-12-16）：Ctrl+↓ 从最新历史项（0）必须回空框，
-    /// 旧实现 `saturating_sub` 把 0 钳成 Some(0) 永远回不去。
-    #[test]
-    fn history_nav_returns_to_empty_past_newest_and_clamps_oldest() {
-        assert_eq!(
-            history_nav_target(None, 2, true),
-            Some(0),
-            "空框 ↑ 从最新起步"
-        );
-        assert_eq!(history_nav_target(Some(0), 2, true), Some(1), "↑ 更旧");
-        assert_eq!(
-            history_nav_target(Some(1), 2, true),
-            Some(1),
-            "↑ 到最旧封顶"
-        );
-        assert_eq!(history_nav_target(Some(1), 2, false), Some(0), "↓ 更新");
-        assert_eq!(
-            history_nav_target(Some(0), 2, false),
-            None,
-            "↓ 越过最新回空框"
-        );
-        assert_eq!(history_nav_target(None, 2, false), None, "空框 ↓ 不动");
-        assert_eq!(history_nav_target(None, 0, true), None, "无历史不设游标");
-    }
-}
+mod history_nav_tests;
 
 #[cfg(test)]
-mod n12_tests {
-    use super::path_back;
-
-    /// 段删除 / 尾分隔符 / 根边界（盘符 + UNC）/ 自由文本四类边界。
-    #[test]
-    fn n12_path_back_segments_and_boundaries() {
-        assert_eq!(path_back(r"C:\a\b"), r"C:\a\");
-        assert_eq!(path_back(r"C:\a"), r"C:\");
-        assert_eq!(path_back(r"C:\a\"), r"C:\", "尾分隔符先剥再删段");
-        assert_eq!(path_back(r"C:\"), "", "盘符根 → 清空");
-        assert_eq!(path_back("C:"), "", "盘符 → 清空");
-        assert_eq!(path_back(""), "", "空 → 原样");
-        assert_eq!(path_back("abc"), "", "无分隔符（自由文本）→ 清空");
-        assert_eq!(path_back(r"\\srv\share\d"), r"\\srv\share\");
-        assert_eq!(path_back(r"\\srv\share"), "", "UNC share 根 → 清空");
-    }
-}
+mod n12_tests;
