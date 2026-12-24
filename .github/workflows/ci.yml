@@ -143,6 +143,11 @@ jobs:
       - name: Core tests (unified runner)
         run: node tools/test-suite.mjs run core --platform windows
 
+      # 0-D：bookmarks / system 默认被 `retired-builtins` feature 门控；显式开
+      # feature 跑保留代码单测（覆盖 system 的 Windows 分支与 System 独立 bin）。
+      - name: Retired builtins tests (feature-gated)
+        run: cargo test -p dd-ext --features retired-builtins --no-fail-fast
+
       - name: CLI integration (unified runner)
         run: node tools/test-suite.mjs run cli-integration --platform windows
 
@@ -211,6 +216,9 @@ jobs:
 
       - name: Core tests (unified runner)
         run: node tools/test-suite.mjs run core --platform linux
+
+      - name: Retired builtins tests (feature-gated)
+        run: cargo test -p dd-ext --features retired-builtins --no-fail-fast
 
       - name: CLI integration (unified runner)
         run: node tools/test-suite.mjs run cli-integration --platform linux
@@ -384,13 +392,19 @@ jobs:
       - name: Checkout PR base as sibling worktree
         run: git worktree add ../dd-run-base "${{ github.event.pull_request.base.sha }}"
 
-      # 两棵树共用绝对 target 目录：依赖只编一次，两份基线落同一 criterion/ 下。
+      # base 与 head 使用**独立** target 目录：两棵树同名同版本 crate（dd-host 等）
+      # 若共用 target，head 源码的 mtime 早于 base 刚编出的产物，cargo 会误判
+      # 新鲜而复用 base 的 rlib，跨树 API 变化时 head 会以陈旧产物编译失败。
       - name: Bench (PR base)
         run: >
           cd ../dd-run-base &&
-          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo bench
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-base" cargo bench
           -p dd-gui -p dd-protocol --bench hot_paths --bench decoder --
           --save-baseline base --warm-up-time 1 --measurement-time 2 --sample-size 20
+
+      # 仅合并 criterion 基线目录供 bench_compare 读取；先清掉缓存可能带回的旧 target/criterion。
+      - name: Merge base criterion baseline
+        run: rm -rf target/criterion && mkdir -p target && cp -R target-base/criterion target/criterion
 
       - name: Bench (PR head)
         run: >
@@ -424,6 +438,9 @@ jobs:
 
       - name: Core tests (unified runner)
         run: node tools/test-suite.mjs run core --platform macos
+
+      - name: Retired builtins tests (feature-gated)
+        run: cargo test -p dd-ext --features retired-builtins --no-fail-fast
 
       - name: CLI integration (unified runner)
         run: node tools/test-suite.mjs run cli-integration --platform macos

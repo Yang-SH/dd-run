@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /// E2E 首屏计时解析（P2-5，验收报告 §5 #4 的采样判读工具）——Node 版。
 ///
-/// 与 [`gui_e2e_parse.py`](./gui_e2e_parse.py) 逐行对齐（2026-10-07 移植：本机
+/// 与旧 Python 版逐行对齐（2026-10-07 移植，旧版已随 P2-2 删除：本机
 /// 无 Python 解释器，项目判读工具已有 docscan.mjs / glyph_coverage_check.mjs
 /// 零依赖 Node 先例）。输入 = dd-run 宿主 stderr 捕获日志（`dd-run.exe 2> gui.log`
 /// 或 debug 构建控制台重定向），逐行匹配宿主埋点：

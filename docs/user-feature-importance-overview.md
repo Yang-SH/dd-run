@@ -66,7 +66,7 @@
 - Steam 游戏默认不混入搜索结果，可在设置 → 搜索中开启。
 - macOS / Linux 已有应用枚举实现，但成熟度低于 Windows。
 
-实现：`crates/dd-ext/src/builtins/apps.rs`、`crates/dd-ext/src/win_launch.rs`、`crates/dd-gui/src/app/ctx_menu.rs`。
+实现：`crates/dd-ext/src/builtins/apps/`、`crates/dd-ext/src/win_launch.rs`、`crates/dd-gui/src/app/ctx_menu.rs`。
 
 ### 2.4 文件搜索与目录浏览
 
@@ -80,7 +80,7 @@
 
 详细用法见 [文件搜索用户指南](./search.md)。
 
-实现：`crates/dd-ext/src/bin/search.rs`、`crates/dd-gui/src/app/mod.rs`、`crates/dd-gui/src/app/keys/page_keys.rs`。
+实现：`crates/dd-ext-search/src/main.rs`、`crates/dd-ext-search/src/search_index/mod.rs`、`crates/dd-gui/src/app/mod.rs`、`crates/dd-gui/src/app/keys/page_keys.rs`。
 
 ### 2.5 键盘操作与页面导航
 
@@ -320,7 +320,7 @@ Windows 是主力支持平台；macOS / Linux 为免安装预览版，不能把�
 | 扩展协议与开发 | [扩展开发指南](./extensions.md) · [协议](./protocol.md) · [清单 schema](./manifest-schema.md) |
 | 安全交互 | [安全审计与修复记录](./archive/security-audit-2026-09-23.md) |
 | 平台与遗留验收 | [未完善事项清单](./archive/未完善事项清单-2026-10-25.md) |
-| 功能实现取证 | `crates/dd-gui/src/`、`crates/dd-ext/src/builtins/`、`crates/dd-ext/src/bin/search.rs`、`crates/dd-host/src/` |
+| 功能实现取证 | `crates/dd-gui/src/`、`crates/dd-ext/src/builtins/`、`crates/dd-ext-search/src/`、`crates/dd-host/src/` |
 
 ---
 

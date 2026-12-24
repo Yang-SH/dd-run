@@ -11,7 +11,7 @@
 //! 「首帧」= 落地所在帧的 `draw_panel` 完成时刻——**上界**：不含 egui 呈现 /
 //! 垂直同步（swapchain present 无法在不挂钩渲染后端的前提下测得）。
 //! 每次**成功落地**结算一条 debug 日志（`E2E 首屏:`），会话统计（p50/p95 与
-//! 200 ms 门禁判定）由 `tools/gui_e2e_parse.py` 对捕获的 stderr 计算。
+//! 200 ms 门禁判定）由 `tools/gui_e2e_parse.mjs` 对捕获的 stderr 计算。
 //!
 //! 埋点为常驻 `log::debug!`，**不加** `#[cfg(debug_assertions)]`——感知指标属
 //! release 真机口径（A3 教训：守卫必须连日志调用一起加；这里干脆不加守卫，

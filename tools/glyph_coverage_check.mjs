@@ -185,6 +185,7 @@ function walk(dir) {
 
 walk(path.resolve('crates/dd-gui/src'));
 walk(path.resolve('crates/dd-ext/src'));
+walk(path.resolve('crates/dd-ext-search/src'));
 walk(path.resolve('crates/dd-host/src'));
 
 const uniq = [...new Set(chars)].sort((a, b) => a - b);

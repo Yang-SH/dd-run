@@ -3,8 +3,8 @@
 //! 设计稿 §6.1 设置按钮打开的设置页内容（用户决策：**仅主题偏好**）。
 //! `Settings` 持久化到 [`dd_host::manifest::config_file`]（数据根目录下
 //! `config.json`）；文件缺失/损坏/字段未知时一律回落默认值（`System`），
-//! 不让坏配置阻断启动。JSON 手工经 `serde_json::Value` 读写——仅一个字段，
-//! 不为此引入 serde derive 依赖。
+//! 不让坏配置阻断启动。JSON 经 serde 派生读写（字段级容错见 `persist`），
+//! 未知顶层字段原样保真。
 //!
 //! 渲染层语义（在 bin 层接线）：选择变化 → 立即 `ctx.set_theme` 生效 +
 //! [`Settings::save`] 落盘（best-effort，写失败仅记日志不阻断 UI）。
@@ -18,14 +18,19 @@
 use std::collections::BTreeMap;
 
 use dd_host::manifest::config_file;
+use serde::{Deserialize, Serialize};
+
+use persist::UnknownFields;
 
 /// 设置页在页面栈中的 `page_id` 标记（`PageState::page_id` 的保留值，
 /// 不会与协议 `page_id` 冲突：协议 id 来自扩展，无此双下划线保留前缀）。
 pub const SETTINGS_PAGE_ID: &str = "__settings__";
 
+mod persist;
 mod prefs;
 mod search;
 
+pub use persist::UnknownFields as UnknownFieldsMap;
 pub use prefs::*;
 pub use search::*;
 
@@ -34,18 +39,21 @@ mod tests;
 
 /// 宿主本地设置（主题偏好 + 首屏视图 + 搜索引擎 + 窗口材质 + 热键/自启/扩展；
 /// 后续字段向后兼容追加）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     pub theme: ThemePref,
     pub open_view: OpenView,
     /// 启用的搜索引擎（面板「网络搜索」分组按此渲染；经
     /// `DD_WEBSEARCH_ENGINES` 环境变量传给 dd-ext-websearch）。
+    #[serde(deserialize_with = "persist::de_search_engines")]
     pub search_engines: Vec<SearchEngine>,
     /// 窗口材质（v4.7 D30；默认云母，材质不可用场景由渲染层回退不透明）。
     pub backdrop: Backdrop,
     /// 材质不透明度百分比（窗口材质与边框方案 P2 v2，2026-09-13：0–100 直控
     /// egui 浓淡层，`alpha = cap × pct/100`，见 `theme::panel_tint_with_opacity`；
     /// 默认 40 = 精确复现 M1 真机调定四档锚点观感；0 = 纯材质，100 = 面板最实）。
+    #[serde(deserialize_with = "persist::de_material_opacity")]
     pub material_opacity: u8,
     /// 窗口圆角偏好（P3；默认圆角 = 现状）。
     pub corner_pref: CornerPref,
@@ -55,48 +63,62 @@ pub struct Settings {
     pub esc_behavior: EscBehavior,
     /// 退格键返回（B2，2026-09-20）：搜索框为空时按 Backspace 返回上一级；
     /// 默认 false = 既有行为（Backspace 仅用于编辑输入）。
+    #[serde(deserialize_with = "persist::de_bool_false")]
     pub backspace_go_back: bool,
     /// 着色模式（T6，2026-09-20；默认系统强调色 = 既有行为）。
     pub colorization: ColorizationMode,
     /// 自定义浓淡色（RGB；默认 [`CUSTOM_TINT_DEFAULT`]）。
+    #[serde(deserialize_with = "persist::de_tint_color")]
     pub custom_tint_color: [u8; 3],
     /// 自定义着色强度（0–100，默认 100 = 该主题档满混合比）。
+    #[serde(deserialize_with = "persist::de_tint_intensity")]
     pub custom_tint_intensity: u8,
     /// 单击激活（T7，2026-09-20）：默认 **true** = 既有行为（单击行即执行）；
     /// 关闭 = 单击仅选中、双击才执行（对齐 CmdPal `SingleClickActivates`，
     /// 但默认取值与 CmdPal 相反——保持 dd-run 既有交互不变）。
+    #[serde(deserialize_with = "persist::de_bool_true")]
     pub single_click_activation: bool,
     /// 界面动效（T8，2026-09-20）：默认 **true** = 既有行为（搜索框聚焦下划线
     /// 0.12s 过渡等装饰性过渡）；关闭 = 直出终态。**不涉及 DWM 过渡**
     /// （`DWMWA_TRANSITIONS_FORCEDISABLED` 恒禁，避免弹窗闪烁）。
+    #[serde(deserialize_with = "persist::de_bool_true")]
     pub ui_animations: bool,
     /// 背景图路径（T9，2026-10-05）：`Some` = 该图即面板背景（**互斥语义**
     /// ——材质 / 着色 / 边框链路暂停生效，清除后恢复）；`None` = 无背景图
     /// （默认 = 既有行为）。trim 后空串在解析与构造处均归一为 `None`。
+    #[serde(deserialize_with = "persist::de_bg_path")]
     pub background_image_path: Option<String>,
     /// 背景图不透明度百分比（T9；0–100，默认 20 = 对齐 CmdPal
     /// `BackgroundImageOpacity`，低不透明度保证行内容可读）。
+    #[serde(deserialize_with = "persist::de_bg_opacity")]
     pub background_image_opacity: u8,
     /// 背景图适应方式（T9；默认 Fill = 等比裁剪铺满，对齐 CmdPal 档位）。
     pub background_image_fit: BgImageFit,
     /// 背景图着色强度（T9；0–100，默认 0 = 不叠色）：面板色按该比例叠加
     /// 在图上，用于压制高亮图片的干扰。
+    #[serde(deserialize_with = "persist::de_bg_tint")]
     pub background_image_tint_intensity: u8,
     /// 全局热键修饰键位掩码（M6 批次 6.3：MOD_ALT=1/CONTROL=2/SHIFT=4/WIN=8，
     /// 不含 NOREPEAT——注册时由热键线程统一补）。默认 Alt。
+    #[serde(deserialize_with = "persist::de_hotkey_mods")]
     pub hotkey_mods: u32,
     /// 全局热键主键虚拟键码（默认 VK_SPACE = 0x20）。
+    #[serde(deserialize_with = "persist::de_hotkey_vk")]
     pub hotkey_vk: u32,
     /// 开机自启（M6 批次 6.3：HKCU Run 键；默认关）。
+    #[serde(deserialize_with = "persist::de_bool_false")]
     pub autostart: bool,
     /// §5.2：启动时自动检查更新（读 GitHub Releases；默认关——便携工具隐私
     /// 优先，手动「检查更新」按钮常驻不受此开关影响）。
+    #[serde(deserialize_with = "persist::de_bool_false")]
     pub check_updates: bool,
     /// 已停用扩展的清单 id 列表（M6 批次 6.3：聚合时跳过；默认空 = 全启用）。
+    #[serde(deserialize_with = "persist::de_disabled_extensions")]
     pub disabled_extensions: Vec<String>,
     /// 面板记忆尺寸（v4.12 D37：手动拉伸后的逻辑宽高，取整存储；
     /// `None` = 从未手动拉伸，唤起用自适应基准 `APP_W/APP_H`）。
     /// 唤起时仍按光标所在屏工作区 clamp（小屏收缩），见 `app::root_panel_size`。
+    #[serde(deserialize_with = "persist::de_panel_size")]
     pub panel_size: Option<(u32, u32)>,
     /// 界面语言偏好（v4.13 D38：默认 FollowSystem；只存用户偏好——
     /// 运行时解析后的生效语言存 `PaletteApp.lang_effective`）。
@@ -107,52 +129,67 @@ pub struct Settings {
     /// （空查询首屏与关键词匹配均排除）；默认开（保持既有行为）。
     /// （「优先搜索文件」开关同日加入、同日撤销：自动进页劫持常规搜索，
     /// 用户反馈后移除——当时保留 `f ` 前缀直达；该前缀亦已于 2026-09-19 移除，现由 `Ctrl+F` 一键直达承担。）
+    #[serde(deserialize_with = "persist::de_bool_true")]
     pub search_apps: bool,
     /// 搜索 Steam 游戏（2026-10-07 新增）：关闭后根页结果不包含 Steam 游戏
     /// 条目（扩展侧 `steam` 机器标签判据；空查询首屏与关键词匹配均排除）。
     /// 默认关——Steam 游戏默认不参与常规搜索（用户需求：游戏不混入应用
     /// 搜索结果），开关打开后恢复参与。
+    #[serde(deserialize_with = "persist::de_bool_false")]
     pub search_steam_games: bool,
     /// 启动面板内联搜索文件（2026-12-03 新增）：根页输入非空查询时，停止输入
     /// 约 250ms 后在命令结果之后追加「文件」分组（最多 5 条 + 查看更多）。
     /// 默认开；扩展禁用或未信任时静默省略（Everything 不可用但内置索引可用时
     /// 仍显示，首次建索引期见 `docs/search-file.md` §1）。
+    #[serde(deserialize_with = "persist::de_bool_true")]
     pub inline_file_search: bool,
     /// 文件搜索后端（2026-12-07 新增）：`true` = 优先使用 Everything（未安装 /
     /// 未运行 / IPC 不可用时回落内置索引，保持既有行为）；`false` = 跳过
     /// Everything 探测，直接使用内置索引（桌面 / 文档 / 下载）。默认 `true`
     /// （旧配置缺字段 = 既有行为）。经 `DDRUN_DISABLE_EVERYTHING` 传给
     /// dd-ext-filesearch；改动在离开设置页（重聚合）后生效。
+    #[serde(deserialize_with = "persist::de_bool_true")]
     pub file_search_use_everything: bool,
     /// 本地索引扫描范围（2026-12-08，搜索设置 v1.4）：默认桌面 / 文档 / 下载。
     /// 经 `ext_settings_with_index_scope` 注入 sidecar 的
     /// `DD_EXT_CFG_INDEX_SCOPE`；与 Everything 开关正交（开关只决定走不走
     /// Everything，范围只在回落本地索引时生效）。
+    #[serde(
+        serialize_with = "persist::ser_index_scope",
+        deserialize_with = "persist::de_index_scope"
+    )]
     pub index_scope: IndexScope,
     /// 自定义索引根（仅 `IndexScope::Custom` 使用）：JSON 存数组，注入 sidecar
     /// 时以 `;` 连接。切到非 Custom 时**不清空**，便于切回；上限
     /// [`MAX_INDEX_ROOTS`]（解析时 clamp）。
+    #[serde(deserialize_with = "persist::de_index_roots")]
     pub index_roots: Vec<String>,
     /// warm 进程池 LRU 保活容量（N4，2026-10-03；1–16，默认 8 = 原
     /// `LRU_WARM_CAPACITY` 编译期常量值）。超出容量时最久未用的扩展被
     /// close + 回落 stub；运行时调小经 `LruWarmSet::set_capacity` 立即驱逐。
+    #[serde(deserialize_with = "persist::de_warm_capacity")]
     pub warm_capacity: u8,
     /// 自定义直达命令（N1，2026-10-04）：关键词 → URL / 本地路径。聚合期
     /// 转为宿主虚拟条目进首屏；默认空 = 无直达命令。
+    #[serde(deserialize_with = "persist::de_custom_commands")]
     pub custom_commands: Vec<CustomCommand>,
     /// N11（2026-11-22）：空查询首屏置顶键表（上限 20，clamp）——两族键：
     /// 稳定 id 族 = `usage_key(ext_id, item_id)`、apps 族 = `app:{显示名}` 片段键
     /// （apps 条目 id 随枚举漂移，N2 注记）。业务态：随 N5 导出迁移（非机器态）。
+    #[serde(deserialize_with = "persist::de_pinned_keys")]
     pub pinned_keys: Vec<String>,
     /// N20（2026-11-22）：记录搜索历史开关（默认开；关 = 停止记录 + 清空既有
     /// ——写设置即生效）。历史本体存独立 `history.json`（个人态，文件隔离
     /// 天然不随 N5 导出迁移）；本开关属用户偏好随导出。
+    #[serde(deserialize_with = "persist::de_bool_true")]
     pub record_search_history: bool,
     /// N17（2026-11-22）：命令热键绑定表（≤3 槽，上限 clamp）——机器态随 N5
     /// 导入保留本机现值（导出物含字段供参考）。
+    #[serde(deserialize_with = "persist::de_command_hotkeys")]
     pub command_hotkeys: Vec<CommandHotkey>,
     /// N18（2026-11-22）：文本片段库（一档：面板内搜 → Enter 复制；上限
     /// [`SNIPPET_CAP`]）。业务态随 N5 导出迁移；`;keyword` 全局展开维持缓办。
+    #[serde(deserialize_with = "persist::de_snippets")]
     pub snippets: Vec<Snippet>,
     /// 内置扩展用户可调配置（N2，2026-10-04）：`ext_id → (键 → 值)`。
     /// 聚合期经 `aggregator::inject_ext_settings` 注入扩展 `entry.env` 内存
@@ -160,16 +197,19 @@ pub struct Settings {
     /// 直接注入（websearch 引擎表先例）。值 v1 一律字符串（设计稿的
     /// `serde_json::Value` 草型收窄——消费者当前只需字符串，且 `Value` 无
     /// `Eq` 会破坏 `Settings` 的 derive）；BTreeMap 保证序列化确定性。
+    #[serde(deserialize_with = "persist::de_ext_settings")]
     pub ext_settings: BTreeMap<String, BTreeMap<String, String>>,
     /// C4（dd-run-改进分析.md §4.8）：`parse_json` 读到的**未知字段**原样
     /// 保留——值存该字段的 **JSON 编码文本**（`Value::to_string()`；写盘时
     /// `from_str` 还原真实类型，对象/数组/数字/布尔均保真）。读→写一轮后
     /// 未知字段不再消失（新版本字段在旧版回退场景下保真）。BTreeMap 保证
     /// 序列化顺序确定。
-    pub unknown: BTreeMap<String, String>,
+    #[serde(flatten)]
+    pub unknown: UnknownFields,
     /// C4：读到**更高** schema 版本 → 只读模式（设置页保存被拒 + 顶部黄条，
     /// 由 UI 层按 `Settings::read_only` 提示）；防止旧版保存一次抹掉新字段。
     /// 本字段不落盘（每轮 `parse_json` 重算）。
+    #[serde(skip)]
     pub read_only: bool,
 }
 
@@ -189,9 +229,10 @@ pub const HOTKEY_VK_DEFAULT: u32 = 0x20;
 pub const HOTKEY_MODS_MASK: u32 = 0b1111;
 
 /// N1（2026-10-04）：自定义直达命令的目标类型。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CustomCommandKind {
     /// URL（http/https 为主；执行时经 S-03 scheme 白名单校验）。
+    #[default]
     Url,
     /// 本地路径（含 UNC；执行走 ShellExecute「双击等价」）。
     Path,
@@ -220,7 +261,7 @@ impl CustomCommandKind {
 /// 并入条目 `tags`、`title` 生成拼音索引——输入即搜、选中即执行；无前缀
 /// 语法、不带参数（`{q}` 带参直达与已移除的 `f ` 前缀同形，判缓办——见
 /// future-features-plan §5）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CustomCommand {
     /// 显示名（首屏条目标题，生成拼音索引）。
     pub title: String,
@@ -331,7 +372,7 @@ impl Default for Settings {
             command_hotkeys: Vec::new(),
             snippets: Vec::new(),
             ext_settings: BTreeMap::new(),
-            unknown: BTreeMap::new(),
+            unknown: UnknownFields::default(),
             read_only: false,
         }
     }
@@ -386,61 +427,6 @@ pub fn hotkey_combo_label(mods: u32, vk: u32) -> String {
 }
 
 impl Settings {
-    /// 写盘时已知键的集合（C4 未知字段保真：其余顶层键进 `unknown`）。
-    fn known_keys() -> &'static [&'static str] {
-        &[
-            "schema_version",
-            "theme",
-            "open_view",
-            "search_engines",
-            "backdrop",
-            "material_opacity",
-            "corner_pref",
-            "border_mode",
-            "esc_behavior",
-            "backspace_go_back",
-            "colorization",
-            "custom_tint_color",
-            "custom_tint_intensity",
-            "single_click_activation",
-            "ui_animations",
-            "background_image_path",
-            "background_image_opacity",
-            "background_image_fit",
-            "background_image_tint_intensity",
-            "hotkey_mods",
-            "hotkey_vk",
-            "autostart",
-            "check_updates",
-            "disabled_extensions",
-            "panel_size",
-            // N21 遗留键：位置记忆已移除；仍列为已知键，避免旧配置键进入
-            // `unknown` 后被原样回写（下一次保存即自然丢弃）。
-            "panel_pos_mode",
-            "panel_last_pos",
-            "panel_last_pos_physical",
-            "lang",
-            "density",
-            "search_apps",
-            "search_steam_games",
-            "inline_file_search",
-            "file_search_use_everything",
-            "index_scope",
-            "index_roots",
-            "warm_capacity",
-            "custom_commands",
-            "pinned_keys",
-            "record_search_history",
-            "command_hotkeys",
-            "snippets",
-            "ext_settings",
-            // N5 导出物版本标记：随导出物写入、导入时由 parse_json 读走后
-            // 不再回写（写盘方是 config.json，不是备份文件）——归为已知键，
-            // 不进 unknown 保真集。
-            "exported_from",
-        ]
-    }
-
     /// 从 JSON 文本解析；空/损坏/字段未知 → 默认（防御性，永不失败）。
     ///
     /// C4（§4.8）：① 未知顶层字段原样保留进 `unknown`（JSON 编码文本，
@@ -448,435 +434,47 @@ impl Settings {
     /// `read_only = true`（防旧版保存抹掉新字段）；缺失/同值/更低 → 正常
     ///（更低 = 旧版本配置文件，逐字段读已知键即迁移）。
     pub fn parse_json(text: &str) -> Self {
-        let mut s = Self::default();
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
-            return s;
+        let mut s: Self = match serde_json::from_str(text) {
+            Ok(s) => s,
+            Err(_) => return Self::default(),
         };
-        // C4①：未知顶层字段原样保留（已知键 / 元数据键除外）。
-        if let Some(obj) = v.as_object() {
-            for (k, val) in obj {
-                if !Self::known_keys().contains(&k.as_str()) {
-                    s.unknown.insert(k.clone(), val.to_string());
-                }
-            }
-        }
         // C4②：schema 版本门禁（严格大于才只读——同值/缺失/更低都放行）。
-        if let Some(n) = v.get("schema_version").and_then(|x| x.as_u64()) {
-            if n > Self::SCHEMA_VERSION as u64 {
-                s.read_only = true;
-            }
-        }
-        if let Some(t) = v.get("theme").and_then(|t| t.as_str()) {
-            if let Some(pref) = ThemePref::parse(t) {
-                s.theme = pref;
-            }
-        }
-        if let Some(t) = v.get("open_view").and_then(|t| t.as_str()) {
-            if let Some(view) = OpenView::parse(t) {
-                s.open_view = view;
-            }
-        }
-        // 窗口材质（v4.7）：字段缺失（旧版本配置）→ 默认云母（D30）；未知值回落云母。
-        if let Some(t) = v.get("backdrop").and_then(|t| t.as_str()) {
-            if let Some(backdrop) = Backdrop::parse(t) {
-                s.backdrop = backdrop;
-            }
-        }
-        // 材质不透明度 / 窗口圆角 / 面板边框（P2–P4，2026-09-13）：字段缺失
-        // （旧版本配置）→ 默认（40 / 圆角 / 中性——40% = M1 真机调定锚点观感）；
-        // 数值越界 clamp 到 0–100；类型损坏或未知字符串回落默认（与 backdrop
-        // 同口径）。
-        s.material_opacity = v
-            .get("material_opacity")
-            .and_then(|x| x.as_u64())
-            .map(|x| x.clamp(0, 100) as u8)
-            .unwrap_or(40);
-        if let Some(t) = v.get("corner_pref").and_then(|t| t.as_str()) {
-            if let Some(pref) = CornerPref::parse(t) {
-                s.corner_pref = pref;
-            }
-        }
-        if let Some(t) = v.get("border_mode").and_then(|t| t.as_str()) {
-            if let Some(mode) = BorderMode::parse(t) {
-                s.border_mode = mode;
-            }
-        }
-        // Esc 键行为 / 退格键返回（B1/B2，2026-09-20）：字段缺失（旧版本配置）、
-        // 未知字符串或类型损坏 → 默认（返回上一级 / 关），零迁移。
-        if let Some(t) = v.get("esc_behavior").and_then(|t| t.as_str()) {
-            if let Some(b) = EscBehavior::parse(t) {
-                s.esc_behavior = b;
-            }
-        }
-        s.backspace_go_back = v
-            .get("backspace_go_back")
-            .and_then(|x| x.as_bool())
-            .unwrap_or(false);
-        // 着色模式 / 自定义色 / 强度（T6，2026-09-20）：字段缺失、未知字符串、
-        // 类型损坏或颜色数组非法 → 默认（系统强调色 / 默认蓝 / 100）。
-        if let Some(t) = v.get("colorization").and_then(|t| t.as_str()) {
-            if let Some(m) = ColorizationMode::parse(t) {
-                s.colorization = m;
-            }
-        }
-        if let Some(arr) = v.get("custom_tint_color").and_then(|x| x.as_array()) {
-            let rgb: Option<Vec<u8>> = arr
-                .iter()
-                .map(|c| c.as_u64().filter(|n| *n <= 255).map(|n| n as u8))
-                .collect();
-            if let Some(rgb) = rgb {
-                if rgb.len() == 3 {
-                    s.custom_tint_color = [rgb[0], rgb[1], rgb[2]];
+        // `schema_version` 先被 flatten 收进 `unknown`，读后由 `normalize` 剔除。
+        if let Some(encoded) = s.unknown.0.get("schema_version") {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(encoded) {
+                if let Some(n) = v.as_u64() {
+                    if n > Self::SCHEMA_VERSION as u64 {
+                        s.read_only = true;
+                    }
                 }
             }
         }
-        s.custom_tint_intensity = v
-            .get("custom_tint_intensity")
-            .and_then(|x| x.as_u64())
-            .map(|x| x.clamp(0, 100) as u8)
-            .unwrap_or(100);
-        // 单击激活 / 界面动效（T7/T8，2026-09-20）：缺失、类型损坏 → 默认 true
-        // （= 既有行为），零迁移。
-        s.single_click_activation = v
-            .get("single_click_activation")
-            .and_then(|x| x.as_bool())
-            .unwrap_or(true);
-        s.ui_animations = v
-            .get("ui_animations")
-            .and_then(|x| x.as_bool())
-            .unwrap_or(true);
-        // 背景图（T9，2026-10-05）：字段缺失（旧版本配置）→ None（零迁移）；
-        // 非字符串 / trim 后空串 → None；不透明度与着色强度越界 clamp 0–100、
-        // 类型损坏回落默认；适应方式未知字符串回落 Fill。
-        s.background_image_path = v
-            .get("background_image_path")
-            .and_then(|x| x.as_str())
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-            .map(String::from);
-        s.background_image_opacity = v
-            .get("background_image_opacity")
-            .and_then(|x| x.as_u64())
-            .map(|x| x.clamp(0, 100) as u8)
-            .unwrap_or(BG_IMAGE_OPACITY_DEFAULT);
-        if let Some(t) = v.get("background_image_fit").and_then(|t| t.as_str()) {
-            if let Some(fit) = BgImageFit::parse(t) {
-                s.background_image_fit = fit;
-            }
-        }
-        s.background_image_tint_intensity = v
-            .get("background_image_tint_intensity")
-            .and_then(|x| x.as_u64())
-            .map(|x| x.clamp(0, 100) as u8)
-            .unwrap_or(BG_IMAGE_TINT_DEFAULT);
-        // 全局热键（M6 批次 6.3）：掩码先剔除非法位；剔除后无任何修饰键或字段
-        // 缺失/类型损坏 → 回落默认 Alt + Space。
-        if let Some(m) = v.get("hotkey_mods").and_then(|m| m.as_u64()) {
-            let masked = (m as u32) & HOTKEY_MODS_MASK;
-            if masked & 0b1011 != 0 {
-                // 至少含 Ctrl/Alt/Win 之一（纯 Shift 不作为热键修饰）
-                s.hotkey_mods = masked;
-            }
-        }
-        if let Some(k) = v.get("hotkey_vk").and_then(|k| k.as_u64()) {
-            s.hotkey_vk = k as u32;
-        }
-        // 开机自启 / 停用扩展（M6 批次 6.3）
-        if let Some(b) = v.get("autostart").and_then(|b| b.as_bool()) {
-            s.autostart = b;
-        }
-        // §5.2：启动时检查更新（字段缺失/类型损坏 → 默认关，零迁移）
-        if let Some(b) = v.get("check_updates").and_then(|b| b.as_bool()) {
-            s.check_updates = b;
-        }
-        if let Some(arr) = v.get("disabled_extensions").and_then(|a| a.as_array()) {
-            s.disabled_extensions = arr
-                .iter()
-                .filter_map(|e| e.as_str().map(str::to_string))
-                .collect();
-        }
-        // 面板记忆尺寸（v4.12 D37）：[宽, 高] 逻辑点取整；字段缺失（旧版本
-        // 配置）/ 类型损坏 / 数值不合法 → None（= 从未拉伸，用自适应基准）。
-        s.panel_size = v
-            .get("panel_size")
-            .and_then(|p| p.as_array())
-            .and_then(|a| {
-                let w = a.first()?.as_u64()?;
-                let h = a.get(1)?.as_u64()?;
-                if (1..=100_000).contains(&w) && (1..=100_000).contains(&h) {
-                    Some((w as u32, h as u32))
-                } else {
-                    None
-                }
-            });
-        // 界面语言（v4.13 D38）：字段缺失（旧版本配置）/ 未知值 → 默认跟随系统。
-        if let Some(t) = v.get("lang").and_then(|t| t.as_str()) {
-            if let Some(lang) = Lang::parse(t) {
-                s.lang = lang;
-            }
-        }
-        // 列表密度（F2）：字段缺失（旧版本配置）/ 未知值 → 默认标准档。
-        if let Some(t) = v.get("density").and_then(|t| t.as_str()) {
-            if let Some(d) = ListDensity::parse(t) {
-                s.density = d;
-            }
-        }
-        // 搜索引擎：字段缺失（旧版本配置）→ 默认（仅 Google，2026-09-12 用户
-        // 决策）；字段存在 → 逐条校验，非法条目跳过（空数组 = 用户全部关闭，
-        // 尊重其意图）。
-        if let Some(val) = v.get("search_engines") {
-            if let Some(arr) = val.as_array() {
-                s.search_engines = arr
-                    .iter()
-                    .filter_map(|e| {
-                        SearchEngine::new(
-                            e.get("name").and_then(|x| x.as_str())?,
-                            e.get("template").and_then(|x| x.as_str())?,
-                        )
-                    })
-                    .collect();
-            }
-        }
-        // 搜索应用（2026-09-12）：字段缺失（旧版本配置）/ 类型损坏 → 默认开。
-        // （「优先搜索文件」已撤销：配置中的历史字段按未知字段忽略。）
-        if let Some(b) = v.get("search_apps").and_then(|b| b.as_bool()) {
-            s.search_apps = b;
-        }
-        // 搜索 Steam 游戏（2026-10-07）：字段缺失（旧版本配置）/ 类型损坏 →
-        // 默认关（Steam 游戏默认不参与搜索）。
-        if let Some(b) = v.get("search_steam_games").and_then(|b| b.as_bool()) {
-            s.search_steam_games = b;
-        }
-        // 根页内联文件搜索（2026-12-03）：字段缺失（旧版本配置）/ 类型损坏 → 默认开。
-        if let Some(b) = v.get("inline_file_search").and_then(|b| b.as_bool()) {
-            s.inline_file_search = b;
-        }
-        // 文件搜索后端（2026-12-07）：字段缺失（旧版本配置）/ 类型损坏 →
-        // 默认 true（保持既有「Everything 优先」行为）。
-        if let Some(b) = v
-            .get("file_search_use_everything")
-            .and_then(|b| b.as_bool())
-        {
-            s.file_search_use_everything = b;
-        }
-        // 索引范围（2026-12-08）：字段缺失（旧版本配置）/ 类型损坏 / 未知值 →
-        // 默认三根（行为与旧版逐位一致）；自定义根缺失 → 空，去空串后 clamp 16。
-        if let Some(scope) = v.get("index_scope").and_then(|x| x.as_str()) {
-            if let Some(scope) = IndexScope::parse(scope) {
-                s.index_scope = scope;
-            }
-        }
-        if let Some(arr) = v.get("index_roots").and_then(|x| x.as_array()) {
-            s.index_roots = arr
-                .iter()
-                .filter_map(|x| x.as_str())
-                .map(str::trim)
-                .filter(|x| !x.is_empty())
-                .take(MAX_INDEX_ROOTS)
-                .map(str::to_string)
-                .collect();
-        }
-        // warm 保活容量（N4，2026-10-03）：字段缺失（旧版本配置）/ 类型损坏 →
-        // 默认 8；数值越界 clamp 到 1–16（与 material_opacity 同口径）。
-        s.warm_capacity = v
-            .get("warm_capacity")
-            .and_then(|x| x.as_u64())
-            .map(|x| x.clamp(WARM_CAPACITY_MIN as u64, WARM_CAPACITY_MAX as u64) as u8)
-            .unwrap_or(WARM_CAPACITY_DEFAULT);
-        // 自定义直达命令（N1，2026-10-04）：字段缺失（旧版本配置）→ 默认空；
-        // 逐条经 `CustomCommand::new` 校验规范化，非法条目跳过（与搜索引擎
-        // 同口径）。
-        if let Some(arr) = v.get("custom_commands").and_then(|a| a.as_array()) {
-            s.custom_commands = arr
-                .iter()
-                .filter_map(|e| {
-                    CustomCommand::new(
-                        e.get("title").and_then(|x| x.as_str())?,
-                        e.get("keyword").and_then(|x| x.as_str())?,
-                        e.get("kind")
-                            .and_then(|x| x.as_str())
-                            .and_then(CustomCommandKind::parse)?,
-                        e.get("target").and_then(|x| x.as_str())?,
-                    )
-                })
-                .collect();
-        }
-        // N11（2026-11-22）：置顶键表——字段缺失（旧版本配置）→ 默认空；
-        // 逐条收字符串、去空串，上限 20 clamp（保留前 20，防导入膨胀）。
-        if let Some(arr) = v.get("pinned_keys").and_then(|a| a.as_array()) {
-            s.pinned_keys = arr
-                .iter()
-                .filter_map(|x| x.as_str())
-                .map(str::to_string)
-                .filter(|k| !k.is_empty())
-                .take(PINNED_KEYS_CAP)
-                .collect();
-        }
-        // N20（2026-11-22）：搜索历史开关（默认开——字段缺失回落 true）。
-        if let Some(b) = v.get("record_search_history").and_then(|b| b.as_bool()) {
-            s.record_search_history = b;
-        }
-        // N18（2026-11-22）：文本片段——字段缺失（旧版本配置）→ 默认空；
-        // 逐条经 `Snippet::new` 校验规范化，非法条目跳过；上限 200 clamp。
-        if let Some(arr) = v.get("snippets").and_then(|a| a.as_array()) {
-            s.snippets = arr
-                .iter()
-                .filter_map(|e| {
-                    Snippet::new(
-                        e.get("name").and_then(|x| x.as_str())?,
-                        e.get("keyword").and_then(|x| x.as_str())?,
-                        e.get("text").and_then(|x| x.as_str())?,
-                    )
-                })
-                .take(SNIPPET_CAP)
-                .collect();
-        }
-        // N17（2026-11-22）：命令热键绑定——字段缺失（旧版本配置）→ 默认空；
-        // 逐条校验（mods/vk 非零、keyword 非空），非法条目跳过；上限 3 clamp。
-        if let Some(arr) = v.get("command_hotkeys").and_then(|a| a.as_array()) {
-            s.command_hotkeys = arr
-                .iter()
-                .filter_map(|e| {
-                    let mods = e.get("mods").and_then(|x| x.as_u64())? as u32;
-                    let vk = e.get("vk").and_then(|x| x.as_u64())? as u32;
-                    let keyword = e.get("keyword").and_then(|x| x.as_str())?.to_string();
-                    (mods != 0 && vk != 0 && !keyword.is_empty()).then_some(CommandHotkey {
-                        mods,
-                        vk,
-                        keyword,
-                    })
-                })
-                .take(COMMAND_HOTKEY_CAP)
-                .collect();
-        }
-        // 内置扩展用户可调配置（N2，2026-10-04）：字段缺失（旧版本配置）→
-        // 默认空；逐条校验（ext_id 非空、值仅收字符串），非字符串值跳过。
-        if let Some(obj) = v.get("ext_settings").and_then(|x| x.as_object()) {
-            for (ext_id, kv) in obj {
-                if ext_id.is_empty() {
-                    continue;
-                }
-                let Some(kv_obj) = kv.as_object() else {
-                    continue;
-                };
-                let entry: BTreeMap<String, String> = kv_obj
-                    .iter()
-                    .filter_map(|(k, val)| val.as_str().map(|s| (k.clone(), s.to_string())))
-                    .collect();
-                if !entry.is_empty() {
-                    s.ext_settings.insert(ext_id.clone(), entry);
-                }
-            }
-        }
+        s.normalize();
         s
+    }
+
+    /// 解析后规范化：剔除元数据 / 已下线键（不得进入未知字段保真集或回写）。
+    fn normalize(&mut self) {
+        for key in persist::DROPPED_KEYS {
+            self.unknown.0.remove(key);
+        }
     }
 
     /// 序列化为 JSON 文本（单行，便于人查）。
     ///
     /// C4（§4.8）：先落 `schema_version` 与**未知字段**（JSON 编码文本还原
-    /// 为真实类型），再由下方已知键覆盖——未知字段在「读→写」一轮后保真，
+    /// 为真实类型），再由已知键覆盖——未知字段在「读→写」一轮后保真，
     /// 高版本配置回退旧版保存不再抹掉新字段。
     pub fn to_json_string(&self) -> String {
-        let engines: Vec<serde_json::Value> = self
-            .search_engines
-            .iter()
-            .map(|e| serde_json::json!({ "name": e.name, "template": e.template }))
-            .collect();
-        // C4：未知字段还原（编码文本 → Value；损坏即丢弃——不该发生）。
-        let mut out = serde_json::Map::new();
-        out.insert(
-            "schema_version".to_string(),
-            serde_json::json!(Self::SCHEMA_VERSION),
-        );
-        for (k, encoded) in &self.unknown {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(encoded) {
-                out.insert(k.clone(), val);
-            }
+        let mut v = serde_json::to_value(self).expect("Settings 序列化恒成功");
+        if let Some(obj) = v.as_object_mut() {
+            obj.insert(
+                "schema_version".to_string(),
+                serde_json::json!(Self::SCHEMA_VERSION),
+            );
         }
-        let known = serde_json::json!({
-            "theme": self.theme.as_str(),
-            "open_view": self.open_view.as_str(),
-            "search_engines": engines,
-            "backdrop": self.backdrop.as_str(),
-            "material_opacity": self.material_opacity,
-            "corner_pref": self.corner_pref.as_str(),
-            "border_mode": self.border_mode.as_str(),
-            "esc_behavior": self.esc_behavior.as_str(),
-            "backspace_go_back": self.backspace_go_back,
-            "colorization": self.colorization.as_str(),
-            "custom_tint_color": self.custom_tint_color,
-            "custom_tint_intensity": self.custom_tint_intensity,
-            "single_click_activation": self.single_click_activation,
-            "ui_animations": self.ui_animations,
-            "background_image_path": self.background_image_path,
-            "background_image_opacity": self.background_image_opacity,
-            "background_image_fit": self.background_image_fit.as_str(),
-            "background_image_tint_intensity": self.background_image_tint_intensity,
-            "hotkey_mods": self.hotkey_mods,
-            "hotkey_vk": self.hotkey_vk,
-            "autostart": self.autostart,
-            "check_updates": self.check_updates,
-            "disabled_extensions": self.disabled_extensions,
-            "panel_size": match self.panel_size {
-                Some((w, h)) => serde_json::json!([w, h]),
-                None => serde_json::Value::Null,
-            },
-            "lang": self.lang.as_str(),
-            "density": self.density.as_str(),
-            "search_apps": self.search_apps,
-            "search_steam_games": self.search_steam_games,
-            "inline_file_search": self.inline_file_search,
-            "file_search_use_everything": self.file_search_use_everything,
-            "index_scope": self.index_scope.as_str(),
-            "index_roots": self.index_roots,
-            "warm_capacity": self.warm_capacity,
-            "custom_commands": self
-                .custom_commands
-                .iter()
-                .map(|c| {
-                    serde_json::json!({
-                        "title": c.title,
-                        "keyword": c.keyword,
-                        "kind": c.kind.as_str(),
-                        "target": c.target,
-                    })
-                })
-                .collect::<Vec<_>>(),
-            "pinned_keys": self.pinned_keys,
-            "record_search_history": self.record_search_history,
-            "command_hotkeys": self
-                .command_hotkeys
-                .iter()
-                .map(|h| {
-                    serde_json::json!({
-                        "mods": h.mods,
-                        "vk": h.vk,
-                        "keyword": h.keyword,
-                    })
-                })
-                .collect::<Vec<_>>(),
-            "snippets": self
-                .snippets
-                .iter()
-                .map(|sn| {
-                    serde_json::json!({
-                        "name": sn.name,
-                        "keyword": sn.keyword,
-                        "text": sn.text,
-                    })
-                })
-                .collect::<Vec<_>>(),
-            "ext_settings": self.ext_settings,
-        });
-        // 已知键覆盖同名未知键（正常不相交；防御键集漂移）
-        if let Some(known_obj) = known.as_object() {
-            for (k, v) in known_obj {
-                out.insert(k.clone(), v.clone());
-            }
-        }
-        serde_json::Value::Object(out).to_string()
+        v.to_string()
     }
-
     /// 引擎表 → `DD_WEBSEARCH_ENGINES` 环境变量值（紧凑 JSON 数组）。
     ///
     /// 配置通道 = 进程环境（manifest `entry.env` 既有机制）——协议 v1.0 冻结，
@@ -1098,7 +696,7 @@ impl Settings {
 /// N17（2026-11-22）：命令热键绑定（第二热键基建，≤3 槽）——全局组合键直接
 /// 触发对应**自定义命令**（复用 N1 执行体 `run_custom_command`，S-03 白名单
 /// 天然生效；面板隐藏态亦生效）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CommandHotkey {
     /// 修饰键掩码（settings 位约定：ALT=1/CONTROL=2/SHIFT=4/WIN=8）。
     pub mods: u32,
@@ -1114,7 +712,7 @@ pub const COMMAND_HOTKEY_CAP: usize = 3;
 /// N18（2026-11-22）：文本片段（一档：面板内搜片段 → Enter 复制）。
 /// `;keyword` 全局展开**不做**（缓办边界 §3.2——输入伪造面）；占位符 / 批量
 /// 导入不做（方案 §4.13 边界）。业务态随 N5 导出迁移。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Snippet {
     /// 显示名（首屏条目标题，生成拼音索引）。
     pub name: String,
@@ -1249,35 +847,12 @@ impl Settings {
     }
 }
 
-/// 原子写盘（R-02）：同目录写 `.tmp` 临时文件后 `rename` 覆盖目标。
-///
-/// 写盘中途崩溃/断电只丢 `.tmp`，目标文件要么保持完整旧内容、要么已整体
-/// 换成完整新内容。`std::fs::rename` 在 Windows 走
-/// `MoveFileExW(MOVEFILE_REPLACE_EXISTING)`，可直接覆盖既有目标。失败时尽力
-/// 删除 `.tmp` 残留。刻意不做 fsync：调用方（`persist_panel_size` 每次隐藏
-/// 面板都写盘）优先低延迟，崩溃窗口从「整个写入时长」缩到「一次 rename」。
-/// 与 `dd-host` 的同款助手各落一份（方案 R-02 口径：两 crate 各一）。
-/// `pub(crate)`（§5.1）：`usage::Usage::save` 复用同一原子写语义。
-pub(crate) fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    atomic_write_with(path, bytes, atomic_writer)
-}
-
-/// 加固①（2026-11-22）：durable 变体——tmp 落盘后 `sync_all` 再 rename
-///（FlushFileBuffers 语义由 [`std::fs::File::sync_all`] 承载）。仅显式保存链
-/// 使用（save / save_to / save_backup_to——低频且恰是 B-2 异常最可疑窗口）；
-/// 高频路径保持 [`atomic_write`] 快速分层，与上方「刻意不做 fsync」注释的
-/// 设计意图不冲突（按频率分层）。
-pub(crate) fn atomic_write_durable(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    atomic_write_with(path, bytes, durable_writer)
-}
-
-/// 生产 durable 写入器：显式句柄写入 + `sync_all`（确保落盘后再 rename）。
-fn durable_writer(tmp: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let mut f = std::fs::File::create(tmp)?;
-    f.write_all(bytes)?;
-    f.sync_all()
-}
+#[cfg(test)]
+pub(crate) use dd_host::atomic_write_with;
+/// R-02 原子写盘（快速 / durable 两档 + 可注入形态）统一由 `dd_host` 提供，本模块再导出
+/// 以保持 `crate::settings::atomic_write*` 既有调用口径（`save` / `save_to` / `save_backup_to` /
+/// `usage::Usage::save` / `query_history` 及单测）。
+pub(crate) use dd_host::{atomic_write, atomic_write_durable};
 
 /// 加固①：滚动备份环文件名（config.json 同目录；上限 3）。
 const BACKUP_RING: [&str; 3] = [
@@ -1331,41 +906,4 @@ pub(crate) fn rotate_settings_backup(
     let _ = std::fs::rename(bak2, bak3);
     let _ = std::fs::rename(bak1, bak2);
     atomic_write(bak1, old_config_text.as_bytes()).is_ok()
-}
-
-/// 生产写入器：整文件写入（`std::fs::write`）。
-fn atomic_writer(tmp: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    std::fs::write(tmp, bytes)
-}
-
-/// [`atomic_write`] 的可注入形态（A4）：`writer` 负责把 `bytes` 落到传入的
-/// `.tmp` 路径。测试传恒 `Err` 的桩注入写盘失败——不再依赖 OS 权限语义，
-/// 注入分支（`share_mode` / `chmod`）已删，root/非 root 行为一致。
-fn atomic_write_with(
-    path: &std::path::Path,
-    bytes: &[u8],
-    writer: impl Fn(&std::path::Path, &[u8]) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut tmp_name = path
-        .file_name()
-        .map(std::ffi::OsStr::to_os_string)
-        .unwrap_or_default();
-    tmp_name.push(".tmp");
-    let tmp = path.with_file_name(tmp_name);
-    match writer(&tmp, bytes) {
-        Ok(()) => match std::fs::rename(&tmp, path) {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                let _ = std::fs::remove_file(&tmp);
-                Err(e)
-            }
-        },
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            Err(e)
-        }
-    }
 }

@@ -20,7 +20,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender};
 
 #[cfg(not(test))]
 use dd_ext::shell_icon::{cache_dir, file_type_icon_png, FILE_ICON_CACHE_SUB};
@@ -95,18 +95,12 @@ impl RecentIconResolver {
     /// 启动工作线程并装配解析器；线程创建失败 → `tx = None`（`icon_for` 对
     /// 每个键记负缓存后回落占位）。
     fn spawn(cache_sub_dir: Option<PathBuf>, extract: Extractor) -> Self {
-        let (job_tx, job_rx) = mpsc::channel::<Job>();
-        let (out_tx, out_rx) = mpsc::channel::<Outcome>();
-        let tx = match std::thread::Builder::new()
-            .name("dd-recent-icon".into())
-            .spawn(move || run_worker_loop(job_rx, out_tx, extract))
-        {
-            Ok(_handle) => Some(job_tx),
-            Err(e) => {
-                log::error!("[dd-gui] 最近文件图标工作线程创建失败：{e} —— 最近文件图标回落占位");
-                None
-            }
-        };
+        let (tx, out_rx) = crate::app::worker::spawn_named(
+            "dd-recent-icon",
+            "最近文件图标",
+            " —— 最近文件图标回落占位",
+            move |job_rx, out_tx| run_worker_loop(job_rx, out_tx, extract),
+        );
         Self {
             cache: HashMap::new(),
             inflight: HashSet::new(),
@@ -199,18 +193,14 @@ fn run_worker_loop(
     out_tx: Sender<Outcome>,
     extract: impl Fn(&str, &Path) -> Option<PathBuf>,
 ) {
-    for job in rx.iter() {
+    crate::app::worker::run_worker_loop(rx, out_tx, move |job| {
         let png = extract(&job.key, Path::new(&job.path));
-        let outcome = Outcome {
+        Outcome {
             key: job.key,
             path: job.path,
             png,
-        };
-        // UI 端已关闭（进程退出中）时丢弃结果即可，不算错误。
-        if out_tx.send(outcome).is_err() {
-            break;
         }
-    }
+    });
 }
 
 impl PaletteApp {
@@ -236,6 +226,7 @@ impl PaletteApp {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 

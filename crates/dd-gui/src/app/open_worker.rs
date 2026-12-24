@@ -18,7 +18,7 @@
 //! 线程创建失败对齐 R-05 降级口径：`log::error!` 后发送端为 `None`，调用方直接
 //! 提示失败（最近文件/自定义直达不收起面板），不阻塞、不静默。
 
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender};
 
 /// 一条宿主打开的语义任务（入参在入队前已完成校验/分类；工作线程只执行）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,18 +110,9 @@ pub(crate) fn spawn() -> (Option<Sender<OpenRequest>>, Receiver<OpenOutcome>) {
 fn spawn_with(
     run: impl Fn(&OpenTask) -> Result<(), String> + Send + 'static,
 ) -> (Option<Sender<OpenRequest>>, Receiver<OpenOutcome>) {
-    let (req_tx, req_rx) = mpsc::channel::<OpenRequest>();
-    let (out_tx, out_rx) = mpsc::channel::<OpenOutcome>();
-    match std::thread::Builder::new()
-        .name("dd-open".into())
-        .spawn(move || run_worker_loop(req_rx, out_tx, run))
-    {
-        Ok(_handle) => (Some(req_tx), out_rx),
-        Err(e) => {
-            log::error!("[dd-gui] 打开工作线程创建失败：{e}");
-            (None, out_rx)
-        }
-    }
+    crate::app::worker::spawn_named("dd-open", "打开", "", move |req_rx, out_tx| {
+        run_worker_loop(req_rx, out_tx, run)
+    })
 }
 
 /// 工作线程主循环（执行函数可注入，单测用假实现）：逐条消费请求、执行、把
@@ -131,17 +122,13 @@ pub(crate) fn run_worker_loop(
     out_tx: Sender<OpenOutcome>,
     run: impl Fn(&OpenTask) -> Result<(), String>,
 ) {
-    for req in rx.iter() {
+    crate::app::worker::run_worker_loop(rx, out_tx, move |req| {
         let result = run(&req.0);
-        let outcome = OpenOutcome {
+        OpenOutcome {
             task: req.0,
             result,
-        };
-        // UI 端已关闭（进程退出中）时丢弃结果即可，不算错误
-        if out_tx.send(outcome).is_err() {
-            break;
         }
-    }
+    });
 }
 
 #[cfg(test)]

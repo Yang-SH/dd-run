@@ -9,7 +9,7 @@ pub(crate) use crate::app::ctx_menu::ctx_entry_count;
 pub(crate) use crate::app::PaletteApp;
 pub(crate) use crate::navigation::PageState;
 pub(crate) use crate::theme;
-pub(crate) use crate::ui::settings_view::SettingsCategory;
+pub(crate) use crate::ui::settings_view::{SettingsAction, SettingsCategory};
 pub(crate) use dd_host::trust::{Decision, TrustLedger};
 pub(crate) use eframe::egui;
 pub(crate) use std::sync::mpsc;
@@ -18,6 +18,10 @@ pub(crate) use std::time::Instant;
 mod hotkey_capture;
 mod page_keys;
 mod settings_actions;
+
+pub(crate) use settings_actions::{
+    blocklist_fragments_of, open_settings_in, refresh_extension_trust_in_pool,
+};
 
 #[cfg(test)]
 mod tests {
@@ -225,7 +229,7 @@ mod tests {
             }));
         });
         app.handle_keys(&ctx);
-        assert!(app.ime_composing, "非空 Preedit 应置组词态");
+        assert!(app.view.ime_composing, "非空 Preedit 应置组词态");
 
         // 帧 2：组词中按 Ctrl+1 —— 本帧没有 Ime 事件（这正是旧判定的盲区）。
         ctx.input_mut(|i| i.events.clear());
@@ -244,7 +248,7 @@ mod tests {
                 .push(egui::Event::Ime(egui::ImeEvent::Commit("你好".to_string())));
         });
         app.handle_keys(&ctx);
-        assert!(!app.ime_composing, "Commit 应结束组词态");
+        assert!(!app.view.ime_composing, "Commit 应结束组词态");
 
         // 帧 4：组词结束后 Ctrl+1 恢复正常激活（负例锚，防守卫永远为真）。
         ctx.input_mut(|i| i.events.clear());

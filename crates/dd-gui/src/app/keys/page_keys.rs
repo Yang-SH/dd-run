@@ -4,23 +4,116 @@
 //! 本文件承载：键盘导航分发（handle_keys / capture_vk）与查询清理（clear_current_query）。
 
 use super::*;
+/// 1-D：handle_keys 的按键采集结果（与采集顺序一致）。
+#[derive(Clone, Copy, Default)]
+struct KeyPresses {
+    esc: bool,
+    down: bool,
+    up: bool,
+    enter: bool,
+    tab: bool,
+    shift_tab: bool,
+    home: bool,
+    end: bool,
+    page_up: bool,
+    page_down: bool,
+    ctrl_comma: bool,
+    ctrl_f: bool,
+    shift_f10: bool,
+    ctrl_enter: bool,
+    ctrl_digit: Option<u8>,
+    ime_composing: bool,
+    settings_focus: bool,
+}
+
+/// 主键消费：Esc / ↑↓ / Enter / Tab / Shift+Tab（设置页焦点让位）。
+fn consume_primary_keys(ctx: &egui::Context, settings_focus: bool) -> KeyPresses {
+    // ⚠️ Backspace **不在此处消费**（2026-09-23 修复）：见 `handle_escape_backspace_settings`。
+    let (esc, down, up, enter, tab, shift_tab) = ctx.input_mut(|i| {
+        (
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
+            !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+            !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+            !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+            !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::Tab),
+            !settings_focus && i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab),
+        )
+    });
+    KeyPresses {
+        esc,
+        down,
+        up,
+        enter,
+        tab,
+        shift_tab,
+        ..Default::default()
+    }
+}
+
+/// 其余键消费：Ctrl+, / Ctrl+F / Shift+F10 / Home·End·PgUp·PgDn / Ctrl+Enter / Ctrl+1..9。
+fn consume_extra_keys(
+    ctx: &egui::Context,
+    settings_focus: bool,
+    ime_composing: bool,
+    keys: &mut KeyPresses,
+) {
+    // 批次 4.0：Ctrl+, 打开设置；Ctrl+F 一键进入文件搜索页；Shift+F10 右键菜单。
+    keys.ctrl_comma = ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Comma));
+    keys.ctrl_f = ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::F));
+    keys.shift_f10 = ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10));
+    let (home, end, page_up, page_down) = ctx.input_mut(|i| {
+        (
+            !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::Home),
+            !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::End),
+            !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp),
+            !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown),
+        )
+    });
+    keys.home = home;
+    keys.end = end;
+    keys.page_up = page_up;
+    keys.page_down = page_down;
+    keys.ctrl_enter = !settings_focus
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Enter));
+    keys.ctrl_digit = (!ime_composing && !settings_focus)
+        .then(|| {
+            ctx.input_mut(|i| {
+                const DIGITS: [(egui::Key, u8); 9] = [
+                    (egui::Key::Num1, 1),
+                    (egui::Key::Num2, 2),
+                    (egui::Key::Num3, 3),
+                    (egui::Key::Num4, 4),
+                    (egui::Key::Num5, 5),
+                    (egui::Key::Num6, 6),
+                    (egui::Key::Num7, 7),
+                    (egui::Key::Num8, 8),
+                    (egui::Key::Num9, 9),
+                ];
+                for (key, n) in DIGITS {
+                    if i.consume_key(egui::Modifiers::CTRL, key) {
+                        return Some(n);
+                    }
+                }
+                None
+            })
+        })
+        .flatten();
+}
 
 impl PaletteApp {
     // ── 键盘 ─────────────────────────────────────────────────
     /// 应用层拦截导航键（`consume_key` 移除事件，FilterBox 的 TextEdit 收不到
     /// → 输入光标不动）。设计文档 §4.3：`↑/↓` **或** `Tab/Shift+Tab` 移动、
     /// `Enter` 执行、`Esc` 关闭或返回上一级。
+    ///
+    /// 1-D（2026-12-22）：按「浮层优先 → Esc/退格/设置 → 列表键」拆子函数，
+    /// 按键消费顺序与原实现逐项一致。
     pub(crate) fn handle_keys(&mut self, ctx: &egui::Context) {
         // M6 批次 6.3：热键捕获模式优先拦截全部按键（Esc 取消；组合键生效）。
         if self.hotkeys.hotkey_capturing {
             self.handle_hotkey_capture(ctx);
             return;
         }
-        // ⚠️ Backspace **不在此处消费**（2026-09-23 修复）：它默认是文本编辑键
-        // （FilterBox 的 TextEdit 删字）。仅当下方「退格返回」分支确认要返回时才
-        // `consume_key`，其余情况一律留给输入框。此前在此无条件消费 Backspace，
-        // 导致默认关（`backspace_go_back=false`）时输入框也收不到退格——
-        // 文件搜索页无法删除已输入内容（B2 回归）。
         // A-4（X-3）：设置页把导航键让给 egui 焦点系统——Tab/Shift+Tab 焦点
         // 遍历、↑↓/Home/End/PgUp/PgDn 与 Space/Enter 由控件接管；Root 与嵌套
         // 页路径完全不变。条件只读状态，可在消费前求值。
@@ -28,24 +121,36 @@ impl PaletteApp {
             && self.overlay.confirm.is_none()
             && !self.hotkeys.hotkey_capturing
             && self.overlay.ctx_menu.is_none();
-        let (esc, down, up, enter, tab, shift_tab) = ctx.input_mut(|i| {
-            (
-                i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
-                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
-                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::Tab),
-                !settings_focus && i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab),
-            )
-        });
-        // R-22（2026-09-30）+ P2-4/N14（2026-12-13）：IME 组词期守卫，两套口径合并。
-        // ①「组词中回车 = 上屏」：Commit 与 Enter 常**同帧到达**，本帧收到过组词系
-        //   事件（Preedit / Commit）就跳过一次激活——该 Enter 已被上方消费（吞掉），
-        //   文本经 Commit 事件入框；下一帧恢复。IME 开启但非组词（英文直输）无事件。
-        // ②「组词中 Ctrl+数字」：这类帧里**没有任何 Ime 事件**，单帧判定会漏防——
-        //   2026-12-13 真机实测（微软拼音组词中按 Ctrl+1）会直接执行第一行并弹
-        //   计算错误 toast。故组词态改为**跨帧状态**：Preedit（非空）置真，
-        //   Commit / 空 Preedit（IME 已收起）置假。
+        // 主键（Esc/↑↓/Enter/Tab）先消费，随后读 IME 事件，再消费 Ctrl/Home 等。
+        let mut keys = consume_primary_keys(ctx, settings_focus);
+        keys.settings_focus = settings_focus;
+        keys.ime_composing = self.update_ime_composing(ctx);
+        keys.enter = keys.enter && !keys.ime_composing;
+        consume_extra_keys(ctx, settings_focus, keys.ime_composing, &mut keys);
+
+        // 确认对话框活跃时：Enter=确认、Esc=取消，其余键不穿透到列表。
+        if self.handle_confirm_overlay_keys(ctx, &keys) {
+            return;
+        }
+        // 右键菜单打开时：键盘上下文移交菜单（10B.1 键盘行）——↑↓ 移动焦点、
+        // Enter 激活、Esc 关闭并回到列表；Tab/Ctrl+, 一并吞掉不穿透（D19 冻结）。
+        if self.handle_ctx_menu_keys(ctx, &keys) {
+            return;
+        }
+        // v4.4（D19）：Shift+F10 = 对选中行打开菜单。行矩形只在绘制期可得，
+        // 这里仅置旗标，`draw_list` 绘制选中行后消费落位（锚定行底边左缘）。
+        if keys.shift_f10 && !settings_focus {
+            self.overlay.want_ctx_menu_for_selected = true;
+            ctx.request_repaint();
+        }
+        if self.handle_escape_backspace_settings(ctx, &keys) {
+            return;
+        }
+        self.handle_list_keys(ctx, &keys);
+    }
+
+    /// R-22 + P2-4/N14：IME 组词期守卫（跨帧状态），返回本帧是否处于组词期。
+    fn update_ime_composing(&mut self, ctx: &egui::Context) -> bool {
         let (ime_event_frame, preedit_active, compose_ended) = ctx.input(|i| {
             let mut event_frame = false;
             let mut preedit_active = false;
@@ -69,129 +174,72 @@ impl PaletteApp {
             (event_frame, preedit_active, ended)
         });
         if compose_ended {
-            self.ime_composing = false;
+            self.view.ime_composing = false;
         } else if preedit_active {
-            self.ime_composing = true;
+            self.view.ime_composing = true;
         }
-        let ime_composing = self.ime_composing || ime_event_frame;
-        let enter = enter && !ime_composing;
-        // 批次 4.0：Ctrl+, 打开设置（§6.1 快捷键；设置入口的键盘可达手段
-        // ——Tab 保持列表导航语义不变，见 implementation.md 批次 4.0 决策）。
-        // 在确认对话框分支之后处理：对话框活跃时该键被吞掉不穿透。
-        let ctrl_comma = ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Comma));
-        // v0.1.4（2026-09-19）：`Ctrl+F` 一键进入文件搜索页（方案
-        // `docs/search-file-ctrl-f-icons-plan.md` §3）。键位冲突已取证：`Ctrl+F`
-        // 此前全仓（含 egui 0.36 输入框内建绑定）无占用——面板内键位仅
-        // Esc / ↑↓ / Tab / Shift+Tab / Enter / `Ctrl+,` / Shift+F10（§2.2）。
-        // 与 `Ctrl+,` 同层：确认对话框 / 右键菜单分支已先行 return，按键不穿透。
-        let ctrl_f = ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::F));
-        // v4.4（D19）：Shift+F10 对选中行打开右键菜单（egui 0.36 键表无 Menu
-        // 键，Shift+F10 为 Windows 菜单键的等价惯例——偏离记档：Menu 键不可达）。
-        let shift_f10 = ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10));
-        // F7（2026-10-10）：Home/End/PgUp/PgDn 列表导航（长列表便利性，对齐
-        // CmdPal / PowerToys Run）。与 ↑↓ 同层消费（NONE 修饰）。取舍声明：
-        // 搜索框聚焦时 Home/End 被列表消费（handle_keys 先于 TextEdit 处理
-        // 输入）——单行输入框内光标跳行首/行尾让位列表导航，与 CmdPal 行为
-        // 一致；未来若需保留编辑光标语义可改 Ctrl+Home/End，本轮不做。
-        // A-4（X-3）：设置页同样让出 Home/End/PgUp/PgDn（焦点内导航）。
-        let (home, end, page_up, page_down) = ctx.input_mut(|i| {
-            (
-                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::Home),
-                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::End),
-                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp),
-                !settings_focus && i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown),
-            )
-        });
-        // N14（2026-11-21）：`Ctrl+1..9` 直开可见列表第 N 行 + `Ctrl+Enter`
-        // 定位/复制。与 Enter 同层消费（确认对话框 / 右键菜单分支已先行
-        // return，按键不穿透）；数字守卫复用 R-22 IME 组词口径（组词期
-        // Ctrl+数字 不误触——数字上屏是 IME 常态）。键位冲突已取证：page_keys
-        // 既有消费清单（Escape/↑↓/Enter/Tab/Shift+Tab/Ctrl+,/Ctrl+F/
-        // Shift+F10/Home/End/PgUp/PgDn/Backspace）无 Ctrl+数字与 Ctrl+Enter。
-        let ctrl_enter = !settings_focus
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Enter));
-        let ctrl_digit: Option<u8> = (!ime_composing && !settings_focus)
-            .then(|| {
-                ctx.input_mut(|i| {
-                    const DIGITS: [(egui::Key, u8); 9] = [
-                        (egui::Key::Num1, 1),
-                        (egui::Key::Num2, 2),
-                        (egui::Key::Num3, 3),
-                        (egui::Key::Num4, 4),
-                        (egui::Key::Num5, 5),
-                        (egui::Key::Num6, 6),
-                        (egui::Key::Num7, 7),
-                        (egui::Key::Num8, 8),
-                        (egui::Key::Num9, 9),
-                    ];
-                    for (key, n) in DIGITS {
-                        if i.consume_key(egui::Modifiers::CTRL, key) {
-                            return Some(n);
-                        }
-                    }
-                    None
-                })
-            })
-            .flatten();
+        self.view.ime_composing || ime_event_frame
+    }
 
-        // 确认对话框活跃时：Enter=确认、Esc=取消，其余键不穿透到列表。
+    /// 确认对话框活跃时：Enter=确认、Esc=取消，其余键不穿透到列表。
+    fn handle_confirm_overlay_keys(&mut self, ctx: &egui::Context, keys: &KeyPresses) -> bool {
+        if self.overlay.confirm.is_none() {
+            return false;
+        }
         // A-6/A-05：无论取消还是确认，关闭后都归还打开前的焦点。
         // 2026-12-06 修正：Enter 尊重对话框内的焦点位置——Tab 把焦点移到「取消」
-        // 之后按 Enter 必须取消。此前这里一律确认，导致「Tab→Enter」在意图取消
-        // 时执行危险命令（键盘陷阱）。
-        if self.overlay.confirm.is_some() {
-            let cancel_focused = ctx.memory(|m| confirm_enter_cancels(m.focused()));
-            if esc || (enter && cancel_focused) {
-                // F-04：关框留一份淡出快照（取消没有动作可执行，取消即终态）。
-                let focus_return = self.overlay.confirm.as_ref().and_then(|d| d.focus_return);
-                self.begin_confirm_exit();
-                crate::ui::confirm::restore_focus(ctx, focus_return);
-            } else if enter {
-                // F-04：确认动作在这一帧就执行完，快照只负责把「已关闭」画完。
-                let dialog = self.overlay.confirm.take().expect("对话框存在");
+        // 之后按 Enter 必须取消。
+        let cancel_focused = ctx.memory(|m| confirm_enter_cancels(m.focused()));
+        if keys.esc || (keys.enter && cancel_focused) {
+            // F-04：关框留一份淡出快照（取消没有动作可执行，取消即终态）。
+            let focus_return = self.overlay.confirm.as_ref().and_then(|d| d.focus_return);
+            crate::ui::confirm::begin_confirm_exit(&mut self.overlay);
+            crate::ui::confirm::restore_focus(ctx, focus_return);
+        } else if keys.enter {
+            // F-04：确认动作在这一帧就执行完，快照只负责把「已关闭」画完。
+            if let Some(dialog) = self.overlay.confirm.take() {
                 self.overlay.confirm_exit =
                     Some(crate::app::toast_state::ConfirmExit::new(&dialog));
                 let params = dialog.pending.confirmed_params();
                 self.dispatch_invoke(ctx, &dialog.ext_id, params);
                 crate::ui::confirm::restore_focus(ctx, dialog.focus_return);
             }
-            return;
         }
+        true
+    }
 
-        // 右键菜单打开时：键盘上下文移交菜单（10B.1 键盘行）——↑↓ 移动焦点、
-        // Enter 激活、Esc 关闭并回到列表；Tab/Ctrl+, 一并吞掉不穿透（D19 冻结）。
-        if self.overlay.ctx_menu.is_some() {
-            if esc {
-                self.close_ctx_menu_with_exit();
-            } else if enter {
-                self.activate_ctx_menu(ctx);
-            } else if down || tab {
-                let n = ctx_entry_count(self.overlay.ctx_menu.as_ref());
+    /// 右键菜单打开时：↑↓/Tab 移动焦点、Enter 激活、Esc 关闭并回到列表。
+    fn handle_ctx_menu_keys(&mut self, ctx: &egui::Context, keys: &KeyPresses) -> bool {
+        if self.overlay.ctx_menu.is_none() {
+            return false;
+        }
+        if keys.esc {
+            self.overlay.close_ctx_menu_with_exit();
+        } else if keys.enter {
+            self.activate_ctx_menu(ctx);
+        } else if keys.down || keys.tab {
+            let n = ctx_entry_count(self.overlay.ctx_menu.as_ref());
+            if let Some(state) = self.overlay.ctx_menu.as_mut() {
                 if n > 0 {
-                    let state = self.overlay.ctx_menu.as_mut().expect("菜单存在");
                     state.focus = (state.focus + 1) % n;
                 }
-            } else if up || shift_tab {
-                let n = ctx_entry_count(self.overlay.ctx_menu.as_ref());
+            }
+        } else if keys.up || keys.shift_tab {
+            let n = ctx_entry_count(self.overlay.ctx_menu.as_ref());
+            if let Some(state) = self.overlay.ctx_menu.as_mut() {
                 if n > 0 {
-                    let state = self.overlay.ctx_menu.as_mut().expect("菜单存在");
                     state.focus = (state.focus + n - 1) % n;
                 }
             }
-            return;
         }
+        true
+    }
 
-        // v4.4（D19）：Shift+F10 = 对选中行打开菜单。行矩形只在绘制期可得，
-        // 这里仅置旗标，`draw_list` 绘制选中行后消费落位（锚定行底边左缘）。
-        if shift_f10 && !settings_focus {
-            self.overlay.want_ctx_menu_for_selected = true;
-            ctx.request_repaint();
-        }
-
-        if esc {
+    /// Esc 三档 / 退格返回 / 设置页焦点让位；命中并处理返回 true。
+    fn handle_escape_backspace_settings(&mut self, ctx: &egui::Context, keys: &KeyPresses) -> bool {
+        if keys.esc {
             // B1（2026-09-20）：Esc 行为三档（设置 `esc_behavior`），默认档 =
-            // 既有行为（非 Root 返回并聚焦回落后页面、Root 隐藏）。决策为纯函数，
-            // 副作用在此执行。
+            // 既有行为（非 Root 返回并聚焦回落后页面、Root 隐藏）。
             let is_root = self.view.stack.current().page_id.is_none();
             let query_empty = self.view.stack.current().list.query().is_empty();
             match self
@@ -208,74 +256,77 @@ impl PaletteApp {
                 }
                 crate::settings::EscAction::Hide => self.hide(ctx),
             }
-            return;
+            return true;
         }
         // B2（2026-09-20）：退格键返回（默认关）。仅在「开关开 + 嵌套页 + 搜索框为空」
         // 时**消费 Backspace** 并返回；其余情况一律不消费——退格留给输入框删字。
-        // 修复（2026-09-23）：消费动作必须收敛在此判定内（而非函数开头无条件消费），
-        // 否则默认关时输入框收不到退格，无法删除已输入内容。
         if self.draft.settings.backspace_go_back {
             let is_root = self.view.stack.current().page_id.is_none();
             let query_empty = self.view.stack.current().list.query().is_empty();
             // A-4：设置页焦点可能落在文本框中——Backspace 归输入框删除，
             // 不触发「退格返回」。
-            let go_back = !settings_focus
+            let go_back = !keys.settings_focus
                 && !is_root
                 && query_empty
                 && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace));
             if go_back {
                 self.go_back_focused();
-                return;
+                return true;
             }
         }
         // A-4（X-3）：设置页在确认框/右键菜单/热键捕获/Esc 分支之后直接返回，
         // 不再落入列表 move_* / confirm_selected；Esc、Ctrl+,、Ctrl+F 语义不变。
-        if settings_focus {
-            if ctrl_comma {
+        if keys.settings_focus {
+            if keys.ctrl_comma {
                 self.open_settings(); // 已在设置页 → 幂等
             }
-            if ctrl_f {
+            if keys.ctrl_f {
                 self.open_file_search_from_panel();
             }
-            return;
+            return true;
         }
+        false
+    }
+
+    /// 根页 / 嵌套页的列表导航、激活、历史回填与文件页目录浏览键。
+    fn handle_list_keys(&mut self, ctx: &egui::Context, keys: &KeyPresses) {
         // A-4：文本输入（搜索框键入）时隐藏列表键盘焦点环。
         let typed = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_))));
         if typed {
             self.window.keyboard_nav_visible = false;
         }
-        if down || tab {
+        if keys.down || keys.tab {
             self.view.stack.current_mut().list.move_down();
             self.window.scroll_follow = true; // 键盘选中：恢复滚动跟随
             self.window.keyboard_nav_visible = true;
         }
-        if up || shift_tab {
+        if keys.up || keys.shift_tab {
             self.view.stack.current_mut().list.move_up();
             self.window.scroll_follow = true;
             self.window.keyboard_nav_visible = true;
         }
         // F7：Home/End/PgUp/PgDn 与 ↑↓ 同分支分发（scroll_follow 同步置位）
-        if home {
+        if keys.home {
             self.view.stack.current_mut().list.move_home();
             self.window.scroll_follow = true;
             self.window.keyboard_nav_visible = true;
         }
-        if end {
+        if keys.end {
             self.view.stack.current_mut().list.move_end();
             self.window.scroll_follow = true;
             self.window.keyboard_nav_visible = true;
         }
-        if page_down {
+        if keys.page_down {
             self.view.stack.current_mut().list.move_page_down();
             self.window.scroll_follow = true;
             self.window.keyboard_nav_visible = true;
         }
-        if page_up {
+        if keys.page_up {
             self.view.stack.current_mut().list.move_page_up();
             self.window.scroll_follow = true;
             self.window.keyboard_nav_visible = true;
         }
-        if enter {
+        if keys.enter {
             // N12（2026-11-22）：文件搜索页目录行 Enter = 进入目录浏览（先于
             // invoke 分派拦截；文件行 Enter 打开不变，「打开目录」保留于右键
             // reveal——search-file.md v3.14 权威口径）。
@@ -286,11 +337,11 @@ impl PaletteApp {
             }
         }
         // N14：Ctrl+Enter = 选中项定位/复制（右键同款动作的键盘可达路径）。
-        if ctrl_enter && !ime_composing {
+        if keys.ctrl_enter && !keys.ime_composing {
             self.ctrl_enter_selected(ctx);
         }
         // N14：Ctrl+1..9 = 置选中第 N 行（1 基）并激活；越界 no-op。
-        if let Some(n) = ctrl_digit {
+        if let Some(n) = keys.ctrl_digit {
             let idx = n as usize - 1;
             let in_bounds = idx < self.view.stack.current().list.visible_count();
             if in_bounds {
@@ -300,26 +351,27 @@ impl PaletteApp {
                 self.confirm_selected(ctx);
             }
         }
-        if ctrl_comma {
+        if keys.ctrl_comma {
             self.open_settings();
         }
-        if ctrl_f {
+        if keys.ctrl_f {
             self.open_file_search_from_panel();
         }
+        self.handle_history_and_file_nav_keys(ctx, keys);
+    }
+
+    /// N20 搜索历史回填（Ctrl+↑/↓）、`?` 速查页、N12 文件页目录浏览键。
+    fn handle_history_and_file_nav_keys(&mut self, ctx: &egui::Context, keys: &KeyPresses) {
         // N20（2026-11-22）：Ctrl+↑/↓ 搜索历史回填（仅根页；空框或处于历史
         // 回填态才劫持——框内有手输内容 = 常规编辑，不劫持；IME 组词期同守卫
         // 跳过）。↑ = 更旧（i+1）、↓ = 更新（i-1，越过最新回空框）。
-        // 实现注记（安全侧偏离记档）：方案 §4.15 的「光标在行首」判定需
-        // egui `TextEditState`（0.36 未公开导出该类型）——以「回填态游标匹配」
-        // 等价承载：回填后连续 ↑/↓ 不受影响；框内手输内容一律不劫持；差异 =
-        // 手置光标行首（非回填态）不触发回填。
         let (ctrl_up, ctrl_down) = ctx.input_mut(|i| {
             (
                 i.consume_key(egui::Modifiers::CTRL, egui::Key::ArrowUp),
                 i.consume_key(egui::Modifiers::CTRL, egui::Key::ArrowDown),
             )
         });
-        if (ctrl_up || ctrl_down) && !ime_composing {
+        if (ctrl_up || ctrl_down) && !keys.ime_composing {
             let current = self.view.stack.current();
             let is_root = current.page_id.is_none() && !current.is_settings;
             if is_root {
@@ -352,7 +404,7 @@ impl PaletteApp {
         }
         // N14 子项（2026-11-22）：`?` 键位速查页——根页空框触发（消费 Text 事件
         // 防上屏；非空框 = 普通字符不触发；IME 组词期守卫；已在速查页不重推）。
-        if !ime_composing {
+        if !keys.ime_composing {
             let current = self.view.stack.current();
             let is_root = current.page_id.is_none() && !current.is_settings;
             if is_root && current.list.query().is_empty() {
@@ -369,20 +421,14 @@ impl PaletteApp {
             }
         }
         // N12（2026-11-22）：文件搜索页目录浏览键（search-file.md v3.14）——
-        // Ctrl+Backspace = 搜索框删除最后一段路径（盘符根 / UNC share 根 /
-        // 退无可退 → 清空查询）；Right = 选中行名追加进搜索框（目录自动补
-        // `\`）。仅文件搜索页生效；Right 仅在路径浏览形态消费（自由文本态
-        // 保留输入框光标移动）；Tab 保持列表导航、Backspace 单键保持输入编辑
-        // （批次 4.0 决策不动）。
+        // Ctrl+Backspace = 搜索框删除最后一段路径；Right = 选中行名追加进搜索框。
         let on_files_page = {
             let cur = self.view.stack.current();
-            // 2026-11-22 真机腿修正：id 曾写成不存在的 `com.ddrun.search` →
-            // 门控恒假、N12 宿主键位全部失效；改用 `app` 模块既有常量（单一来源）。
             cur.page_id.as_deref() == Some(crate::app::FILE_SEARCH_PAGE_ID)
                 && cur.ext_id == crate::app::FILE_SEARCH_EXT_ID
         };
         if on_files_page
-            && !ime_composing
+            && !keys.ime_composing
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Backspace))
         {
             let backed = path_back(self.view.stack.current().list.query());
@@ -396,7 +442,7 @@ impl PaletteApp {
         };
         let right = browsing
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight));
-        if right && !ime_composing {
+        if right && !keys.ime_composing {
             let selected = self.view.stack.current().list.confirm().cloned();
             if let Some(item) = selected {
                 let mut q = self.view.stack.current().list.query().to_owned();
@@ -413,7 +459,6 @@ impl PaletteApp {
             }
         }
     }
-
     /// N12：文件搜索页目录行 Enter = 进入目录浏览。命中（files.results 页 +
     /// 选中行带 `dir` 标签）→ 搜索框写入路径（补尾 `\`）+ 页查询去抖重拉 →
     /// true；未命中 → false（调用方走常规 confirm 激活——文件行打开不变）。

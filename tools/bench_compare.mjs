@@ -2,8 +2,9 @@
 // §4.5（dd-run-改进分析.md）：criterion 基线比对——性能趋势回归门。
 //
 // 用法：node tools/bench_compare.mjs <criterion目录> <基线名> <对比名> [--threshold 20]
-//   criterion 目录 = 共享 CARGO_TARGET_DIR 下的 criterion/（两份基线由
-//   `cargo bench -- --save-baseline <名>` 产出，目录结构 <bench>/<名>/estimates.json）。
+//   criterion 目录 = 两份基线合并后的目录（base 由 base worktree 的
+//   `target-base/criterion` 拷入，head 由 head worktree 直接写入；目录结构
+//   `<bench>/<名>/estimates.json`）。
 //
 // 判定：中位数（median point_estimate，纳秒）对比基线**退化超过阈值**（默认 20%）
 // 才 exit 1——GitHub runner 裸机噪音大，靠高阈值防误报（分析文档 §4.5 口径）。
@@ -40,7 +41,8 @@ if (benches.length === 0) {
   process.exit(2);
 }
 
-const fmt = (ns) => (ns >= 1e6 ? `${(ns / 1e6).toFixed(2)} ms` : ns >= 1e3 ? `${(ns / 1e3).toFixed(1)} µs` : `${ns.toFixed(0)} ns`);
+const fmt = (ns) =>
+  ns == null ? "缺失" : ns >= 1e6 ? `${(ns / 1e6).toFixed(2)} ms` : ns >= 1e3 ? `${(ns / 1e3).toFixed(1)} µs` : `${ns.toFixed(0)} ns`;
 
 let failed = false;
 const rows = [];

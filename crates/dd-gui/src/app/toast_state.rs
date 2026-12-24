@@ -1,5 +1,6 @@
 //! Toast 与确认对话框状态（意图类型、时长策略）。
 
+use crate::app::state::OverlayState;
 use crate::app::PaletteApp;
 use crate::result::PendingConfirm;
 use crate::theme;
@@ -165,6 +166,17 @@ impl ConfirmExit {
     }
 }
 
+impl OverlayState {
+    /// S-17：出场播完（或被动画开关跳过）后，把排队的第一条顶上。
+    pub(crate) fn promote_queued_toast(&mut self) {
+        if self.toast.is_none() && self.toast_exit.is_none() {
+            if let Some(next) = self.toast_queue.pop_front() {
+                self.toast = Some(next);
+            }
+        }
+    }
+}
+
 impl PaletteApp {
     pub(crate) fn show_toast(&mut self, message: impl Into<String>, duration_ms: Option<u64>) {
         self.show_toast_kind(ToastKind::Info, message, duration_ms);
@@ -201,12 +213,9 @@ impl PaletteApp {
     }
 
     /// S-17：出场播完（或被动画开关跳过）后，把排队的第一条顶上。
+    #[cfg(test)]
     pub(crate) fn promote_queued_toast(&mut self) {
-        if self.overlay.toast.is_none() && self.overlay.toast_exit.is_none() {
-            if let Some(next) = self.overlay.toast_queue.pop_front() {
-                self.overlay.toast = Some(next);
-            }
-        }
+        self.overlay.promote_queued_toast();
     }
 }
 

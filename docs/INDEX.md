@@ -77,7 +77,7 @@
 
 ### 4.2 时点核查 / 验收报告
 
-[`search-file-p2-acceptance-2026-09-15.md`](./archive/search-file-p2-acceptance-2026-09-15.md) · [`acceptance-leg-runbook-2026-12-09.md`](./archive/acceptance-leg-runbook-2026-12-09.md) · [`user-session-walkthrough-checklist.md`](./archive/user-session-walkthrough-checklist.md) · [`doc-audit-2026-09-29.md`](./archive/doc-audit-2026-09-29.md) · [`doc-audit-2026-09-13.md`](./archive/doc-audit-2026-09-13.md) · [`doc-code-diff-2026-09-13.md`](./archive/doc-code-diff-2026-09-13.md) · [`optimization-plan-review-2026-09-14.md`](./archive/optimization-plan-review-2026-09-14.md) · [`search-file-plan-review.md`](./archive/search-file-plan-review.md) · [`search-file-update.md`](./archive/search-file-update.md)
+[`search-file-p2-acceptance-2026-09-15.md`](./archive/search-file-p2-acceptance-2026-09-15.md) · [`acceptance-leg-runbook-2026-12-09.md`](./archive/acceptance-leg-runbook-2026-12-09.md) · [`user-session-walkthrough-checklist.md`](./archive/user-session-walkthrough-checklist.md) · [`doc-audit-2026-09-29.md`](./archive/doc-audit-2026-09-29.md) · [`doc-audit-2026-09-13.md`](./archive/doc-audit-2026-09-13.md) · [`doc-code-diff-2026-09-13.md`](./archive/doc-code-diff-2026-09-13.md) · [`optimization-plan-review-2026-09-14.md`](./archive/optimization-plan-review-2026-09-14.md) · [`search-file-plan-review.md`](./archive/search-file-plan-review.md) · [`search-file-update.md`](./archive/search-file-update.md) · [`code-structure-review-2026-12-22.md`](./archive/code-structure-review-2026-12-22.md)（代码结构梳理：结构地图 + 问题记录 + 分阶段优化方案）
 
 ### 4.3 研究底稿
 

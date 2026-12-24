@@ -122,128 +122,113 @@ pub(crate) struct DeferredPage {
     pub(crate) command_id: Option<String>,
 }
 
-impl PaletteApp {
-    /// 根页文件结果是否具备查询条件（不含查询内容/可见性判定）。
-    fn inline_file_eligible(&self) -> bool {
-        self.draft.settings.inline_file_search
-            && self.file_search_present()
-            && aggregator::is_trusted(&self.pool.trust, FILE_SEARCH_EXT_ID)
-            && !self.is_crash_tripped(FILE_SEARCH_EXT_ID)
-    }
-
-    /// 搜索框同步点（`ui/panel.rs` 中 `set_query` 之后调用）：
-    /// 维护分组清空、查询变化去抖与到期派发。
-    pub(crate) fn sync_inline_files(&mut self, ctx: &egui::Context) {
-        let at_root = {
-            let page = self.view.stack.current();
-            page.page_id.is_none() && !page.is_settings
-        };
-        if !at_root {
-            self.pool.inline_files.reset_scheduling();
-            self.view.stack.root_mut().list.clear_inline_items();
-            return;
-        }
-        let query = self.view.stack.current().list.query().trim().to_string();
-        if query.is_empty() || !self.inline_file_eligible() {
-            self.pool.inline_files.reset_scheduling();
-            self.view.stack.current_mut().list.clear_inline_items();
-            return;
-        }
-        // 聚合期间暂停派发；聚合重启已重置调度，完成后由查询变化路径重新武装。
-        if self.pool.aggregating {
-            self.pool.inline_files.reset_scheduling();
-            return;
-        }
-        {
-            let st = &mut self.pool.inline_files;
-            if st.last_query.as_deref() != Some(query.as_str()) {
-                st.reset_scheduling();
-                st.last_query = Some(query.clone());
-                st.applied_query = None;
-                st.due = Some(Instant::now() + INLINE_DEBOUNCE);
-            }
-        }
-        if self.pool.inline_files.rx.is_some() {
-            return; // 在途：结果返回后再按最新查询重排
-        }
-        if let Some(until) = self.pool.inline_files.cooldown_until {
-            if Instant::now() < until {
-                return;
-            }
-        }
-        if self.pool.inflight.contains(FILE_SEARCH_EXT_ID) || self.pool.page_rx.is_some() {
-            log::debug!(
-                "[dd-gui] 内联文件：等待客户端归还（inflight={} page_rx={}）",
-                self.pool.inflight.contains(FILE_SEARCH_EXT_ID),
-                self.pool.page_rx.is_some()
-            );
-            return; // 页面/调用/兜底请求在途：等待归还
-        }
-        let Some(due) = self.pool.inline_files.due else {
-            return;
-        };
-        let now = Instant::now();
-        if now < due {
-            ctx.request_repaint_after(due - now);
-            return;
-        }
-        log::debug!("[dd-gui] 内联文件：发起查询 query={query:?}");
-        self.dispatch_inline_query(&query, ctx);
-    }
-
-    /// 发起一次内联 `get_items`：warm 直发；不在池内则后台复热。
-    fn dispatch_inline_query(&mut self, query: &str, ctx: &egui::Context) {
-        let generation = self.pool.inline_files.generation;
-        self.pool.inline_files.due = None;
-        let q = query.to_string();
-        self.pool.inflight.insert(FILE_SEARCH_EXT_ID.to_string());
-        if let Some(idx) = self
-            .pool
-            .processes
+/// 根页文件搜索结果是否具备查询条件（不含查询内容/可见性判定）。
+fn inline_file_eligible_in(draft: &crate::app::SettingsDraft, pool: &crate::app::ExtPool) -> bool {
+    let file_search_present = pool
+        .exts
+        .iter()
+        .any(|e| e.manifest.id == FILE_SEARCH_EXT_ID)
+        && !draft
+            .settings
+            .disabled_extensions
             .iter()
-            .position(|(id, _)| id == FILE_SEARCH_EXT_ID)
-        {
-            let (_, mut proc) = self.pool.processes.remove(idx);
-            let (tx, rx) = mpsc::channel();
-            thread::spawn(move || {
-                let result =
-                    crate::app::pool::get_items_on(&mut proc, FILE_SEARCH_PAGE_ID, Some(q.clone()));
-                let _ = tx.send(InlineOutcome {
-                    generation,
-                    query: q,
-                    proc: Some(proc),
-                    result,
-                    reheat: false,
-                });
-            });
-            self.pool.inline_files.rx = Some(rx);
-            ctx.request_repaint();
+            .any(|d| d == FILE_SEARCH_EXT_ID);
+    let crash_tripped = pool
+        .crash_guards
+        .get(FILE_SEARCH_EXT_ID)
+        .map(|g| g.is_tripped())
+        .unwrap_or(false);
+    draft.settings.inline_file_search
+        && file_search_present
+        && aggregator::is_trusted(&pool.trust, FILE_SEARCH_EXT_ID)
+        && !crash_tripped
+}
+
+/// 搜索框同步点（`ui/panel.rs` 中 `set_query` 之后调用）：
+/// 维护分组清空、查询变化去抖与到期派发（显式状态引用版本，供绘制层
+/// 视图结构与 `PaletteApp` 共用）。
+pub(crate) fn sync_inline_files_in(
+    ctx: &egui::Context,
+    draft: &crate::app::SettingsDraft,
+    view: &mut crate::app::UiViewState,
+    pool: &mut crate::app::ExtPool,
+) {
+    let at_root = {
+        let page = view.stack.current();
+        page.page_id.is_none() && !page.is_settings
+    };
+    if !at_root {
+        pool.inline_files.reset_scheduling();
+        view.stack.root_mut().list.clear_inline_items();
+        return;
+    }
+    let query = view.stack.current().list.query().trim().to_string();
+    if query.is_empty() || !inline_file_eligible_in(draft, pool) {
+        pool.inline_files.reset_scheduling();
+        view.stack.current_mut().list.clear_inline_items();
+        return;
+    }
+    // 聚合期间暂停派发；聚合重启已重置调度，完成后由查询变化路径重新武装。
+    if pool.aggregating {
+        pool.inline_files.reset_scheduling();
+        return;
+    }
+    {
+        let st = &mut pool.inline_files;
+        if st.last_query.as_deref() != Some(query.as_str()) {
+            st.reset_scheduling();
+            st.last_query = Some(query.clone());
+            st.applied_query = None;
+            st.due = Some(Instant::now() + INLINE_DEBOUNCE);
+        }
+    }
+    if pool.inline_files.rx.is_some() {
+        return; // 在途：结果返回后再按最新查询重排
+    }
+    if let Some(until) = pool.inline_files.cooldown_until {
+        if Instant::now() < until {
             return;
         }
-        let Some(mut ext) = self.find_ext(FILE_SEARCH_EXT_ID).cloned() else {
-            self.pool.inflight.remove(FILE_SEARCH_EXT_ID);
-            return;
-        };
-        // 复热路径显式注入生效语言（与聚合期 active 集合同口径）。
-        ext.manifest.entry.env.insert(
-            "DDRUN_LANG".to_string(),
-            self.view.lang_effective.as_str().to_string(),
+    }
+    if pool.inflight.contains(FILE_SEARCH_EXT_ID) || pool.page_rx.is_some() {
+        log::debug!(
+            "[dd-gui] 内联文件：等待客户端归还（inflight={} page_rx={}）",
+            pool.inflight.contains(FILE_SEARCH_EXT_ID),
+            pool.page_rx.is_some()
         );
+        return; // 页面/调用/兜底请求在途：等待归还
+    }
+    let Some(due) = pool.inline_files.due else {
+        return;
+    };
+    let now = Instant::now();
+    if now < due {
+        ctx.request_repaint_after(due - now);
+        return;
+    }
+    log::debug!("[dd-gui] 内联文件：发起查询 query={query:?}");
+    dispatch_inline_query_in(ctx, view.lang_effective, pool, &query);
+}
+
+/// 发起一次内联 `get_items`：warm 直发；不在池内则后台复热。
+fn dispatch_inline_query_in(
+    ctx: &egui::Context,
+    lang: Lang,
+    pool: &mut crate::app::ExtPool,
+    query: &str,
+) {
+    let generation = pool.inline_files.generation;
+    pool.inline_files.due = None;
+    let q = query.to_string();
+    pool.inflight.insert(FILE_SEARCH_EXT_ID.to_string());
+    if let Some(idx) = pool
+        .processes
+        .iter()
+        .position(|(id, _)| id == FILE_SEARCH_EXT_ID)
+    {
+        let (_, mut proc) = pool.processes.remove(idx);
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let mut proc = match crate::ext_client::open(None, Some(&ext)) {
-                Ok((p, _init)) => p,
-                Err(e) => {
-                    let _ = tx.send(InlineOutcome {
-                        generation,
-                        query: q,
-                        proc: None,
-                        result: Err(e.to_string()),
-                        reheat: true,
-                    });
-                    return;
-                }
-            };
             let result =
                 crate::app::pool::get_items_on(&mut proc, FILE_SEARCH_PAGE_ID, Some(q.clone()));
             let _ = tx.send(InlineOutcome {
@@ -251,11 +236,60 @@ impl PaletteApp {
                 query: q,
                 proc: Some(proc),
                 result,
-                reheat: true,
+                reheat: false,
             });
         });
-        self.pool.inline_files.rx = Some(rx);
+        pool.inline_files.rx = Some(rx);
         ctx.request_repaint();
+        return;
+    }
+    let Some(mut ext) = pool
+        .exts
+        .iter()
+        .find(|e| e.manifest.id == FILE_SEARCH_EXT_ID)
+        .cloned()
+    else {
+        pool.inflight.remove(FILE_SEARCH_EXT_ID);
+        return;
+    };
+    // 复热路径显式注入生效语言（与聚合期 active 集合同口径）。
+    ext.manifest
+        .entry
+        .env
+        .insert("DDRUN_LANG".to_string(), lang.as_str().to_string());
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut proc = match crate::ext_client::open(None, Some(&ext)) {
+            Ok((p, _init)) => p,
+            Err(e) => {
+                let _ = tx.send(InlineOutcome {
+                    generation,
+                    query: q,
+                    proc: None,
+                    result: Err(e.to_string()),
+                    reheat: true,
+                });
+                return;
+            }
+        };
+        let result =
+            crate::app::pool::get_items_on(&mut proc, FILE_SEARCH_PAGE_ID, Some(q.clone()));
+        let _ = tx.send(InlineOutcome {
+            generation,
+            query: q,
+            proc: Some(proc),
+            result,
+            reheat: true,
+        });
+    });
+    pool.inline_files.rx = Some(rx);
+    ctx.request_repaint();
+}
+
+impl PaletteApp {
+    /// 根页文件结果是否具备查询条件（显式状态引用委托）。
+    fn inline_file_eligible(&self) -> bool {
+        inline_file_eligible_in(&self.draft, &self.pool)
     }
 
     /// `logic` 轮询：落地/丢弃结果、归还客户端、补发延迟页请求。

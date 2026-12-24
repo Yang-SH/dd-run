@@ -164,7 +164,7 @@
 
 **加载优先级**（同 `id` 去重、先者优先）：内置（`merge_builtins`）＞ 用户数据目录 ＞ 便携 sidecar。
 
-**停用保留项（2026-11-29）**：`com.ddrun.bookmarks` 与 `com.ddrun.system` 的实现和测试保留，但已从活动 `BUILTINS` / `builtin_specs()` 移除；宿主扫描用户目录与便携 sidecar 时也会过滤这两个 ID，旧清单或 frozen 桩均不能重新启用。恢复须同步修改活动注册表与 `dd-host::builtin::is_disabled_builtin`，详见 [功能总览 §8](./user-feature-importance-overview.md#8-不纳入功能排序但保留代码的能力)。
+**停用保留项（2026-11-29）**：`com.ddrun.bookmarks` 与 `com.ddrun.system` 的实现和测试保留，但已从活动 `BUILTINS` / `builtin_specs()` 移除；宿主扫描用户目录与便携 sidecar 时也会过滤这两个 ID，旧清单或 frozen 桩均不能重新启用。默认构建经 `retired-builtins` feature 跳过二者编译（`dd-ext/src/builtins/mod.rs` 与 `[[bin]] dd-ext-system` 均由该 feature 门控）；回归测试用 `cargo test -p dd-ext --features retired-builtins`，CI 三平台已增跑该步。恢复须同步修改活动注册表与 `dd-host::builtin::is_disabled_builtin`，详见 [功能总览 §8](./user-feature-importance-overview.md#8-不纳入功能排序但保留代码的能力)。
 
 ---
 

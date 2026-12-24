@@ -42,8 +42,13 @@ use dd_protocol::methods::{
 };
 use dd_protocol::model::{CommandItem, CommandResult};
 
+/// 跨 crate `file://` URL 编解码契约（文件搜索编码，宿主解码）。
+pub mod file_url;
 /// 内置扩展轻量 i18n（批次 D）：环境注入生效语言，按 zh/en 选文案。
 pub mod i18n;
+
+/// 本地索引扫描范围（宿主设置与搜索 sidecar 共享）。
+pub mod index_scope;
 
 /// M9：内置扩展集合（集中 5 个 `ExtensionSpec`，运行期按生效语言构造；
 /// 原各 `bin/*.rs` 的 `spec()` 已上移至此）。宿主（dd-gui）经 `builtin_specs()`
@@ -240,6 +245,16 @@ pub fn run(spec: &ExtensionSpec) {
         }
     }
     log(spec, "退出");
+    // §6.6：close result 已由 write_message 写出并 flush；Windows 正常返回会走
+    // CRT/DLL 卸载清理，高载下偶发超过 1 s 退出窗口（宿主判 ForceKilled）。
+    // 协议只要求返回 result 后尽快自行退出，直接以退出码 0 结束进程最稳。
+    #[cfg(windows)]
+    unsafe {
+        windows_sys::Win32::System::Threading::TerminateProcess(
+            windows_sys::Win32::System::Threading::GetCurrentProcess(),
+            0,
+        );
+    }
 }
 
 /// 处理单行请求（纯函数，便于单测）。返回 `(待发送消息列表, 是否应退出)`。
@@ -272,176 +287,12 @@ pub fn serve_line(spec: &ExtensionSpec, line: &str) -> (Vec<serde_json::Value>, 
 
     log(spec, &format!("<- {method} (id={id})"));
     match method.as_str() {
-        METHOD_INITIALIZE => {
-            let result = make_result_checked(
-                spec,
-                id,
-                "InitializeResult",
-                serde_json::to_value(initialize_result(spec)),
-            );
-            (vec![result], false)
-        }
-        METHOD_TOP_LEVEL_COMMANDS => {
-            let result = make_result_checked(
-                spec,
-                id,
-                "CommandListResult",
-                serde_json::to_value(CommandListResult {
-                    commands: (spec.top_level)(),
-                }),
-            );
-            (vec![result], false)
-        }
-        METHOD_FALLBACK_COMMANDS => {
-            // §6.2：无兜底时回空列表（防御——宿主只在 has_fallback=true 时调用）
-            let commands = spec.fallback.map(|f| f()).unwrap_or_default();
-            log(
-                spec,
-                &format!("-> fallback_commands => {} 条模板", commands.len()),
-            );
-            let result = make_result_checked(
-                spec,
-                id,
-                "CommandListResult",
-                serde_json::to_value(CommandListResult { commands }),
-            );
-            (vec![result], false)
-        }
-        METHOD_GET_COMMAND => {
-            let parsed = msg
-                .params
-                .and_then(|v| serde_json::from_value::<GetCommandParams>(v).ok());
-            let Some(params) = parsed else {
-                return (
-                    vec![error_response(
-                        Some(id),
-                        error_codes::INVALID_PARAMS,
-                        "Invalid params",
-                        None,
-                    )],
-                    false,
-                );
-            };
-            // §6.4：找不到 → command: null（正常结果，非错误）。只在顶层命令中查找
-            //（兜底模板随输入动态生成，无 id 缓存语义，宿主用 fallback_commands 重新获取）。
-            let command = (spec.top_level)().into_iter().find(|c| c.id == params.id);
-            log(
-                spec,
-                &format!(
-                    "-> get_command {} => {}",
-                    params.id,
-                    if command.is_some() { "found" } else { "null" }
-                ),
-            );
-            let result = make_result_checked(
-                spec,
-                id,
-                "GetCommandResult",
-                serde_json::to_value(GetCommandResult { command }),
-            );
-            (vec![result], false)
-        }
-        METHOD_INVOKE => {
-            let parsed = msg
-                .params
-                .and_then(|v| serde_json::from_value::<InvokeParams>(v).ok());
-            let Some(params) = parsed else {
-                return (
-                    vec![error_response(
-                        Some(id),
-                        error_codes::INVALID_PARAMS,
-                        "Invalid params",
-                        None,
-                    )],
-                    false,
-                );
-            };
-            log(
-                spec,
-                &format!(
-                    "<- invoke id={} query={:?}",
-                    params.id,
-                    params.context.as_ref().and_then(|c| c.query.as_deref())
-                ),
-            );
-            let (result, effects) = (spec.invoke)(&params);
-            log(spec, &format!("-> invoke {} => {:?}", params.id, result));
-            // S-11：结果序列化失败 → 回 `-32603` 并**跳过全部副作用**
-            //（响应都发不出的请求，其 host/* 请求不应继续外发）。
-            let serialized = match serde_json::to_value(&result) {
-                Ok(v) => v,
-                Err(e) => {
-                    log(
-                        spec,
-                        &format!("序列化 CommandResult 失败：{e}（回 -32603）"),
-                    );
-                    return (
-                        vec![error_response(
-                            Some(id),
-                            error_codes::INTERNAL_ERROR,
-                            "Internal error",
-                            None,
-                        )],
-                        false,
-                    );
-                }
-            };
-            // 发送顺序：结果响应在前，副作用（host/* 请求、items_changed）在后
-            let mut outputs = vec![make_result(id, serialized)];
-            for effect in effects {
-                match effect {
-                    Effect::HostRequest { method, params } => {
-                        outputs.push(make_host_request(spec.log_tag, method, params));
-                    }
-                    Effect::ItemsChanged { page_id } => {
-                        outputs.push(make_items_changed(spec.log_tag, page_id));
-                    }
-                }
-            }
-            (outputs, false)
-        }
-        METHOD_GET_ITEMS => {
-            let params = msg
-                .params
-                .and_then(|v| serde_json::from_value::<GetItemsParams>(v).ok());
-            // 提前取出 page_id 供 -32005 分支记录/回传（params 在 match 中被移动）
-            let page_id_for_err = params
-                .as_ref()
-                .map(|p| p.page_id.clone())
-                .unwrap_or_default();
-            match (&spec.pages, params) {
-                // 有子页注册点 → 调用 PageHandler 返回整页项（协议 §6.3）
-                (Some(handler), Some(p)) => {
-                    let handler_fn = *handler;
-                    log(spec, &format!("-> get_items {} => 子页", p.page_id));
-                    (
-                        vec![make_result_checked(
-                            spec,
-                            id,
-                            "GetItemsResult",
-                            serde_json::to_value(handler_fn(&p)),
-                        )],
-                        false,
-                    )
-                }
-                // 未声明子页（或参数缺失）→ 维持 -32005（内置扩展默认）
-                _ => {
-                    log(
-                        spec,
-                        &format!("-> get_items {page_id_for_err} => 无子页（-32005）"),
-                    );
-                    (
-                        vec![error_response(
-                            Some(id),
-                            error_codes::PAGE_NOT_FOUND,
-                            "Page not found",
-                            Some(serde_json::json!({ "page_id": page_id_for_err })),
-                        )],
-                        false,
-                    )
-                }
-            }
-        }
+        METHOD_INITIALIZE => serve_initialize(spec, id),
+        METHOD_TOP_LEVEL_COMMANDS => serve_top_level_commands(spec, id),
+        METHOD_FALLBACK_COMMANDS => serve_fallback_commands(spec, id),
+        METHOD_GET_COMMAND => serve_get_command(spec, id, msg.params),
+        METHOD_INVOKE => serve_invoke(spec, id, msg.params),
+        METHOD_GET_ITEMS => serve_get_items(spec, id, msg.params),
         METHOD_CLOSE => {
             // §6.6 后置规则 2：返回 result 后尽快自行退出
             (vec![make_result(id, serde_json::json!({}))], true)
@@ -456,6 +307,193 @@ pub fn serve_line(spec: &ExtensionSpec, line: &str) -> (Vec<serde_json::Value>, 
             false,
         ),
     }
+}
+
+/// `initialize`（§5.1）：把 [`ExtensionSpec`] 投影为 `InitializeResult`。
+fn serve_initialize(spec: &ExtensionSpec, id: u64) -> (Vec<serde_json::Value>, bool) {
+    let result = make_result_checked(
+        spec,
+        id,
+        "InitializeResult",
+        serde_json::to_value(initialize_result(spec)),
+    );
+    (vec![result], false)
+}
+
+/// `top_level_commands`（§6.1）：调用注册的顶层命令构造器。
+fn serve_top_level_commands(spec: &ExtensionSpec, id: u64) -> (Vec<serde_json::Value>, bool) {
+    let result = make_result_checked(
+        spec,
+        id,
+        "CommandListResult",
+        serde_json::to_value(CommandListResult {
+            commands: (spec.top_level)(),
+        }),
+    );
+    (vec![result], false)
+}
+
+/// `fallback_commands`（§6.2）：无兜底时回空列表（防御——宿主只在
+/// has_fallback=true 时调用）。
+fn serve_fallback_commands(spec: &ExtensionSpec, id: u64) -> (Vec<serde_json::Value>, bool) {
+    let commands = spec.fallback.map(|f| f()).unwrap_or_default();
+    log(
+        spec,
+        &format!("-> fallback_commands => {} 条模板", commands.len()),
+    );
+    let result = make_result_checked(
+        spec,
+        id,
+        "CommandListResult",
+        serde_json::to_value(CommandListResult { commands }),
+    );
+    (vec![result], false)
+}
+
+/// `get_command`（§6.4）：只在顶层命令中查找；找不到 → `command: null`
+/// （正常结果，非错误；兜底模板随输入动态生成，无 id 缓存语义，宿主用
+/// fallback_commands 重新获取）。
+fn serve_get_command(
+    spec: &ExtensionSpec,
+    id: u64,
+    params: Option<serde_json::Value>,
+) -> (Vec<serde_json::Value>, bool) {
+    let parsed = params.and_then(|v| serde_json::from_value::<GetCommandParams>(v).ok());
+    let Some(params) = parsed else {
+        return invalid_params(id);
+    };
+    let command = (spec.top_level)().into_iter().find(|c| c.id == params.id);
+    log(
+        spec,
+        &format!(
+            "-> get_command {} => {}",
+            params.id,
+            if command.is_some() { "found" } else { "null" }
+        ),
+    );
+    let result = make_result_checked(
+        spec,
+        id,
+        "GetCommandResult",
+        serde_json::to_value(GetCommandResult { command }),
+    );
+    (vec![result], false)
+}
+
+/// `invoke`（§6.5）：执行命令并把副作用（`host/*` 请求、`items_changed`）
+/// 排在结果响应之后输出。
+fn serve_invoke(
+    spec: &ExtensionSpec,
+    id: u64,
+    params: Option<serde_json::Value>,
+) -> (Vec<serde_json::Value>, bool) {
+    let parsed = params.and_then(|v| serde_json::from_value::<InvokeParams>(v).ok());
+    let Some(params) = parsed else {
+        return invalid_params(id);
+    };
+    log(
+        spec,
+        &format!(
+            "<- invoke id={} query={:?}",
+            params.id,
+            params.context.as_ref().and_then(|c| c.query.as_deref())
+        ),
+    );
+    let (result, effects) = (spec.invoke)(&params);
+    log(spec, &format!("-> invoke {} => {:?}", params.id, result));
+    // S-11：结果序列化失败 → 回 `-32603` 并**跳过全部副作用**
+    //（响应都发不出的请求，其 host/* 请求不应继续外发）。
+    let serialized = match serde_json::to_value(&result) {
+        Ok(v) => v,
+        Err(e) => {
+            log(
+                spec,
+                &format!("序列化 CommandResult 失败：{e}（回 -32603）"),
+            );
+            return (
+                vec![error_response(
+                    Some(id),
+                    error_codes::INTERNAL_ERROR,
+                    "Internal error",
+                    None,
+                )],
+                false,
+            );
+        }
+    };
+    // 发送顺序：结果响应在前，副作用（host/* 请求、items_changed）在后
+    let mut outputs = vec![make_result(id, serialized)];
+    for effect in effects {
+        match effect {
+            Effect::HostRequest { method, params } => {
+                outputs.push(make_host_request(spec.log_tag, method, params));
+            }
+            Effect::ItemsChanged { page_id } => {
+                outputs.push(make_items_changed(spec.log_tag, page_id));
+            }
+        }
+    }
+    (outputs, false)
+}
+
+/// `get_items`（§6.3）：有子页注册点 → 调用 PageHandler 返回整页项；
+/// 未声明子页（或参数缺失）→ 维持 `-32005`（内置扩展默认）。
+fn serve_get_items(
+    spec: &ExtensionSpec,
+    id: u64,
+    params: Option<serde_json::Value>,
+) -> (Vec<serde_json::Value>, bool) {
+    let params = params.and_then(|v| serde_json::from_value::<GetItemsParams>(v).ok());
+    // 提前取出 page_id 供 -32005 分支记录/回传（params 在 match 中被移动）
+    let page_id_for_err = params
+        .as_ref()
+        .map(|p| p.page_id.clone())
+        .unwrap_or_default();
+    match (&spec.pages, params) {
+        // 有子页注册点 → 调用 PageHandler 返回整页项（协议 §6.3）
+        (Some(handler), Some(p)) => {
+            let handler_fn = *handler;
+            log(spec, &format!("-> get_items {} => 子页", p.page_id));
+            (
+                vec![make_result_checked(
+                    spec,
+                    id,
+                    "GetItemsResult",
+                    serde_json::to_value(handler_fn(&p)),
+                )],
+                false,
+            )
+        }
+        // 未声明子页（或参数缺失）→ 维持 -32005（内置扩展默认）
+        _ => {
+            log(
+                spec,
+                &format!("-> get_items {page_id_for_err} => 无子页（-32005）"),
+            );
+            (
+                vec![error_response(
+                    Some(id),
+                    error_codes::PAGE_NOT_FOUND,
+                    "Page not found",
+                    Some(serde_json::json!({ "page_id": page_id_for_err })),
+                )],
+                false,
+            )
+        }
+    }
+}
+
+/// 参数反序列化失败的标准 `-32602` 响应。
+fn invalid_params(id: u64) -> (Vec<serde_json::Value>, bool) {
+    (
+        vec![error_response(
+            Some(id),
+            error_codes::INVALID_PARAMS,
+            "Invalid params",
+            None,
+        )],
+        false,
+    )
 }
 
 /// §5.1 `initialize` 的成功响应；字段全部取自 [`ExtensionSpec`]。

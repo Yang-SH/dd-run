@@ -97,12 +97,12 @@ fn run() -> Result<(), String> {
         let mut cmd = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
         cmd.current_dir(&root)
             .args(["build", "-p", "dd-gui", "--bin", "dd-run"])
-            .args(["-p", "dd-ext", "--bin", "dd-ext-search"]);
+            .args(["-p", "dd-ext-search"]);
         if release {
             cmd.arg("--release");
         }
         println!(
-            "[dd-dev] 构建：cargo build -p dd-gui --bin dd-run -p dd-ext --bin dd-ext-search{}",
+            "[dd-dev] 构建：cargo build -p dd-gui --bin dd-run -p dd-ext-search{}",
             if release { " --release" } else { "" }
         );
         let status = cmd
@@ -120,7 +120,7 @@ fn run() -> Result<(), String> {
     let exe_changed = sync_file(&exe_src, &ext_dir.join(sidecar_exe()), true)?;
     if !exe_src.is_file() {
         return Err(format!(
-            "找不到 {}——先不带 --no-build 跑一次，或单独 `cargo build -p dd-ext --bin dd-ext-search`",
+            "找不到 {}——先不带 --no-build 跑一次，或单独 `cargo build -p dd-ext-search`",
             exe_src.display()
         ));
     }

@@ -93,6 +93,13 @@ mod sys {
     pub fn commands() -> Vec<SystemCommand> {
         let sec_sys = tr("系统", "System");
         let sec_media = tr("音量与媒体", "Volume & media");
+        let mut out = system_section_commands(sec_sys);
+        out.extend(media_section_commands(sec_media));
+        out
+    }
+
+    /// 系统分组命令（设置页 / 锁屏 / 睡眠 / 关机 / 重启 / 注销 / 清空回收站）。
+    fn system_section_commands(sec_sys: &'static str) -> Vec<SystemCommand> {
         vec![
             SystemCommand {
                 id: "system.settings",
@@ -204,6 +211,12 @@ mod sys {
                 section: sec_sys,
                 exec: Exec::EmptyBin,
             },
+        ]
+    }
+
+    /// 音量与媒体分组命令（虚拟键 ×7）。
+    fn media_section_commands(sec_media: &'static str) -> Vec<SystemCommand> {
+        vec![
             SystemCommand {
                 id: "system.volume.mute",
                 title: tr("静音切换", "Toggle Mute"),
@@ -218,7 +231,10 @@ mod sys {
             SystemCommand {
                 id: "system.volume.down",
                 title: tr("音量减", "Volume Down"),
-                subtitle: tr("降低系统音量（虚拟键）", "Lower system volume (virtual key)"),
+                subtitle: tr(
+                    "降低系统音量（虚拟键）",
+                    "Lower system volume (virtual key)",
+                ),
                 confirm_description: "",
                 dangerous: false,
                 program: "",
@@ -229,7 +245,10 @@ mod sys {
             SystemCommand {
                 id: "system.volume.up",
                 title: tr("音量加", "Volume Up"),
-                subtitle: tr("提高系统音量（虚拟键）", "Raise system volume (virtual key)"),
+                subtitle: tr(
+                    "提高系统音量（虚拟键）",
+                    "Raise system volume (virtual key)",
+                ),
                 confirm_description: "",
                 dangerous: false,
                 program: "",
@@ -240,7 +259,10 @@ mod sys {
             SystemCommand {
                 id: "system.media.playpause",
                 title: tr("播放/暂停", "Play / Pause"),
-                subtitle: tr("切换媒体播放状态（虚拟键）", "Toggle media playback (virtual key)"),
+                subtitle: tr(
+                    "切换媒体播放状态（虚拟键）",
+                    "Toggle media playback (virtual key)",
+                ),
                 confirm_description: "",
                 dangerous: false,
                 program: "",
@@ -251,7 +273,10 @@ mod sys {
             SystemCommand {
                 id: "system.media.next",
                 title: tr("下一曲", "Next Track"),
-                subtitle: tr("跳到下一曲目（虚拟键）", "Skip to the next track (virtual key)"),
+                subtitle: tr(
+                    "跳到下一曲目（虚拟键）",
+                    "Skip to the next track (virtual key)",
+                ),
                 confirm_description: "",
                 dangerous: false,
                 program: "",
@@ -262,7 +287,10 @@ mod sys {
             SystemCommand {
                 id: "system.media.prev",
                 title: tr("上一曲", "Previous Track"),
-                subtitle: tr("跳到上一曲目（虚拟键）", "Skip to the previous track (virtual key)"),
+                subtitle: tr(
+                    "跳到上一曲目（虚拟键）",
+                    "Skip to the previous track (virtual key)",
+                ),
                 confirm_description: "",
                 dangerous: false,
                 program: "",
@@ -273,7 +301,10 @@ mod sys {
             SystemCommand {
                 id: "system.media.stop",
                 title: tr("停止播放", "Stop"),
-                subtitle: tr("停止媒体播放（虚拟键）", "Stop media playback (virtual key)"),
+                subtitle: tr(
+                    "停止媒体播放（虚拟键）",
+                    "Stop media playback (virtual key)",
+                ),
                 confirm_description: "",
                 dangerous: false,
                 program: "",
@@ -850,7 +881,15 @@ mod sys {
     /// 每次调用重建、不缓存 tr 输出——语言可重设语义与 Windows 分支一致）。
     pub fn commands() -> Vec<SystemCommand> {
         if cfg!(target_os = "macos") {
-            vec![
+            macos_commands()
+        } else {
+            linux_commands()
+        }
+    }
+
+    /// macOS 命令表（osascript / pmset）。
+    fn macos_commands() -> Vec<SystemCommand> {
+        vec![
                 SystemCommand {
                     id: "system.lock",
                     title: tr("锁屏", "Lock Screen"),
@@ -923,80 +962,82 @@ mod sys {
                     program: "osascript",
                     args: &["-e", "tell application \"System Events\" to log out"],
                 },
-            ]
-        } else {
-            vec![
-                SystemCommand {
-                    id: "system.lock",
-                    title: tr("锁屏", "Lock Screen"),
-                    subtitle: tr(
-                        "锁定当前会话（loginctl，systemd）",
-                        "Lock the current session (loginctl, systemd)",
-                    ),
-                    confirm_description: "",
-                    dangerous: false,
-                    program: "loginctl",
-                    args: &["lock-session"],
-                },
-                SystemCommand {
-                    id: "system.sleep",
-                    title: tr("睡眠", "Sleep"),
-                    subtitle: tr(
-                        "使计算机进入睡眠（可唤醒，systemctl suspend）",
-                        "Put the computer to sleep (wakeable, systemctl suspend)",
-                    ),
-                    confirm_description: "",
-                    dangerous: false,
-                    program: "systemctl",
-                    args: &["suspend"],
-                },
-                SystemCommand {
-                    id: "system.shutdown",
-                    title: tr("关机", "Shut Down"),
-                    subtitle: tr(
-                        "关闭计算机（⚠ 危险，需二次确认）",
-                        "Shut down the computer (⚠ dangerous, needs confirmation)",
-                    ),
-                    confirm_description: tr(
-                        "计算机会立即关闭，未保存的工作将丢失。",
-                        "The computer will shut down immediately; unsaved work will be lost.",
-                    ),
-                    dangerous: true,
-                    program: "systemctl",
-                    args: &["poweroff"],
-                },
-                SystemCommand {
-                    id: "system.restart",
-                    title: tr("重启", "Restart"),
-                    subtitle: tr(
-                        "重启计算机（⚠ 危险，需二次确认）",
-                        "Restart the computer (⚠ dangerous, needs confirmation)",
-                    ),
-                    confirm_description: tr(
-                        "计算机会立即重启，未保存的工作将丢失。",
-                        "The computer will restart immediately; unsaved work will be lost.",
-                    ),
-                    dangerous: true,
-                    program: "systemctl",
-                    args: &["reboot"],
-                },
-                SystemCommand {
-                    id: "system.logoff",
-                    title: tr("注销", "Sign Out"),
-                    subtitle: tr(
-                        "结束当前会话（⚠ 危险，需二次确认）",
-                        "End the current session (⚠ dangerous, needs confirmation)",
-                    ),
-                    confirm_description: tr(
-                        "当前会话将结束，未保存的工作可能丢失。",
-                        "The current session will end; unsaved work may be lost.",
-                    ),
-                    dangerous: true,
-                    program: "loginctl",
-                    args: &["terminate-session"],
-                },
-            ]
-        }
+        ]
+    }
+
+    /// Linux 命令表（loginctl / systemctl）。
+    fn linux_commands() -> Vec<SystemCommand> {
+        vec![
+            SystemCommand {
+                id: "system.lock",
+                title: tr("锁屏", "Lock Screen"),
+                subtitle: tr(
+                    "锁定当前会话（loginctl，systemd）",
+                    "Lock the current session (loginctl, systemd)",
+                ),
+                confirm_description: "",
+                dangerous: false,
+                program: "loginctl",
+                args: &["lock-session"],
+            },
+            SystemCommand {
+                id: "system.sleep",
+                title: tr("睡眠", "Sleep"),
+                subtitle: tr(
+                    "使计算机进入睡眠（可唤醒，systemctl suspend）",
+                    "Put the computer to sleep (wakeable, systemctl suspend)",
+                ),
+                confirm_description: "",
+                dangerous: false,
+                program: "systemctl",
+                args: &["suspend"],
+            },
+            SystemCommand {
+                id: "system.shutdown",
+                title: tr("关机", "Shut Down"),
+                subtitle: tr(
+                    "关闭计算机（⚠ 危险，需二次确认）",
+                    "Shut down the computer (⚠ dangerous, needs confirmation)",
+                ),
+                confirm_description: tr(
+                    "计算机会立即关闭，未保存的工作将丢失。",
+                    "The computer will shut down immediately; unsaved work will be lost.",
+                ),
+                dangerous: true,
+                program: "systemctl",
+                args: &["poweroff"],
+            },
+            SystemCommand {
+                id: "system.restart",
+                title: tr("重启", "Restart"),
+                subtitle: tr(
+                    "重启计算机（⚠ 危险，需二次确认）",
+                    "Restart the computer (⚠ dangerous, needs confirmation)",
+                ),
+                confirm_description: tr(
+                    "计算机会立即重启，未保存的工作将丢失。",
+                    "The computer will restart immediately; unsaved work will be lost.",
+                ),
+                dangerous: true,
+                program: "systemctl",
+                args: &["reboot"],
+            },
+            SystemCommand {
+                id: "system.logoff",
+                title: tr("注销", "Sign Out"),
+                subtitle: tr(
+                    "结束当前会话（⚠ 危险，需二次确认）",
+                    "End the current session (⚠ dangerous, needs confirmation)",
+                ),
+                confirm_description: tr(
+                    "当前会话将结束，未保存的工作可能丢失。",
+                    "The current session will end; unsaved work may be lost.",
+                ),
+                dangerous: true,
+                program: "loginctl",
+                args: &["terminate-session"],
+            },
+        ]
     }
 
     pub fn top_level_commands() -> Vec<CommandItem> {

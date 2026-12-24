@@ -204,10 +204,10 @@ TARGET="x86_64-pc-windows-gnu"
 REL="target/${TARGET}/release"
 EMBED="crates/dd-gui/assets/embed"
 
-# 2) 构建 dd-ext（release）——产出 5 个内置 bin（dev/调试 + 第三方兼容，不内嵌）
-#    与文件搜索 sidecar dd-ext-search.exe（下一步复制到 dist/extensions.d/）。
-echo "==> [1/4] 构建 dd-ext（release）"
-cargo ${TOOLCHAIN} build --release --target "$TARGET" -p dd-ext
+# 2) 构建 dd-ext 与 dd-ext-search（release）——dd-ext 产出内置 bin（dev/调试 + 第三方兼容，不内嵌）；
+#    dd-ext-search 产出文件搜索 sidecar dd-ext-search.exe（下一步复制到 dist/extensions.d/）。
+echo "==> [1/4] 构建 dd-ext 与 dd-ext-search（release）"
+cargo ${TOOLCHAIN} build --release --target "$TARGET" -p dd-ext -p dd-ext-search
 
 # 3) 清理 assets/embed/ 中残留的内置 exe（M9 起不再内嵌；确保 build.rs 恒生成空表）。
 echo "==> [2/4] 清理内嵌目录（M9 起不再内嵌内置）"

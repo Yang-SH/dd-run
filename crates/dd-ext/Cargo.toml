@@ -7,15 +7,17 @@ license.workspace = true
 description = "dd-run 共享扩展运行时：5 个内置扩展（Apps/Calc/System/WebSearch/Shell）共用的 JSON-RPC 服务端样板与命令注册模型（契约来源：docs/protocol.md；决策 D1-A 见 docs/m4-record.md §0）"
 publish = false
 
+[features]
+# 0-D：停用内置扩展（bookmarks / system）默认不参与编译；开发/回归时
+# 以 `--features retired-builtins` 显式打开（同时解锁 [[bin]] dd-ext-system）。
+retired-builtins = []
+
 [dependencies]
 dd-protocol = { path = "../dd-protocol" }
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # O4 可观测性：日志走 `log` facade，后端由 dd-protocol::logging 提供（恒 stderr）。
 log = "0.4"
-anyhow = "1"
-fuzzy-matcher = "0.3"          # 文件名/路径模糊评分（纯 Rust，零 C 依赖）
-chrono = "0.4"                  # 文件修改时间 → Unix 秒（近因加分；手搓 civil→days 易错，用成熟库保证正确）
+chrono = "0.4"                  # 日期/时间换算（calc.rs；手搓 civil→days 易错，用成熟库保证正确）
 
 # M6（apps.rs 对齐 PowerToys CmdPal）：
 # - HICON → GetDIBits → RGBA → PNG（bytes）由 crate 内零依赖编码器 `dd_ext::png` 完成
@@ -57,13 +59,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Dwm",
 ] }
 
-# P2（everything-ipc 主通道，§9.2）：search.rs 直接连 Everything 的 IPC（WM_COPYDATA），
-# 免每次按键 spawn es.exe 子进程；es.exe 降级为回落通道。
-# - 仅 Windows：该 crate 直接 `use ::windows::...`，无平台守卫 → 必须放 windows target 段。
-# - default-features=false：默认 feature 为空（不引入 tokio/pe/folder）——显式声明以免日后默认 feature 变化引入异步运行时。
-# - 版本锁 =0.1.4：0.1.x 年更数版、API 可能变；docs.rs 快照存档，避免意外升级破坏编译。
-everything-ipc = { version = "=0.1.4", default-features = false }
-
+# 文件搜索 sidecar（everything-ipc / fuzzy-matcher）已拆至独立 crate `dd-ext-search`。
 [dev-dependencies]
 # E2：仅单测用作 PNG 解码 oracle（校验 `dd_ext::png` 自产字节流）；**不参与 release 构建**，
 # 故不会进入 sidecar / 主 exe 体积。
@@ -80,14 +76,11 @@ path = "src/bin/calc.rs"
 [[bin]]
 name = "dd-ext-system"
 path = "src/bin/system.rs"
+required-features = ["retired-builtins"]
 
 [[bin]]
 name = "dd-ext-websearch"
 path = "src/bin/websearch.rs"
-
-[[bin]]
-name = "dd-ext-search"
-path = "src/bin/search.rs"
 
 [[bin]]
 name = "dd-ext-shell"

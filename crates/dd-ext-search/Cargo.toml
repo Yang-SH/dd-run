@@ -1,0 +1,50 @@
+[package]
+name = "dd-ext-search"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "dd-run 文件搜索扩展 sidecar（com.ddrun.filesearch，Windows）：Everything IPC 主通道 + es.exe 回落 + 本地索引回落；独立子进程，不内嵌宿主"
+publish = false
+
+[[bin]]
+name = "dd-ext-search"
+path = "src/main.rs"
+
+[dependencies]
+# 共享扩展运行时：i18n / png / shell_icon / run / 通知器。
+dd-ext = { path = "../dd-ext" }
+dd-protocol = { path = "../dd-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+anyhow = "1"
+fuzzy-matcher = "0.3"          # 文件名/路径模糊评分（纯 Rust，零 C 依赖）
+chrono = "0.4"                  # 文件修改时间 → Unix 秒（近因加分）
+
+[target.'cfg(windows)'.dependencies]
+# windows-sys features：
+#   - `Win32_Foundation`：RPC_E_CHANGED_MODE 等；
+#   - `Win32_Storage_FileSystem`：GetDriveTypeW / GetLogicalDrives / SetFileAttributesW；
+#   - `Win32_System_Com`：CoInitializeEx / CoTaskMemFree；
+#   - `Win32_System_Console`：GetConsoleOutputCP；
+#   - `Win32_Globalization`：MultiByteToWideChar；
+#   - `Win32_UI_Shell` / `Win32_UI_Shell_Common`：SHGetKnownFolderPath 等；
+#   - `Win32_System_Threading`：图标抽取工作线程用到的线程 API。
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_Globalization",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_System_Threading",
+] }
+
+# P2（everything-ipc 主通道，§9.2）：search 直接连 Everything 的 IPC（WM_COPYDATA），
+# 免每次按键 spawn es.exe 子进程；es.exe 降级为回落通道。
+# - 仅 Windows：该 crate 直接 `use ::windows::...`，无平台守卫 → 必须放 windows target 段。
+# - default-features=false：默认 feature 为空（不引入 tokio/pe/folder）。
+# - 版本锁 =0.1.4：0.1.x 年更数版、API 可能变；docs.rs 快照存档，避免意外升级破坏编译。
+everything-ipc = { version = "=0.1.4", default-features = false }
