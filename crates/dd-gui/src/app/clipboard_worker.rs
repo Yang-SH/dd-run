@@ -8,7 +8,7 @@
 //! 线程创建失败对齐 R-05 降级口径：`log::error!` 后 `host/set_clipboard`
 //! 降级为不可用（面板其余功能不受影响）。
 
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender};
 
 /// 请求来源：扩展 `host/set_clipboard` 走扩展口径提示；宿主内部复制（文本
 /// 片段等）走本地复制口径提示（避免出现「扩展 com.ddrun.host 已写入剪贴板」）。
@@ -46,18 +46,12 @@ pub(crate) enum ClipboardOutcome {
 /// 线程创建失败（R-05 降级口径）→ 发送端为 `None`（`host/set_clipboard`
 /// 降级为不可用，调用方提示失败），接收端恒可用（空）。
 pub(crate) fn spawn() -> (Option<Sender<ClipboardRequest>>, Receiver<ClipboardOutcome>) {
-    let (req_tx, req_rx) = mpsc::channel::<ClipboardRequest>();
-    let (out_tx, out_rx) = mpsc::channel::<ClipboardOutcome>();
-    match std::thread::Builder::new()
-        .name("dd-clipboard".into())
-        .spawn(move || run_worker_loop(req_rx, out_tx, real_write))
-    {
-        Ok(_handle) => (Some(req_tx), out_rx),
-        Err(e) => {
-            log::error!("[dd-gui] 剪贴板工作线程创建失败：{e} —— host/set_clipboard 降级为不可用");
-            (None, out_rx)
-        }
-    }
+    crate::app::worker::spawn_named(
+        "dd-clipboard",
+        "剪贴板",
+        " —— host/set_clipboard 降级为不可用",
+        |req_rx, out_tx| run_worker_loop(req_rx, out_tx, real_write),
+    )
 }
 
 /// 工作线程主循环（写入函数可注入，单测用假写入）：逐条消费请求、写入、
@@ -67,22 +61,18 @@ pub(crate) fn run_worker_loop(
     out_tx: Sender<ClipboardOutcome>,
     write: impl Fn(&str) -> Result<(), String>,
 ) {
-    for req in rx.iter() {
-        let outcome = match write(&req.text) {
-            Ok(()) => ClipboardOutcome::Written {
-                ext_id: req.ext_id,
-                len: req.text.len(),
-                origin: req.origin,
-            },
-            Err(error) => ClipboardOutcome::Failed {
-                ext_id: req.ext_id,
-                error,
-                origin: req.origin,
-            },
-        };
-        // UI 端已关闭（进程退出中）时丢弃结果即可，不算错误
-        let _ = out_tx.send(outcome);
-    }
+    crate::app::worker::run_worker_loop(rx, out_tx, move |req| match write(&req.text) {
+        Ok(()) => ClipboardOutcome::Written {
+            ext_id: req.ext_id,
+            len: req.text.len(),
+            origin: req.origin,
+        },
+        Err(error) => ClipboardOutcome::Failed {
+            ext_id: req.ext_id,
+            error,
+            origin: req.origin,
+        },
+    });
 }
 
 /// 真实写入：每次请求新建 arboard 实例（与改前行为一致——Win32 剪贴板

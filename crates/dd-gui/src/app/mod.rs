@@ -31,6 +31,7 @@ pub(crate) mod refresh;
 pub(crate) mod toast_state;
 pub(crate) mod update_check;
 pub(crate) mod usage;
+pub(crate) mod worker;
 
 /// bin 入口（main.rs）需要的两个跨 crate 符号（facade 再导出）。
 pub use aggregate_job::{spawn_aggregation, AggregateEvent, AggregatePayload};
