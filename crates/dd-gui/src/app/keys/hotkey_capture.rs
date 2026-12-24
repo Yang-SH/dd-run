@@ -89,11 +89,16 @@ impl PaletteApp {
         // 超时兜底：钩子是全局模态（吞全键盘），超时自动取消防用户键盘
         // 「失灵」（Esc 始终可取消，本值为双保险）。
         if let Some(t) = self.hotkeys.capture_started {
-            if t.elapsed() > crate::platform::capture_hook::CAPTURE_TIMEOUT {
+            let elapsed = t.elapsed();
+            if elapsed > crate::platform::capture_hook::CAPTURE_TIMEOUT {
                 log::debug!("[dd-gui] 热键捕获超时（30s），自动取消");
                 self.end_hotkey_capture();
                 return;
             }
+            // 钩子吞键导致无输入事件驱动重绘（egui 按需帧）：预约到超时时刻
+            // 的唤醒，否则「捕获中不按任何键」时兜底超时永远不会被检查——
+            // LL 钩子会一直吞全系统键盘不释放（2026-12-24 真机 Alt+S 同源）。
+            ctx.request_repaint_after(crate::platform::capture_hook::CAPTURE_TIMEOUT - elapsed);
         }
         // 钩子事件优先（Windows 主路径）。每帧处理至多一个事件（捕获期
         // 击键速率远低于帧率，无需批量排空）。安装**异步**（v3）：`Ready`
@@ -277,20 +282,20 @@ impl PaletteApp {
     /// 同时防重复装钩子——重复装会先卸旧钩子线程再装新钩子，浪费且抖动）。
     /// v3：钩子安装**全异步**（UI 零阻塞）——`Ready` 前事件即达即可用；
     /// `Failed` 由 `handle_hotkey_capture` 处理（回落 egui + 可见反馈）。
-    pub(crate) fn start_hotkey_capture(&mut self) {
+    pub(crate) fn start_hotkey_capture(&mut self, ctx: &egui::Context) {
         if self.hotkeys.hotkey_capturing {
             self.end_hotkey_capture();
             return;
         }
         self.hotkeys.capture_target = crate::app::CaptureTarget::Slot0;
         self.hotkeys.command_slot_err = None;
-        self.begin_capture();
+        self.begin_capture(ctx);
     }
 
     /// N17：设置页「录制组合键」（命令槽绑定）——与 slot 0 捕获共用模态，
     /// `capture_target = CommandSlot`：对话框「保存」按目标路由（校验 +
     /// 槽位同步，不走 seq 确认流）；关键词在对话框内下拉选择。
-    pub(crate) fn start_command_hotkey_capture(&mut self) {
+    pub(crate) fn start_command_hotkey_capture(&mut self, ctx: &egui::Context) {
         if self.hotkeys.hotkey_capturing {
             self.end_hotkey_capture();
             return;
@@ -298,11 +303,11 @@ impl PaletteApp {
         self.hotkeys.capture_target = crate::app::CaptureTarget::CommandSlot;
         self.hotkeys.command_slot_err = None;
         self.hotkeys.command_slot_keyword = String::new();
-        self.begin_capture();
+        self.begin_capture(ctx);
     }
 
     /// 捕获公共装配（flags + LL 钩子异步安装；Windows 主路径 + egui 回落）。
-    fn begin_capture(&mut self) {
+    fn begin_capture(&mut self, ctx: &egui::Context) {
         self.hotkeys.hotkey_capturing = true;
         // A-6/A-05：焦点初始化在对话框首帧完成（此处无 ctx）。
         self.hotkeys.capture_focus_return = None;
@@ -321,7 +326,7 @@ impl PaletteApp {
         #[cfg(windows)]
         {
             let (tx, rx) = mpsc::channel();
-            match crate::platform::capture_hook::start(tx) {
+            match crate::platform::capture_hook::start(tx, ctx.clone()) {
                 Ok(guard) => {
                     // 守卫立即接管（任何时候 drop 都会卸钩子）；安装异步进行，
                     // 结果经 capture_rx 回发（Ready/Failed）。

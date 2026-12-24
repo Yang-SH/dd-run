@@ -36,8 +36,20 @@ use std::sync::Mutex;
 /// 裸 Esc 始终可取消，本值为双保险兜底。
 pub const CAPTURE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// 钩子发送端 + 唤醒用 egui 上下文（同一时刻至多一个捕获钩子）。
+///
+/// 必须带 `ctx` 做唤醒（2026-12-24 真机「无法设置热键：Alt+S」根因）：钩子
+/// 吞掉全部按键后 winit/egui 收不到输入事件、不会自行重绘；事件只进 mpsc
+/// 时 UI 帧永远不运行（`handle_hotkey_capture` 不被调用），按下组合键无任何
+/// 可见反馈。与热键线程（`hotkey.rs`）同口径：每次投递后 `request_repaint`。
+struct CaptureSink {
+    session: u64,
+    tx: mpsc::Sender<CaptureEvent>,
+    ctx: eframe::egui::Context,
+}
+
 /// 钩子发送端（static 存放，供回调读取；同一时刻至多一个捕获钩子）。
-static CAPTURE_TX: Mutex<Option<(u64, mpsc::Sender<CaptureEvent>)>> = Mutex::new(None);
+static CAPTURE_TX: Mutex<Option<CaptureSink>> = Mutex::new(None);
 
 /// 当前捕获会话；0 = 已取消。守卫与安装线程据此消除快速重入竞态。
 static ACTIVE_SESSION: AtomicU64 = AtomicU64::new(0);
@@ -325,9 +337,9 @@ impl Drop for CaptureHookGuard {
         {
             return;
         }
-        if let Ok(mut tx) = CAPTURE_TX.lock() {
-            if tx.as_ref().map(|(session, _)| *session) == Some(self.session) {
-                *tx = None;
+        if let Ok(mut sink) = CAPTURE_TX.lock() {
+            if sink.as_ref().map(|s| s.session) == Some(self.session) {
+                *sink = None;
             }
         }
         #[cfg(windows)]
@@ -349,14 +361,19 @@ impl Drop for CaptureHookGuard {
 }
 
 #[cfg(windows)]
-fn register_capture_sender(session: u64, tid: u32, tx: mpsc::Sender<CaptureEvent>) -> bool {
+fn register_capture_sender(
+    session: u64,
+    tid: u32,
+    tx: mpsc::Sender<CaptureEvent>,
+    ctx: eframe::egui::Context,
+) -> bool {
     let _session_lock = SESSION_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut slot = CAPTURE_TX.lock().unwrap_or_else(|e| e.into_inner());
     if ACTIVE_SESSION.load(Ordering::Acquire) != session {
         return false;
     }
     *THREAD_ID.lock().unwrap_or_else(|e| e.into_inner()) = Some((session, tid));
-    *slot = Some((session, tx));
+    *slot = Some(CaptureSink { session, tx, ctx });
     true
 }
 
@@ -366,7 +383,7 @@ fn capture_session_active(session: u64) -> bool {
         && CAPTURE_TX
             .lock()
             .ok()
-            .and_then(|g| g.as_ref().map(|(id, _)| *id))
+            .and_then(|g| g.as_ref().map(|s| s.session))
             == Some(session)
 }
 
@@ -376,9 +393,12 @@ fn send_capture_event(session: u64, event: CaptureEvent) {
         return;
     }
     if let Ok(slot) = CAPTURE_TX.lock() {
-        if let Some((id, tx)) = slot.as_ref() {
-            if *id == session {
-                let _ = tx.send(event);
+        if let Some(sink) = slot.as_ref() {
+            if sink.session == session {
+                let _ = sink.tx.send(event);
+                // 钩子吞键 → 无输入事件唤醒 egui：投递后主动请求重绘，
+                // 否则候选/取消/Ready 事件会滞留在 channel 直到下一次鼠标事件。
+                sink.ctx.request_repaint();
             }
         }
     }
@@ -387,7 +407,7 @@ fn send_capture_event(session: u64, event: CaptureEvent) {
 #[cfg(windows)]
 fn clear_capture_sender(session: u64) {
     if let Ok(mut slot) = CAPTURE_TX.lock() {
-        if slot.as_ref().map(|(id, _)| *id) == Some(session) {
+        if slot.as_ref().map(|s| s.session) == Some(session) {
             *slot = None;
         }
     }
@@ -409,8 +429,13 @@ fn finish_capture_session(session: u64) {
 ///   `Ready`（`SetWindowsHookExW` 成功）/ `Failed(摘要)`（两连安装失败）；
 /// - 宿主侧在 `Ready` 前保持 egui 基础捕获（Ctrl/Alt 组合永远可录）；
 /// - 宿主 drop 返回的 [`CaptureHookGuard`] 即取消安装/卸载钩子（任何时候）。
+/// - `ctx`：唤醒目标——每次事件投递后 `request_repaint()`（钩子吞键期间
+///   egui 没有其它唤醒源）。
 #[cfg(windows)]
-pub fn start(tx: mpsc::Sender<CaptureEvent>) -> Result<CaptureHookGuard, String> {
+pub fn start(
+    tx: mpsc::Sender<CaptureEvent>,
+    ctx: eframe::egui::Context,
+) -> Result<CaptureHookGuard, String> {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -441,7 +466,7 @@ pub fn start(tx: mpsc::Sender<CaptureEvent>) -> Result<CaptureHookGuard, String>
         .name("dd-capture-hook".into())
         .spawn(move || {
             let tid = unsafe { GetCurrentThreadId() };
-            if !register_capture_sender(session, tid, tx.clone())
+            if !register_capture_sender(session, tid, tx.clone(), ctx)
                 || !capture_session_active(session)
             {
                 return;
@@ -495,7 +520,10 @@ pub fn start(tx: mpsc::Sender<CaptureEvent>) -> Result<CaptureHookGuard, String>
 
 /// 非 Windows 平台：无 LL 钩子，恒 Err（调用方回落 egui 应用层捕获）。
 #[cfg(not(windows))]
-pub fn start(_tx: mpsc::Sender<CaptureEvent>) -> Result<CaptureHookGuard, String> {
+pub fn start(
+    _tx: mpsc::Sender<CaptureEvent>,
+    _ctx: eframe::egui::Context,
+) -> Result<CaptureHookGuard, String> {
     Err("仅 Windows 支持低级键盘钩子捕获".to_string())
 }
 
