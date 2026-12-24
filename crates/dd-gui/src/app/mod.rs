@@ -28,6 +28,8 @@ pub(crate) mod pool;
 /// N11 补缺：最近文件条目图标解析（Shell 文件类型图标后台抽取 + Root 回填）。
 pub(crate) mod recent_icons;
 pub(crate) mod refresh;
+/// 进程启动装配（原 bin `main.rs` 的辅助函数；`main.rs` 只留 `main()`）。
+pub mod startup;
 pub(crate) mod toast_state;
 pub(crate) mod update_check;
 pub(crate) mod usage;
