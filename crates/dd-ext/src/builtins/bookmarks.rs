@@ -423,24 +423,7 @@ mod sys {
 
     #[cfg(test)]
     mod tests {
-        use super::*;
-
-        /// N9：vendor 目录四家 Chromium 系（Chrome / Edge / Brave / Vivaldi，
-        /// 同构 `User Data` 布局）。
-        #[test]
-        fn vendor_dirs_cover_four_chromium_vendors() {
-            let local = Path::new(r"C:\Users\u\AppData\Local");
-            let dirs = vendor_dirs(local);
-            assert_eq!(dirs.len(), 4);
-            let names: Vec<&str> = dirs.iter().map(|(_, b)| *b).collect();
-            assert_eq!(names, vec!["Chrome", "Edge", "Brave", "Vivaldi"]);
-            assert!(dirs[0].0.ends_with(r"Google\Chrome\User Data"));
-            assert!(dirs[1].0.ends_with(r"Microsoft\Edge\User Data"));
-            assert!(dirs[2]
-                .0
-                .ends_with(r"BraveSoftware\Brave-Browser\User Data"));
-            assert!(dirs[3].0.ends_with(r"Vivaldi\User Data"));
-        }
+        include!("bookmarks/tests_windows.rs");
     }
 }
 
@@ -767,144 +750,9 @@ mod sys {
 
     #[cfg(test)]
     mod tests {
-        use super::*;
-
-        /// S3 + N9：vendor 目录随平台布局（macOS Application Support / Linux
-        /// .config），四家 Chromium 系各一；macOS Edge 目录名带空格。
-        #[test]
-        fn vendor_dirs_cover_four_chromium_vendors_per_platform() {
-            let home = Path::new("/home/u");
-            let dirs = vendor_dirs(home);
-            assert_eq!(dirs.len(), 4, "Chrome + Edge + Brave + Vivaldi");
-            let names: Vec<&str> = dirs.iter().map(|(_, b)| *b).collect();
-            assert_eq!(names, vec!["Chrome", "Edge", "Brave", "Vivaldi"]);
-            let joined = |i: usize| dirs[i].0.to_string_lossy().replace('\\', "/");
-            if cfg!(target_os = "macos") {
-                assert!(joined(0).ends_with("Library/Application Support/Google/Chrome"));
-                assert!(joined(1).ends_with("Library/Application Support/Microsoft Edge"));
-                assert!(
-                    joined(2).ends_with("Library/Application Support/BraveSoftware/Brave-Browser")
-                );
-                assert!(joined(3).ends_with("Library/Application Support/Vivaldi"));
-            } else {
-                assert!(joined(0).ends_with(".config/google-chrome"));
-                assert!(joined(1).ends_with(".config/microsoft-edge"));
-                assert!(joined(2).ends_with(".config/BraveSoftware/Brave-Browser"));
-                assert!(joined(3).ends_with(".config/vivaldi"));
-            }
-        }
-
-        /// S3：配置档发现口径 = 「含 Bookmarks 文件的子目录」（与 Windows
-        /// 分支同构）；无 Bookmarks 的子目录与文件条目跳过。
-        #[test]
-        fn collect_profiles_only_picks_dirs_with_bookmarks_file() {
-            let tmp = std::env::temp_dir().join(format!("ddrun-bm-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&tmp);
-            for prof in ["Default", "Profile 1", "System Profile"] {
-                std::fs::create_dir_all(tmp.join(prof)).unwrap();
-            }
-            std::fs::write(tmp.join("Default/Bookmarks"), "{}").unwrap();
-            std::fs::write(tmp.join("Profile 1/Bookmarks"), "{}").unwrap();
-            std::fs::write(tmp.join("loose-file"), "x").unwrap();
-            let mut out = Vec::new();
-            collect_profiles(&tmp, "Chrome", &mut out);
-            let _ = std::fs::remove_dir_all(&tmp);
-            assert_eq!(out.len(), 2, "Default + Profile 1 含书签文件");
-            assert!(
-                out.iter().all(|(_, b)| *b == "Chrome"),
-                "浏览器名恒为 Chrome"
-            );
-            // read_dir 位次平台相关（2026-10-31 CI 实证：macos APFS 与 linux
-            // ext4 目录序不同），断言集合成员而非位次。
-            assert!(
-                out.iter().any(|(p, _)| p.ends_with("Default/Bookmarks")),
-                "Default 配置档在列"
-            );
-        }
+        include!("bookmarks/tests_unix.rs");
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// N3：Chrome 真实结构样例——三根（书签栏/其他/移动设备）、嵌套文件夹、
-    /// url 节点；扁平化顺序 = 根序 + 深度优先，folder 路径 = `浏览器/根/子文件夹`。
-    #[test]
-    fn n3_parse_chrome_fixture_flattens_folders() {
-        let json = r#"{
-            "roots": {
-                "bookmark_bar": {
-                    "children": [
-                        {"type": "url", "name": "GitHub", "url": "https://github.com"},
-                        {"type": "folder", "name": "开发", "children": [
-                            {"type": "url", "name": "Rust", "url": "https://rust-lang.org"},
-                            {"type": "url", "name": "docs.rs", "url": "https://docs.rs"}
-                        ]},
-                        {"type": "url", "name": "  带空格名  ", "url": "https://example.com"}
-                    ],
-                    "name": "书签栏", "type": "folder"
-                },
-                "other": {"children": [], "name": "其他书签", "type": "folder"},
-                "synced": {"children": [
-                    {"type": "url", "name": "手机收藏", "url": "https://m.example.com"}
-                ], "name": "移动设备书签", "type": "folder"}
-            },
-            "version": 1
-        }"#;
-        let out = parse_bookmarks_json(json, "Chrome").expect("合法结构应解析成功");
-        assert_eq!(out.len(), 5);
-        assert_eq!(out[0].title, "GitHub");
-        assert_eq!(out[0].folder, "Chrome/书签栏");
-        assert_eq!(out[1].title, "Rust");
-        assert_eq!(out[1].folder, "Chrome/书签栏/开发");
-        assert_eq!(out[2].title, "docs.rs");
-        assert_eq!(out[2].folder, "Chrome/书签栏/开发");
-        assert_eq!(out[3].title, "带空格名", "标题 trim");
-        assert_eq!(out[4].title, "手机收藏");
-        assert_eq!(out[4].folder, "Chrome/移动设备书签");
-    }
-
-    /// N3：损坏 / 非法结构回落 None（调用方跳过该文件，不挂起不 panic）；
-    /// 缺 url 字段的节点跳过、未知 type 跳过（向前兼容）。
-    #[test]
-    fn n3_parse_corrupt_and_unknown_nodes_are_tolerated() {
-        assert!(parse_bookmarks_json("not json", "Chrome").is_none());
-        assert!(parse_bookmarks_json("{}", "Chrome").is_none(), "缺 roots");
-        assert!(
-            parse_bookmarks_json(r#"{"roots": "x"}"#, "Chrome").is_none(),
-            "roots 非对象"
-        );
-        let weird = r#"{"roots": {
-            "bookmark_bar": {"children": [
-                {"type": "url", "name": "缺url"},
-                {"type": "weird", "name": "未知类型"},
-                {"type": "url", "name": "正常", "url": "https://ok"},
-                {"type": "url", "name": "", "url": "https://empty-title"}
-            ]},
-            "other": {"children": [], "type": "folder"},
-            "synced": {"children": [], "type": "folder"}
-        }}"#;
-        let out = parse_bookmarks_json(weird, "Edge").expect("结构合法应成功");
-        assert_eq!(out.len(), 1, "缺 url / 空 title / 未知 type 均跳过");
-        assert_eq!(out[0].title, "正常");
-        assert_eq!(out[0].folder, "Edge/书签栏");
-    }
-
-    /// N3：条目上限——超过 [`MAX_ENTRIES`] 截断且解析不挂起（cap 语义在
-    /// 解析层收口，顶层构建与 invoke 共用同一快照）。
-    #[test]
-    fn n3_parse_truncates_at_cap() {
-        let children: Vec<String> = (0..MAX_ENTRIES + 500)
-            .map(|i| format!(r#"{{"type": "url", "name": "b{i}", "url": "https://x/{i}"}}"#))
-            .collect();
-        let json = format!(
-            r#"{{"roots": {{"bookmark_bar": {{"children": [{}], "type": "folder"}},
-            "other": {{"children": [], "type": "folder"}}, "synced": {{"children": [], "type": "folder"}}}}}}"#,
-            children.join(",")
-        );
-        let out = parse_bookmarks_json(&json, "Chrome").expect("应解析成功");
-        assert_eq!(out.len(), MAX_ENTRIES, "恰在 cap 截断");
-        assert_eq!(out[MAX_ENTRIES - 1].title, format!("b{}", MAX_ENTRIES - 1));
-    }
-}
+mod tests;
