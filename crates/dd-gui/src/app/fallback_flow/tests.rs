@@ -185,3 +185,104 @@ fn engine_change_invalidates_cached_fallback_templates() {
         "clear 后应重新拉取新引擎模板"
     );
 }
+
+// ── A2（2026-12-24）：有内联文件行时剔除「在文件中搜索 …」兜底入口 ──────────
+
+fn file_search_query_template() -> CommandItem {
+    CommandItem {
+        id: "files.search.query".to_string(),
+        title: "在文件中搜索 {query}".to_string(),
+        subtitle: Some("用 Everything 搜索本地文件".to_string()),
+        icon: None,
+        section: Some("文件".to_string()),
+        tags: None,
+        details: None,
+        text_to_suggest: None,
+        more_commands: None,
+        command: CommandRef::Page {
+            page_id: "files.results".to_string(),
+        },
+    }
+}
+
+/// A2：根页已有内联文件行时剔除兜底入口「在文件中搜索 …」（与「查看更多文件结果」
+/// 同动作，同屏即重复行），其他兜底项保留并接在文件行之后；内联文件行清空后
+/// 该入口恢复（无文件行时仍可从兜底入口进文件页）。
+#[test]
+fn sync_fallback_drops_file_search_entry_when_inline_rows_present() {
+    let mut app = make_app();
+    app.pool.aggregating = false;
+    app.view.stack.root_mut().list = PanelState::new(vec![PanelItem::new("Open Settings")]);
+    app.view.stack.root_mut().list.set_query("补丁");
+    app.pool.fallback_store.store(
+        "com.ddrun.filesearch",
+        "File Search",
+        vec![file_search_query_template()],
+    );
+    app.pool.fallback_store.store(
+        "com.ddrun.websearch",
+        "Web Search",
+        vec![websearch_template("Google")],
+    );
+
+    // 无内联文件行：文件搜索兜底入口可见（其他兜底项也在）
+    app.sync_fallback();
+    let ids: Vec<&str> = app
+        .view
+        .stack
+        .current()
+        .list
+        .filtered()
+        .map(|(_, it)| it.id.as_str())
+        .collect();
+    assert!(
+        ids.contains(&"files.search.query"),
+        "无文件行时保留文件搜索兜底入口：{ids:?}"
+    );
+    assert!(
+        ids.contains(&"websearch.Google.query"),
+        "其他兜底项不受影响：{ids:?}"
+    );
+
+    // 内联文件行到达：剔除文件搜索兜底入口，剩余兜底项接在文件行之后
+    app.view
+        .stack
+        .root_mut()
+        .list
+        .set_inline_items(vec![PanelItem::new("汉化补丁.zip")]);
+    app.sync_fallback();
+    let ids: Vec<&str> = app
+        .view
+        .stack
+        .current()
+        .list
+        .filtered()
+        .map(|(_, it)| it.id.as_str())
+        .collect();
+    assert!(
+        !ids.contains(&"files.search.query"),
+        "有内联文件行时文件搜索兜底入口应让位：{ids:?}"
+    );
+    assert_eq!(
+        ids.last(),
+        Some(&"websearch.Google.query"),
+        "其他兜底项仍接在文件行之后：{ids:?}"
+    );
+    assert_eq!(ids.first(), Some(&"汉化补丁.zip"), "文件行居首：{ids:?}");
+
+    // 内联文件行清空（如改查询 / 失败 / 关闭内联）：兜底入口恢复
+    app.view.stack.root_mut().list.clear_inline_items();
+    app.sync_fallback();
+    let ids: Vec<&str> = app
+        .view
+        .stack
+        .current()
+        .list
+        .filtered()
+        .map(|(_, it)| it.id.as_str())
+        .collect();
+    assert!(
+        ids.contains(&"files.search.query"),
+        "内联文件行清空后文件搜索兜底入口恢复：{ids:?}"
+    );
+}

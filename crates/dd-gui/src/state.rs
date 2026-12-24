@@ -160,7 +160,7 @@ pub enum Selected {
 /// （宿主按 §6.2 从扩展 `fallback_commands` 模板渲染得到，见 [`crate::fallback`]）。
 /// 显示规则：查询**非空**且常规 `items` **全部不匹配**时，可见列表切换为
 /// `fallback`（原样展示，不再二次过滤——它们已按当前查询渲染好），**根页内联
-/// 文件行接在兜底项之后**（内联行不算「常规命中」，见 [`Self::has_regular_match`]）；
+/// 文件行排在兜底项之前**（内联行不算「常规命中」，见 [`Self::has_regular_match`]）；
 /// 其余情况（空查询 / 常规有匹配）与 M1–M3 一致，fallback 不参与。
 #[derive(Debug, Clone, PartialEq)]
 pub struct PanelState {
@@ -316,8 +316,13 @@ impl PanelState {
             if self.fallback == items {
                 return;
             }
+            // 2026-12-24（A2 去重）：兜底集可能随内联文件行到达/清空而增删条目
+            // （「在文件中搜索 …」在有文件行时被剔除）——替换前记选中身份，替换后
+            // 按身份恢复，避免删行让下标漂移/越界把高亮跳回首行；身份已不在可见集
+            // 时回落夹紧。
+            let anchor = self.selected_identity();
             self.fallback = items;
-            self.clamp_selection();
+            self.restore_identity(anchor);
         }
     }
 
@@ -435,11 +440,20 @@ impl PanelState {
     /// 根页非空查询且结果落地时调用。选中项按 `(ext_id, id)` 恢复，id 因
     /// 扩展重新注册而漂移时按 `(ext_id, subtitle)` 兜底恢复（文件行 subtitle
     /// 为稳定路径）。
+    ///
+    /// 例外（2026-12-24）：兜底模式下文件行排在列首（见 [`Self::filtered`]）。
+    /// 文件结果**首次到达**时若选中的仍是兜底默认首行（下标 0、用户没挪过），
+    /// 选中改落首行（= 首条文件，Enter 直接打开文件），不按身份钉回被挤到后面
+    /// 的兜底项。
     pub fn set_inline_items(&mut self, new_items: Vec<PanelItem>) {
         let at = self.command_end();
         if self.items[at..] == new_items[..] {
             return;
         }
+        // 2026-12-24 真机反馈「搜索文件时回车应该是打开选中的文件」：兜底模式下
+        // 内联文件行在兜底入口之前，默认首行若仍停在兜底项，回车只会打开文件页。
+        let follow_top_row =
+            self.inline_len == 0 && self.is_fallback_mode() && self.selected_index() == Some(0);
         let selected = self
             .selected_item()
             .map(|it| (it.ext_id.clone(), it.id.clone(), it.subtitle.clone()));
@@ -447,6 +461,10 @@ impl PanelState {
         self.items.extend(new_items);
         self.inline_len = self.items.len() - at;
         self.recompute_visible();
+        if follow_top_row {
+            self.reset_selection();
+            return;
+        }
         let restored = selected
             .as_ref()
             .is_some_and(|(ext_id, id, _)| self.select_by_identity(ext_id, id));
@@ -472,8 +490,7 @@ impl PanelState {
         self.clamp_selection();
     }
 
-    /// 当前内联文件结果条数（测试与状态机用）。
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// 当前内联文件结果条数（状态机与兜底去重用）。
     pub(crate) fn inline_len(&self) -> usize {
         self.inline_len
     }
@@ -500,15 +517,16 @@ impl PanelState {
     /// 由 [`Self::recompute_visible`] 在查询变化时一次性算好。
     pub fn filtered(&self) -> Box<dyn Iterator<Item = (usize, &PanelItem)> + '_> {
         if self.is_fallback_mode() {
-            // 2026-12-14：兜底项在前、根页内联文件行紧随其后（文件行不算常规
-            // 命中，不会再把兜底项顶掉）。兜底项已按查询渲染好、文件行本就是扩展
-            // 的相关性序（含末尾「查看更多」），此处只做拼接不重排；位置下标 =
-            // 拼接后的可见序。
+            // 2026-12-24：根页内联文件行在前、兜底项接在其后（2026-12-14 的「兜底
+            // 在前」让首行恒为「在文件中搜索 …」，回车打开的是文件页而不是选中的
+            // 文件）。文件行不算常规命中、不会把兜底项顶掉；兜底项已按查询渲染
+            // 好、文件行本就是扩展的相关性序（含末尾「查看更多」），此处只做拼接
+            // 不重排；位置下标 = 拼接后的可见序。
             let command_end = self.command_end();
             return Box::new(
-                self.fallback
+                self.items[command_end..]
                     .iter()
-                    .chain(self.items[command_end..].iter())
+                    .chain(self.fallback.iter())
                     .enumerate(),
             );
         }
@@ -522,8 +540,8 @@ impl PanelState {
 
     /// 是否处于 fallback 展示模式：查询非空、常规项全部不匹配、且有兜底项。
     ///
-    /// 「常规项」不含根页内联文件行——它们在 [`Self::filtered`] 里作为兜底项
-    /// 的后续段落展示。否则文件结果一到达就会把「在 X 搜索 …」这类兜底入口
+    /// 「常规项」不含根页内联文件行——它们在 [`Self::filtered`] 里排在兜底项
+    /// 之前展示。否则文件结果一到达就会把「在 X 搜索 …」这类兜底入口
     /// 整段顶掉（列表看起来被替换了一次）。
     pub fn is_fallback_mode(&self) -> bool {
         !self.query.is_empty() && !self.fallback.is_empty() && !self.has_regular_match()
