@@ -649,7 +649,7 @@ mod tests {
             assert!(!user32.is_null(), "user32 应已加载");
             let proc_addr = GetProcAddress(user32, UNHOOK_EXPORT_NAME.as_ptr().cast());
             assert!(
-                !proc_addr.is_none(),
+                proc_addr.is_some(),
                 "user32 应按 {UNHOOK_EXPORT_NAME:?} 解析到 UnhookWindowsHookEx"
             );
         }

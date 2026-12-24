@@ -39,7 +39,7 @@ pub(crate) fn run_as_admin(_path: &str) -> Result<(), String> {
     Err("仅 Windows 支持提权运行".to_string())
 }
 
-/// 路径字符门控（F9/P6.1，2026-10-10）：与 `dd-ext/src/bin/search.rs` 的
+/// 路径字符门控（F9/P6.1，2026-10-10）：与 `dd-ext-search/src/search/invoke.rs` 的
 /// `valid_reveal_path`（S-08）**同规则**——拒绝双引号 / 控制字符（含 \t\n\r
 /// 与 0x7F）/ `%` / `^`。explorer 参数为单 arg 直传（无 shell 中间层），但
 /// 参数仍会被 explorer 二次解析（`%VAR%` 展开、`^` 转义），纵深防御与其对齐。
@@ -97,7 +97,7 @@ pub(crate) fn reveal_in_folder(_path: &str) -> Result<(), String> {
 /// **静默**交给系统处理器或浏览器参数。收窄 scheme 白名单即消除这一整类调用。
 ///
 /// 为什么**保留** `file://`：文件搜索扩展的「打开」动作正是用
-/// `host/open_url` + `file://`（`bin/search.rs` 约 :1492）打开用户选中的文件；
+/// `host/open_url` + `file://`（`dd-ext-search/src/search/invoke.rs`）打开用户选中的文件；
 /// 一律只放行 http(s) 会**直接打断该功能**（功能回归）。`file://` 的语义是
 /// 「双击等价」（目录 → Explorer、文件 → 关联程序），属**设计如此**，故本策略只做
 /// scheme 收窄、不改其行为；调用点另记扩展 id 以便溯源。

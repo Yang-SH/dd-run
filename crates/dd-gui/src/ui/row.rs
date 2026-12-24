@@ -340,7 +340,7 @@ fn row_tooltip_text(item: &PanelItem, title_truncated: bool) -> String {
 
 /// 是否文件搜索结果（驱动右列由「类别标签」改显「所在文件夹路径」）。
 ///
-/// 判据 = `tags` 含 `"files"`（`dd-ext/src/bin/search.rs::to_command_item`
+/// 判据 = `tags` 含 `"files"`（`dd-ext-search/src/search/items.rs::to_command_item`
 /// 下发，协议零改动）**且** `subtitle` 形如绝对路径。后者是必需的：文件搜索
 /// 扩展的入口项 `files.search` 与 `files.search.query` 同样带 `"files"` 标签，
 /// 但副标题是说明文案（「输入关键词搜索本地文件」）而非路径，不能误判。
