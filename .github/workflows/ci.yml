@@ -394,9 +394,9 @@ jobs:
           -p dd-gui -p dd-protocol --bench hot_paths --bench decoder --
           --save-baseline base --warm-up-time 1 --measurement-time 2 --sample-size 20
 
-      # 仅合并 criterion 基线目录供 bench_compare 读取；编译产物不跨树复用。
+      # 仅合并 criterion 基线目录供 bench_compare 读取；先清掉缓存可能带回的旧 target/criterion。
       - name: Merge base criterion baseline
-        run: mkdir -p target && cp -R target-base/criterion target/criterion
+        run: rm -rf target/criterion && mkdir -p target && cp -R target-base/criterion target/criterion
 
       - name: Bench (PR head)
         run: >
