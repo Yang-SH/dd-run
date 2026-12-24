@@ -1120,12 +1120,33 @@ impl PaletteApp {
         if let Some(scope) = self.window.mouse_hide.as_mut() {
             scope.apply(ctx);
         }
-        crate::ui::chrome::chrome_begin(self, ctx);
+        let fx = crate::ui::chrome::chrome_begin(&mut self.window, ctx);
+        if fx.refresh_backdrop {
+            self.refresh_backdrop(ctx);
+        }
+        if fx.hide {
+            self.hide(ctx);
+        }
         crate::ui::panel::draw_panel(self, ui);
         self.e2e_report(); // E2E：本帧绘制完成 → 结算首屏样本（若落地发生在本帧）
-        crate::ui::toast::draw_toast(self, ctx);
-        crate::ui::confirm::draw_confirm(self, ctx);
-        crate::ui::context_menu::draw_context_menu(self, ctx, ui);
+        crate::ui::toast::draw_toast(&mut self.overlay, &self.view, &self.hotkeys, ctx);
+        let confirm =
+            crate::ui::confirm::draw_confirm(&mut self.overlay, self.view.lang_effective, ctx);
+        if let Some((ext_id, params)) = confirm.invoke {
+            self.dispatch_invoke(ctx, &ext_id, params);
+        }
+        crate::ui::confirm::restore_focus(ctx, confirm.restore_focus);
+        match crate::ui::context_menu::draw_context_menu(&mut self.overlay, ctx, ui) {
+            crate::ui::context_menu::CtxMenuAction::None => {}
+            crate::ui::context_menu::CtxMenuAction::Close => {
+                self.overlay.close_ctx_menu_with_exit()
+            }
+            crate::ui::context_menu::CtxMenuAction::Reopen(pos) => {
+                self.overlay.close_ctx_menu_with_exit();
+                self.reopen_ctx_menu_at(ctx, pos);
+            }
+            crate::ui::context_menu::CtxMenuAction::Activate => self.activate_ctx_menu(ctx),
+        }
         // 启动首帧强制隐藏：搜索框 TextEdit、结果行 hover、图标按钮会在绘制
         // 阶段把早段 `None` 覆盖成 Text/Default/PointingHand。用户真实移动前
         // 在此再压一次 `None`；移动后不再强制，控件 hover 光标恢复。
@@ -1134,7 +1155,7 @@ impl PaletteApp {
         }
         // v4.10 D36：帧尾缩放热区光标覆盖 + 按下发起 BeginResize（帧尾调用
         // 让光标图标覆盖任何控件 hover 光标，如输入框 Text）。
-        crate::ui::chrome::chrome_end(self, ctx);
+        crate::ui::chrome::chrome_end(&mut self.window, ctx);
         // v4.7 材质切换防闪：本帧绘制/呈现完毕后递减倒计时，归零时窗口已连续
         // 呈现多个不透明帧，此时清 DWM 材质不可见（材质在不透明面板后面）。
         if self.window.backdrop_clear_countdown > 0 {

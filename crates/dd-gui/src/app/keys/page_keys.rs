@@ -193,7 +193,7 @@ impl PaletteApp {
         if keys.esc || (keys.enter && cancel_focused) {
             // F-04：关框留一份淡出快照（取消没有动作可执行，取消即终态）。
             let focus_return = self.overlay.confirm.as_ref().and_then(|d| d.focus_return);
-            crate::ui::confirm::begin_confirm_exit(self);
+            crate::ui::confirm::begin_confirm_exit(&mut self.overlay);
             crate::ui::confirm::restore_focus(ctx, focus_return);
         } else if keys.enter {
             // F-04：确认动作在这一帧就执行完，快照只负责把「已关闭」画完。
@@ -214,7 +214,7 @@ impl PaletteApp {
             return false;
         }
         if keys.esc {
-            self.close_ctx_menu_with_exit();
+            self.overlay.close_ctx_menu_with_exit();
         } else if keys.enter {
             self.activate_ctx_menu(ctx);
         } else if keys.down || keys.tab {

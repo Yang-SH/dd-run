@@ -1,5 +1,6 @@
 //! 右键菜单：纯逻辑映射、开合与激活（设计稿 10B，D18/D19）。
 
+use crate::app::OverlayState;
 use crate::app::PaletteApp;
 use crate::platform::reveal_in_folder;
 use crate::settings::Lang;
@@ -114,19 +115,21 @@ impl CtxMenuExit {
     }
 }
 
-impl PaletteApp {
-    // ── 右键菜单（设计稿 10B，v4.4）─────────────────────────────────
-
+impl OverlayState {
     /// F-04：关闭菜单并留一份**出场快照**（滚动关闭 / 点外部 / 激活项 / 就地重开
     /// 四条路径共用）。
     ///
-    /// `overlay.ctx_menu` 仍然立即清零——单例浮层语义、`ctx_row_rects` 清理与
+    /// `ctx_menu` 仍然立即清零——单例浮层语义、`ctx_row_rects` 清理与
     /// `activate_ctx_menu` 的 `take` 都不改；淡出只是额外画一层不接交互的副本。
     pub(crate) fn close_ctx_menu_with_exit(&mut self) {
-        if let Some(state) = self.overlay.ctx_menu.take() {
-            self.overlay.ctx_menu_exit = Some(CtxMenuExit::new(&state));
+        if let Some(state) = self.ctx_menu.take() {
+            self.ctx_menu_exit = Some(CtxMenuExit::new(&state));
         }
     }
+}
+
+impl PaletteApp {
+    // ── 右键菜单（设计稿 10B，v4.4）─────────────────────────────────
 
     /// 打开右键菜单：按 D18 映射固化菜单内容，焦点落在第一项（默认动作）。
     pub(crate) fn open_ctx_menu(

@@ -1,10 +1,18 @@
 //! 右键菜单浮层绘制（设计稿 10B）。
 
 use crate::app::ctx_menu::{CtxEntry, CtxRow};
-use crate::app::PaletteApp;
+use crate::app::OverlayState;
 use crate::theme;
 use crate::ui::widgets::text_width;
 use eframe::egui;
+
+/// 菜单绘制结束后由调用方执行的 app 层动作（激活项会访问扩展池与视图栈）。
+pub(crate) enum CtxMenuAction {
+    None,
+    Close,
+    Reopen(egui::Pos2),
+    Activate,
+}
 
 /// 右键菜单绘制（10B.1）：
 /// - **透明点击捕获层**（Foreground）：点击面板其他区域即关闭（D19），
@@ -16,32 +24,35 @@ use eframe::egui;
 /// - 定位（D20）：指针锚点 +2,2（键盘 = 选中行底边左缘）；下越界先向上翻转、
 ///   再在面板内 8px 边距内夹紧，绝不溢出。尺寸绘制前经 `ctx.fonts` 确定性
 ///   预量（复用 [`text_width`]），同帧完成 clamp（无首帧闪烁）。
-pub(crate) fn draw_context_menu(app: &mut PaletteApp, ctx: &egui::Context, ui: &egui::Ui) {
+pub(crate) fn draw_context_menu(
+    overlay: &mut OverlayState,
+    ctx: &egui::Context,
+    ui: &egui::Ui,
+) -> CtxMenuAction {
     // F-04：入场 200ms 淡入 + 8px 下滑；缺席帧先播种 false。
-    let present = app.overlay.ctx_menu.is_some();
+    let present = overlay.ctx_menu.is_some();
     let entrance = theme::entrance(ctx, egui::Id::new("ctx-menu-entrance"), present);
     // D19：列表滚动/改选即关闭——滚动会使锚点与行的对应关系漂移。
     if present {
         let scrolled = ctx.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO);
         if scrolled {
-            app.close_ctx_menu_with_exit();
+            overlay.close_ctx_menu_with_exit();
         }
     }
 
     // F-04 出场：与 Toast 同款——关闭瞬间留绘制快照，淡出 200ms 后丢弃。
     // 快照**不铺点击捕获层**、不接 hover/点击/播报；动画关闭时直接丢弃。
-    let present = app.overlay.ctx_menu.is_some();
+    let present = overlay.ctx_menu.is_some();
     let exit = if present || !theme::ui_animations_enabled() {
-        app.overlay.ctx_menu_exit = None;
+        overlay.ctx_menu_exit = None;
         None
     } else {
-        let progress = app
-            .overlay
+        let progress = overlay
             .ctx_menu_exit
             .as_ref()
             .and_then(|ghost| ghost.progress());
         if progress.is_none() {
-            app.overlay.ctx_menu_exit = None;
+            overlay.ctx_menu_exit = None;
         }
         progress
     };
@@ -49,10 +60,10 @@ pub(crate) fn draw_context_menu(app: &mut PaletteApp, ctx: &egui::Context, ui: &
         ctx.request_repaint();
     }
 
-    let (rows, anchor, focus) = match (&app.overlay.ctx_menu, &app.overlay.ctx_menu_exit) {
+    let (rows, anchor, focus) = match (&overlay.ctx_menu, &overlay.ctx_menu_exit) {
         (Some(state), _) => (state.rows.clone(), state.anchor, state.focus),
         (None, Some(ghost)) => (ghost.rows.clone(), ghost.anchor, ghost.focus),
-        (None, None) => return,
+        (None, None) => return CtxMenuAction::None,
     };
     let exiting = exit.is_some();
     // 入场：透明度 `entrance`、位移 +8 → 0；出场：透明度 1-p、位移继续下滑到 +8。
@@ -82,23 +93,24 @@ pub(crate) fn draw_context_menu(app: &mut PaletteApp, ctx: &egui::Context, ui: &
     // 焦点/激活回写：悬停接管焦点（Windows 菜单惯例，Enter 激活悬停项）；
     // 激活 → 关闭菜单并执行动作；点击菜单外 → 仅关闭。淡出副本不改状态。
     if exiting {
-        return;
+        return CtxMenuAction::None;
     }
     if let Some(i) = hover_focus {
-        if let Some(state) = app.overlay.ctx_menu.as_mut() {
+        if let Some(state) = overlay.ctx_menu.as_mut() {
             state.focus = i;
         }
     }
     if let Some(i) = activated {
-        if let Some(state) = app.overlay.ctx_menu.as_mut() {
+        if let Some(state) = overlay.ctx_menu.as_mut() {
             state.focus = i;
         }
-        app.activate_ctx_menu(ctx);
+        CtxMenuAction::Activate
     } else if let Some(pos) = secondary_at {
-        app.close_ctx_menu_with_exit();
-        app.reopen_ctx_menu_at(ctx, pos);
+        CtxMenuAction::Reopen(pos)
     } else if dismissed {
-        app.close_ctx_menu_with_exit();
+        CtxMenuAction::Close
+    } else {
+        CtxMenuAction::None
     }
 }
 

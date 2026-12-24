@@ -1,6 +1,6 @@
 //! 图标：IconView 解析、纹理缓存、glyph/path 绘制。
 
-use crate::app::PaletteApp;
+use crate::app::UiViewState;
 use crate::state::PanelItem;
 use crate::theme;
 use dd_protocol::model::IconKind;
@@ -121,18 +121,18 @@ pub(crate) fn decode_icon_image(bytes: &[u8]) -> Option<egui::ColorImage> {
 /// F8（2026-10-10）：只读图标解析（原 `resolve_icons` 的借用化重构，M5 批次 2 演进）——
 /// 参数改借用 `&PanelItem`（内部只读 `icon` 字段，从不拥有项数据），且**不写
 /// 缓存**：miss 项的读盘/解码产物收集进返回值 [`IconCacheWrites`]，由调用方在
-/// items 借用结束后经 [`ingest_icon_writes`] 统一落盘。这样 `&PaletteApp`
+/// items 借用结束后经 [`ingest_icon_writes`] 统一落盘。这样 `&UiViewState`
 /// 只读与调用方的 `items` 不可变借用共存合法（绘制段全借用的前提）。
 ///
 /// 缓存语义不变（M3/M5 口径）：
 /// - `glyph` → 原文直接渲染（图标字体已在 `setup_cjk_fonts` 装入字形回退链）；
-/// - `path` → 查 `app.view.icon_cache`；未命中则读盘 + [`decode_icon_image`]；
+/// - `path` → 查 `view.icon_cache`；未命中则读盘 + [`decode_icon_image`]；
 ///   读盘/解码失败 → 占位 glyph（[`PLACEHOLDER_GLYPH`]）+ 负缓存记档；
 /// - `url` → 留接口暂缓（M5 决策：不做网络下载），弱色占位 glyph（I1）；
 /// - 无 icon → 弱色占位 glyph（I1 修订设计稿 04：原「空列」改为占位符，
 ///   对齐不变、观感不再像「图标缺失」）。
 pub(crate) fn resolve_icons_readonly(
-    app: &PaletteApp,
+    view: &UiViewState,
     ctx: &egui::Context,
     items: &[(usize, &PanelItem)],
 ) -> (HashMap<usize, IconView>, IconCacheWrites) {
@@ -162,7 +162,7 @@ pub(crate) fn resolve_icons_readonly(
                         // 已建的纹理，避免同一张图重复解码 + 上传。
                         if let Some((_, tex)) = writes.fluent.iter().find(|(c, _)| *c == ch) {
                             IconView::Fluent { tex: tex.clone() }
-                        } else if let Some(tex) = app.view.fluent_glyph_cache.get(&ch) {
+                        } else if let Some(tex) = view.fluent_glyph_cache.get(&ch) {
                             IconView::Fluent { tex: tex.clone() }
                         } else {
                             match decode_icon_image(bytes) {
@@ -189,12 +189,12 @@ pub(crate) fn resolve_icons_readonly(
                 }
             }
             IconKind::Path => {
-                if let Some((tex, dark)) = app.view.icon_cache.get(&icon.value) {
+                if let Some((tex, dark)) = view.icon_cache.get(&icon.value) {
                     IconView::Texture {
                         tex: tex.clone(),
                         dark: *dark,
                     }
-                } else if app.view.icon_failed.contains(&icon.value) {
+                } else if view.icon_failed.contains(&icon.value) {
                     // 负缓存命中：读盘/解码已失败过，直接回落占位 glyph，
                     // 不再每帧重试（避免失败 eprintln 刷屏）。
                     IconView::Glyph {
@@ -234,15 +234,15 @@ pub(crate) fn resolve_icons_readonly(
 
 /// F8：把只读解析阶段收集的缓存产物落盘（items 借用结束后调用，`&mut self`）。
 /// 语义与原 `resolve_icons` 的即时写入一致（cache 正缓存 / failed 负缓存）。
-pub(crate) fn ingest_icon_writes(app: &mut PaletteApp, writes: IconCacheWrites) {
+pub(crate) fn ingest_icon_writes(view: &mut UiViewState, writes: IconCacheWrites) {
     for (key, entry) in writes.cache {
-        app.view.icon_cache.insert(key, entry);
+        view.icon_cache.insert(key, entry);
     }
     for key in writes.failed {
-        app.view.icon_failed.insert(key);
+        view.icon_failed.insert(key);
     }
     for (ch, tex) in writes.fluent {
-        app.view.fluent_glyph_cache.insert(ch, tex);
+        view.fluent_glyph_cache.insert(ch, tex);
     }
 }
 

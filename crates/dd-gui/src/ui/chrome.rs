@@ -21,9 +21,17 @@
 //! - **尺寸语义（D36 grill 决策）**：手动缩放仅本显示周期有效——
 //!   `show()` 唤起重置栈顶页默认尺寸并仍居中光标屏（见 `lifecycle.rs`）。
 
-use crate::app::PaletteApp;
+use crate::app::WindowState;
 use eframe::egui;
 use std::time::Instant;
+
+/// 帧首 chrome 处理产生、需由 app 层执行的副作用（保持原调用顺序：
+/// 先 `refresh_backdrop`，再在 `hide_pending` 时 `hide`）。
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChromeEffects {
+    pub refresh_backdrop: bool,
+    pub hide: bool,
+}
 
 /// 边缘热区厚度（非角段，px）。
 const EDGE: f32 = 6.0;
@@ -104,15 +112,15 @@ fn current_screen_rect(ctx: &egui::Context) -> egui::Rect {
 /// `interactive_rects_last_pass()` 判定，该集合只含 click/drag 控件、不含
 /// hover-only 背景）时记录候选起点；指针移动超过阈值再发 `StartDrag`。
 /// 这样前台控件 click 完全不受干扰。
-pub(crate) fn chrome_begin(app: &mut PaletteApp, ctx: &egui::Context) {
-    if app.window.native_resize {
-        app.window.drag_candidate = None;
+pub(crate) fn chrome_begin(window: &mut WindowState, ctx: &egui::Context) -> ChromeEffects {
+    let mut effects = ChromeEffects::default();
+    if window.native_resize {
+        window.drag_candidate = None;
         let released = !ctx.input(|i| i.pointer.primary_down());
         // v4.16 兜底：winit 吞掉左键释放（上游 #2192/#2999 一类场景）时
         // 旗标永不清除 → chrome 永久禁用。超 3s 视为释放事件丢失，强制按
         // 「循环已结束」处理。
-        let expired = app
-            .window
+        let expired = window
             .native_resize_since
             .is_some_and(|t| t.elapsed() >= std::time::Duration::from_secs(3));
         if expired && !released {
@@ -120,23 +128,23 @@ pub(crate) fn chrome_begin(app: &mut PaletteApp, ctx: &egui::Context) {
         }
         if released || expired {
             log::debug!("[dd-gui] chrome：原生模态循环结束（旗标清除 + 强制重绘 + 刷新材质）");
-            app.window.native_resize = false;
-            app.window.native_resize_since = None;
+            window.native_resize = false;
+            window.native_resize_since = None;
             // v4.12 真机修复：原生缩放/拖拽模态循环结束后的首帧强制重绘，
             // 避免窗口内容停留在循环开始前的空底或旧帧。
             ctx.request_repaint();
             // 透明材质（云母/亚克力）在模态循环期间可能失效，循环结束后刷新
             // DWM 材质以确保面板内容可恢复显示。
-            app.refresh_backdrop(ctx);
+            effects.refresh_backdrop = true;
             // v4.16：模态循环内被推迟的 hide（`Visible(false)` 在 SC_MOVE
             // 循环内会被 Windows 忽略）在循环结束后补执行。
-            if app.window.hide_pending {
-                app.window.hide_pending = false;
+            if window.hide_pending {
+                window.hide_pending = false;
                 log::debug!("[dd-gui] chrome：补执行模态循环内推迟的 hide()");
-                app.hide(ctx);
+                effects.hide = true;
             }
         }
-        return;
+        return effects;
     }
     // 窗口屏幕矩形：egui 0.36 无 `Context::screen_rect()`，取本帧视口矩形
     // （与视口命令同一坐标系）。`raw.screen_rect` 为 `Option<Rect>`，
@@ -152,14 +160,14 @@ pub(crate) fn chrome_begin(app: &mut PaletteApp, ctx: &egui::Context) {
     // 主键刚按下：仅在「空白区」记录拖拽候选（缩放热区优先给 chrome_end，
     // 交互控件上则交给该控件处理，不抢 press）。
     if pointer.primary_pressed() {
-        app.window.drag_candidate = pointer
+        window.drag_candidate = pointer
             .press_origin()
             .filter(|&o| edge_zone(screen, o).is_none() && !over_interactive(o));
     }
 
     // 待定拖拽：主键仍按住且移动超过阈值 → 发起原生拖拽（之后由 OS 接管，
     // 本帧清候选避免重复发令）；已抬起则作废。
-    if let Some(origin) = app.window.drag_candidate {
+    if let Some(origin) = window.drag_candidate {
         if pointer.primary_down() {
             if let Some(pos) = pointer.latest_pos() {
                 if pos.distance(origin) > DRAG_THRESHOLD {
@@ -168,15 +176,16 @@ pub(crate) fn chrome_begin(app: &mut PaletteApp, ctx: &egui::Context) {
                     // v4.12 真机修复：StartDrag 进入原生模态循环后 egui 不收
                     // 事件；循环结束后必须立即重绘，否则窗口可能停留在空白底。
                     ctx.request_repaint();
-                    app.window.native_resize = true; // 用同一旗标标记原生模态循环在途
-                    app.window.native_resize_since = Some(Instant::now()); // v4.16 卡死兜底计时
-                    app.window.drag_candidate = None;
+                    window.native_resize = true; // 用同一旗标标记原生模态循环在途
+                    window.native_resize_since = Some(Instant::now()); // v4.16 卡死兜底计时
+                    window.drag_candidate = None;
                 }
             }
         } else {
-            app.window.drag_candidate = None;
+            window.drag_candidate = None;
         }
     }
+    effects
 }
 
 /// 帧尾调用（全部控件绘制之后）：缩放热区光标覆盖 + 按下发起原生缩放。
@@ -186,8 +195,8 @@ pub(crate) fn chrome_begin(app: &mut PaletteApp, ctx: &egui::Context) {
 /// 可能落在同一帧，`interact_pos` 已跟到新位置——按边缘起手会被判成「内部
 /// 按下而不缩放」（真机走查 2026-12-06 登记项：edge 内侧 1–2 px 起手偶发
 /// 不触发）。hover 光标仍跟实时指针，只有判定方向用按下点。
-pub(crate) fn chrome_end(app: &mut PaletteApp, ctx: &egui::Context) {
-    if app.window.native_resize {
+pub(crate) fn chrome_end(window: &mut WindowState, ctx: &egui::Context) {
+    if window.native_resize {
         return;
     }
     let screen = current_screen_rect(ctx);
@@ -202,7 +211,7 @@ pub(crate) fn chrome_end(app: &mut PaletteApp, ctx: &egui::Context) {
     }
     if pressed {
         if let Some((dir, _)) = edge_zone(screen, anchor) {
-            app.window.native_resize = true;
+            window.native_resize = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
             // v4.12 真机修复：BeginResize 进入原生模态循环后 egui 不收事件，
             // 松手后需要一次重绘恢复内容。

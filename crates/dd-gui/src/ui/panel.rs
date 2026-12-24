@@ -545,7 +545,8 @@ pub(crate) fn draw_list(app: &mut PaletteApp, ui: &mut egui::Ui) {
     // M5 批次 2：ScrollArea 闭包外预解析图标（F8：只读解析 + 缓存写收集
     // 后置——`&self` 只读与 items 不可变借用共存；`ingest_icon_writes` 在
     // 闭包结束、借用结束后统一落盘）
-    let (icon_views, icon_writes) = crate::ui::icons::resolve_icons_readonly(app, ui.ctx(), &items);
+    let (icon_views, icon_writes) =
+        crate::ui::icons::resolve_icons_readonly(&app.view, ui.ctx(), &items);
 
     let single_click = app.draft.settings.single_click_activation;
     let scroll_follow = app.window.scroll_follow;
@@ -597,7 +598,7 @@ pub(crate) fn draw_list(app: &mut PaletteApp, ui: &mut egui::Ui) {
     }
     app.overlay.ctx_row_rects = outcome.row_rects;
     // F8：图标缓存写落盘（items 借用已随 ScrollArea 闭包结束，`&mut self` 合法）
-    crate::ui::icons::ingest_icon_writes(app, icon_writes);
+    crate::ui::icons::ingest_icon_writes(&mut app.view, icon_writes);
 
     write_back_list_selection(
         app,

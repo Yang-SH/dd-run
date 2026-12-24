@@ -1,7 +1,7 @@
 //! Toast 浮层绘制。
 
 use crate::app::toast_state::ToastExit;
-use crate::app::PaletteApp;
+use crate::app::{HotkeyState, OverlayState, UiViewState};
 use crate::theme;
 use eframe::egui;
 
@@ -13,33 +13,37 @@ use eframe::egui;
 /// C 批（§2.4 Toast 配方 / G-10 / S-17）：固定宽 292、panel 底、无描边、
 /// r4、shadow8、padding 12、图标 20、正文 14/20 600、右上关闭按钮
 /// （`Sense::CLICK` 非 focusable，不插入设置页 Tab 序）。
-pub(crate) fn draw_toast(app: &mut PaletteApp, ctx: &egui::Context) {
-    let present = app.overlay.toast.is_some();
+pub(crate) fn draw_toast(
+    overlay: &mut OverlayState,
+    view: &UiViewState,
+    hotkeys: &HotkeyState,
+    ctx: &egui::Context,
+) {
+    let present = overlay.toast.is_some();
 
     // F-04 出场：Toast 已移除（到期 / 点关闭）但出场副本还在 → 再画一帧淡出。
     // 新 Toast 出现、或全局动画关闭（A-07）时丢弃副本，直接消失。
     let exit = if present || !theme::ui_animations_enabled() {
         if !present {
-            app.overlay.toast_exit = None;
+            overlay.toast_exit = None;
         }
         None
     } else {
-        let progress = app
-            .overlay
+        let progress = overlay
             .toast_exit
             .as_ref()
             .and_then(|ghost| ghost.progress());
         if progress.is_none() {
-            app.overlay.toast_exit = None;
+            overlay.toast_exit = None;
         }
         progress
     };
     // S-17：出场播完 → 把排队的第一条顶上；本帧即按入场起点绘制，
     // 因此下面重新取一次 `present` / 入场进度（否则会先闪一帧空窗）。
     if !present && exit.is_none() {
-        app.promote_queued_toast();
+        overlay.promote_queued_toast();
     }
-    let present = app.overlay.toast.is_some();
+    let present = overlay.toast.is_some();
     // F-04：入场 200ms 淡入 + 8px 滑入；缺席帧先播种 false。
     let enter = theme::entrance(ctx, egui::Id::new("toast-entrance"), present);
     if exit.is_some() {
@@ -47,13 +51,12 @@ pub(crate) fn draw_toast(app: &mut PaletteApp, ctx: &egui::Context) {
         ctx.request_repaint();
     }
 
-    let Some((message, kind)) = app
-        .overlay
+    let Some((message, kind)) = overlay
         .toast
         .as_ref()
         .map(|t| (t.message.clone(), t.kind))
         .or_else(|| {
-            app.overlay
+            overlay
                 .toast_exit
                 .as_ref()
                 .map(|ghost| (ghost.message.clone(), ghost.kind))
@@ -68,9 +71,9 @@ pub(crate) fn draw_toast(app: &mut PaletteApp, ctx: &egui::Context) {
         None => (enter, theme::entrance_offset(enter)),
     };
     // S-17：模态（确认框/热键捕获）期间关闭按钮禁用，避免越过模态层。
-    let modal_open = app.overlay.confirm.is_some() || app.hotkeys.hotkey_capturing;
+    let modal_open = overlay.confirm.is_some() || hotkeys.hotkey_capturing;
     let (close_clicked, toast_rect) = draw_toast_area(
-        app, ctx, &message, kind, opacity, offset, exiting, modal_open,
+        view, ctx, &message, kind, opacity, offset, exiting, modal_open,
     );
     // S-17：悬停暂停——指针落在这条 Toast 上时冻结计时（`mod.rs` 的到期
     // 判定被 `paused_at` 短路），离开时把暂停时长整体顺延，恢复的是**剩余**
@@ -79,15 +82,15 @@ pub(crate) fn draw_toast(app: &mut PaletteApp, ctx: &egui::Context) {
         let hovered = ctx
             .input(|i| i.pointer.latest_pos())
             .is_some_and(|pos| toast_rect.contains(pos));
-        if let Some(toast) = app.overlay.toast.as_mut() {
+        if let Some(toast) = overlay.toast.as_mut() {
             if toast.set_hovered(hovered) {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
             }
         }
     }
     if close_clicked {
-        if let Some(toast) = app.overlay.toast.take() {
-            app.overlay.toast_exit = Some(ToastExit::new(toast.message, toast.kind));
+        if let Some(toast) = overlay.toast.take() {
+            overlay.toast_exit = Some(ToastExit::new(toast.message, toast.kind));
         }
     }
 }
@@ -95,7 +98,7 @@ pub(crate) fn draw_toast(app: &mut PaletteApp, ctx: &egui::Context) {
 /// 绘制 Toast 浮层本体：卡片、图标、正文、关闭按钮与无障碍 live region。
 #[allow(clippy::too_many_arguments)]
 fn draw_toast_area(
-    app: &PaletteApp,
+    view: &UiViewState,
     ctx: &egui::Context,
     message: &str,
     kind: crate::app::toast_state::ToastKind,
@@ -178,7 +181,7 @@ fn draw_toast_area(
                         crate::ui::focus::a11y_label(
                             &close_resp,
                             egui::WidgetType::Button,
-                            crate::text::t(app.view.lang_effective, "ui.tooltip.close"),
+                            crate::text::t(view.lang_effective, "ui.tooltip.close"),
                         );
                         let hovered =
                             !modal_open && !exiting && crate::ui::focus::hover_ok(ui, close_rect);

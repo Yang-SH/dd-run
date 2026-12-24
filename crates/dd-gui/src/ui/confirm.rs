@@ -1,7 +1,9 @@
 //! 二次确认对话框绘制。
 
 use crate::app::toast_state::{ConfirmDialog, ConfirmExit};
-use crate::app::PaletteApp;
+use crate::app::OverlayState;
+use crate::settings::Lang;
+use crate::text::t;
 use crate::theme;
 use crate::ui::settings_view::fluent_button_width;
 use crate::ui::widgets::keycap_width;
@@ -21,33 +23,40 @@ struct ConfirmView {
 }
 
 impl ConfirmView {
-    fn from_dialog(app: &PaletteApp, dialog: &ConfirmDialog) -> Self {
+    fn from_dialog(lang: Lang, dialog: &ConfirmDialog) -> Self {
         Self {
             title: dialog.title.clone(),
             description: dialog.description.clone(),
             confirm_label: if dialog.confirm_label.is_empty() {
-                app.tr("dialog.confirm").to_string()
+                t(lang, "dialog.confirm").to_string()
             } else {
                 dialog.confirm_label.clone()
             },
-            cancel_label: app.tr("dialog.cancel").to_string(),
+            cancel_label: t(lang, "dialog.cancel").to_string(),
             is_critical: dialog.is_critical,
         }
     }
 
-    fn from_exit(app: &PaletteApp, ghost: &ConfirmExit) -> Self {
+    fn from_exit(lang: Lang, ghost: &ConfirmExit) -> Self {
         Self {
             title: ghost.title.clone(),
             description: ghost.description.clone(),
             confirm_label: if ghost.confirm_label.is_empty() {
-                app.tr("dialog.confirm").to_string()
+                t(lang, "dialog.confirm").to_string()
             } else {
                 ghost.confirm_label.clone()
             },
-            cancel_label: app.tr("dialog.cancel").to_string(),
+            cancel_label: t(lang, "dialog.cancel").to_string(),
             is_critical: ghost.is_critical,
         }
     }
+}
+
+/// 确认框绘制结果：确认动作由调用方在绘制结束后分派（`dispatch_invoke`
+/// 需要 app 层其余子状态），焦点归还在 invoke 分派之后执行以保持原时序。
+pub(crate) struct ConfirmOutcome {
+    pub invoke: Option<(String, dd_protocol::messages::InvokeParams)>,
+    pub restore_focus: Option<egui::Id>,
 }
 
 /// 二次确认对话框（设计稿 §10 Fluent Dialog 语义，C 组批次 C3）：
@@ -63,23 +72,26 @@ impl ConfirmView {
 /// F-04 出场（用户裁决 2026-12-06）：**确认动作在淡出开始时立即执行**——
 /// 关闭瞬间照旧 `take` + 重发 invoke + 归还焦点，然后留一份文案快照画
 /// 200ms 淡出；淡出副本不铺遮罩、不设模态层、不请求焦点、不接点击。
-pub(crate) fn draw_confirm(app: &mut PaletteApp, ctx: &egui::Context) {
+pub(crate) fn draw_confirm(
+    overlay: &mut OverlayState,
+    lang: Lang,
+    ctx: &egui::Context,
+) -> ConfirmOutcome {
     // F-04：入场 200ms 淡入 + 8px 滑入；缺席帧先播种 false。
-    let present = app.overlay.confirm.is_some();
+    let present = overlay.confirm.is_some();
     let enter = theme::entrance(ctx, egui::Id::new("confirm-entrance"), present);
 
     // F-04 出场：关闭后仍有一份文案快照 → 再画一帧淡出；动画关闭时直出。
     let exit = if present || !theme::ui_animations_enabled() {
-        app.overlay.confirm_exit = None;
+        overlay.confirm_exit = None;
         None
     } else {
-        let progress = app
-            .overlay
+        let progress = overlay
             .confirm_exit
             .as_ref()
             .and_then(|ghost| ghost.progress());
         if progress.is_none() {
-            app.overlay.confirm_exit = None;
+            overlay.confirm_exit = None;
         }
         progress
     };
@@ -89,16 +101,19 @@ pub(crate) fn draw_confirm(app: &mut PaletteApp, ctx: &egui::Context) {
 
     if !present {
         // 只画淡出副本：动作早就在关闭那一帧执行完了，这里不允许有任何副作用。
-        if let (Some(p), Some(ghost)) = (exit, app.overlay.confirm_exit.as_ref()) {
-            let view = ConfirmView::from_exit(app, ghost);
-            let _ = draw_confirm_area(app, ctx, &view, 1.0 - p, 8.0 * p, false);
+        if let (Some(p), Some(ghost)) = (exit, overlay.confirm_exit.as_ref()) {
+            let view = ConfirmView::from_exit(lang, ghost);
+            let _ = draw_confirm_area(ctx, &view, 1.0 - p, 8.0 * p, false);
         }
-        return;
+        return ConfirmOutcome {
+            invoke: None,
+            restore_focus: None,
+        };
     }
 
     let (view, focus_return) = {
-        let dialog = app.overlay.confirm.as_ref().expect("present 分支已确认");
-        (ConfirmView::from_dialog(app, dialog), dialog.focus_return)
+        let dialog = overlay.confirm.as_ref().expect("present 分支已确认");
+        (ConfirmView::from_dialog(lang, dialog), dialog.focus_return)
     };
     let dark = ctx.theme() == egui::Theme::Dark;
 
@@ -113,7 +128,7 @@ pub(crate) fn draw_confirm(app: &mut PaletteApp, ctx: &egui::Context) {
     }
 
     let (confirmed, mut cancelled, dialog_rect) =
-        draw_confirm_area(app, ctx, &view, enter, theme::entrance_offset(enter), true);
+        draw_confirm_area(ctx, &view, enter, theme::entrance_offset(enter), true);
 
     // ── 全屏遮罩（Foreground 层：盖住列表/页脚，Tooltip 层对话框在其上）──
     // 只在**在场**时铺：淡出副本已无模态语义（见上方分支）。
@@ -140,28 +155,33 @@ pub(crate) fn draw_confirm(app: &mut PaletteApp, ctx: &egui::Context) {
     if confirmed {
         // 取走对话框并真正重发 invoke（带 context.confirmed = true）。
         // F-04：动作走完立刻留快照，随后两帧只负责把「已关闭」画完。
-        let taken = app.overlay.confirm.take().expect("对话框仍应在位");
-        app.overlay.confirm_exit = Some(ConfirmExit::new(&taken));
+        let taken = overlay.confirm.take().expect("对话框仍应在位");
+        overlay.confirm_exit = Some(ConfirmExit::new(&taken));
         let params = taken.pending.confirmed_params();
-        app.dispatch_invoke(ctx, &taken.ext_id, params);
-        restore_focus(ctx, focus_return);
+        return ConfirmOutcome {
+            invoke: Some((taken.ext_id, params)),
+            restore_focus: focus_return,
+        };
     } else if cancelled {
-        begin_confirm_exit(app);
+        begin_confirm_exit(overlay);
         restore_focus(ctx, focus_return);
+    }
+    ConfirmOutcome {
+        invoke: None,
+        restore_focus: None,
     }
 }
 
 /// 关闭确认框并留一份淡出快照（取消 / Esc / 点遮罩统一走这里）。
-pub(crate) fn begin_confirm_exit(app: &mut PaletteApp) {
-    if let Some(dialog) = app.overlay.confirm.take() {
-        app.overlay.confirm_exit = Some(ConfirmExit::new(&dialog));
+pub(crate) fn begin_confirm_exit(overlay: &mut OverlayState) {
+    if let Some(dialog) = overlay.confirm.take() {
+        overlay.confirm_exit = Some(ConfirmExit::new(&dialog));
     }
 }
 
 /// 画确认面板本体。`interactive = false` 时按钮**只绘制不注册**：
 /// 不接点击、不注册 UIA 节点、不绘焦点环，避免淡出窗口里多出可点/可朗读的幽灵按钮。
 fn draw_confirm_area(
-    _app: &PaletteApp,
     ctx: &egui::Context,
     view: &ConfirmView,
     opacity: f32,
