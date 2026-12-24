@@ -143,6 +143,11 @@ jobs:
       - name: Core tests (unified runner)
         run: node tools/test-suite.mjs run core --platform windows
 
+      # 0-D：bookmarks / system 默认被 `retired-builtins` feature 门控；显式开
+      # feature 跑保留代码单测（覆盖 system 的 Windows 分支与 System 独立 bin）。
+      - name: Retired builtins tests (feature-gated)
+        run: cargo test -p dd-ext --features retired-builtins --no-fail-fast
+
       - name: CLI integration (unified runner)
         run: node tools/test-suite.mjs run cli-integration --platform windows
 
@@ -211,6 +216,9 @@ jobs:
 
       - name: Core tests (unified runner)
         run: node tools/test-suite.mjs run core --platform linux
+
+      - name: Retired builtins tests (feature-gated)
+        run: cargo test -p dd-ext --features retired-builtins --no-fail-fast
 
       - name: CLI integration (unified runner)
         run: node tools/test-suite.mjs run cli-integration --platform linux
@@ -430,6 +438,9 @@ jobs:
 
       - name: Core tests (unified runner)
         run: node tools/test-suite.mjs run core --platform macos
+
+      - name: Retired builtins tests (feature-gated)
+        run: cargo test -p dd-ext --features retired-builtins --no-fail-fast
 
       - name: CLI integration (unified runner)
         run: node tools/test-suite.mjs run cli-integration --platform macos

@@ -7,6 +7,11 @@ license.workspace = true
 description = "dd-run 共享扩展运行时：5 个内置扩展（Apps/Calc/System/WebSearch/Shell）共用的 JSON-RPC 服务端样板与命令注册模型（契约来源：docs/protocol.md；决策 D1-A 见 docs/m4-record.md §0）"
 publish = false
 
+[features]
+# 0-D：停用内置扩展（bookmarks / system）默认不参与编译；开发/回归时
+# 以 `--features retired-builtins` 显式打开（同时解锁 [[bin]] dd-ext-system）。
+retired-builtins = []
+
 [dependencies]
 dd-protocol = { path = "../dd-protocol" }
 serde_json = "1"
@@ -71,6 +76,7 @@ path = "src/bin/calc.rs"
 [[bin]]
 name = "dd-ext-system"
 path = "src/bin/system.rs"
+required-features = ["retired-builtins"]
 
 [[bin]]
 name = "dd-ext-websearch"
