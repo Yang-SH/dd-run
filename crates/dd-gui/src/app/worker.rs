@@ -59,7 +59,8 @@ pub(crate) fn run_worker_loop<Req, Out>(
 #[cfg(test)]
 mod tests {
     use super::run_worker_loop;
-    use std::sync::mpsc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{mpsc, Arc};
 
     /// 通用循环：请求按序处理并回传结果，请求端 drop 后线程自然退出。
     #[test]
@@ -81,15 +82,22 @@ mod tests {
     /// 结果接收端先关闭：循环在下一次回传失败时退出，不再消费后续请求。
     #[test]
     fn run_worker_loop_stops_when_result_receiver_closed() {
+        let processed = Arc::new(AtomicUsize::new(0));
         let (req_tx, req_rx) = mpsc::channel::<i32>();
         let (out_tx, out_rx) = mpsc::channel::<i32>();
         drop(out_rx);
+        let count = Arc::clone(&processed);
         let handle = std::thread::spawn(move || {
-            run_worker_loop(req_rx, out_tx, |value| value + 1);
+            run_worker_loop(req_rx, out_tx, move |value| {
+                count.fetch_add(1, Ordering::SeqCst);
+                value + 1
+            });
         });
-        let _ = req_tx.send(7);
-        // 发送端由测试持有；若循环未因回传失败退出，join 会阻塞直到超时信号。
+        req_tx.send(7).unwrap();
+        req_tx.send(8).unwrap();
+        // 关掉请求端保证循环必然退出；若回传失败没有 break，后续请求也会被消费。
+        drop(req_tx);
         handle.join().unwrap();
-        assert!(req_tx.send(8).is_err(), "循环退出后接收端已释放");
+        assert_eq!(processed.load(Ordering::SeqCst), 1, "回传失败后应停止消费");
     }
 }
