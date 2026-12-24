@@ -49,7 +49,7 @@ pub(crate) fn start_fallback_fetch_chain_in(
         return; // 已有在途
     }
     // 当前根页查询已出现常规匹配时不再预取兜底模板：模板只在「无匹配」时
-    // 使用。判据不含根页内联文件行——它们与兜底项同屏（排在兜底项之后），
+    // 使用。判据不含根页内联文件行——它们与兜底项同屏（排在兜底项之前），
     // 兜底模板仍需要就绪。
     let page = view.stack.current();
     if page.page_id.is_none()
