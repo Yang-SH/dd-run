@@ -46,49 +46,6 @@ pub(crate) fn lookup_path(id: u64) -> Option<String> {
         .cloned()
 }
 
-/// 本地路径 → `file://` URL（v3.3 P2 §9.6 缺陷 3：支持 UNC）。
-///
-/// - UNC（`\\server\share\x`）→ `file://server/share/x`——authority 承载主机名，
-///   宿主据此还原成 `\\server\share\x`（此前拼成 `file:////server/…`，被解析成
-///   根相对路径而必然打不开）；
-/// - 常规路径 → `file:///<path>`（`\` → `/`），路径段经 [`percent_encode_path`]
-///   编码（F11/P6.2，2026-10-10）：空格/`%`/`#`/中文等非 unreserved 字节一律
-///   `%XX`——宿主 `file_url_candidates` 的 literal→decode 双候选链可无损还原
-///   （字面候选不存在时落 decode 候选），修复含 `%`/`#`/中文文件名直拼 URL
-///   被按 URL 语义误解析的缺陷（§9.6 缺陷 1 关闭）。
-/// - host 段保持原样（主机名不含保留字符）。
-pub(crate) fn path_to_file_url(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix(r"\\") {
-        if let Some((host, tail)) = rest.split_once('\\') {
-            if !host.is_empty() && !tail.is_empty() {
-                return format!(
-                    "file://{host}/{}",
-                    percent_encode_path(&tail.replace('\\', "/"))
-                );
-            }
-        }
-    }
-    format!("file:///{}", percent_encode_path(&path.replace('\\', "/")))
-}
-
-/// F11/P6.2：file URL path 段的极简 RFC 3986 编码（零新依赖）。保留
-/// unreserved（`A-Za-z0-9-._~`）+ `/`（路径分隔）+ `:`（盘符冒号），其余字节
-/// （空格/`%`/`#`/`?`/控制/非 ASCII UTF-8 序列）一律 `%XX`。
-/// 解码侧为 `dd-gui/platform.rs::file_url_candidates` 的 percent-decode 兜底
-/// （两侧编码/解码规则须保持一致，改动必须互相同步）。
-pub(crate) fn percent_encode_path(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for &b in s.as_bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
 /// 当前索引条目数（仅测试用，用于断言容量上限生效）。
 #[cfg(test)]
 pub(crate) fn path_index_len() -> usize {

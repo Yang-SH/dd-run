@@ -1,4 +1,10 @@
 //! `file://` URL 解析：纯函数，无 IO（便于单测）。
+//!
+//! `percent_decode` 由 `dd_ext::file_url` 提供（与文件搜索扩展的编码侧共享同一
+//! 跨 crate 契约）；本文件保留给第三方扩展的宽容候选解析（literal → 去
+//! query/fragment → decode 兜底）。
+
+use dd_ext::file_url::percent_decode;
 
 /// 拆分 `file://` URL 为 `(authority, path)`。
 ///
@@ -35,25 +41,6 @@ fn strip_query_fragment(s: &str) -> &str {
         Some(i) => &s[..i],
         None => s,
     }
-}
-
-/// 最小 `%XX` → byte 解码（**按字节处理**，避免把 UTF-8 多字节序列拆成多个
-/// Latin-1 codepoint）。非法/不完整转义按字面保留。
-fn percent_decode(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(h), Some(l)) = (hex_byte(bytes[i + 1]), hex_byte(bytes[i + 2])) {
-                out.push(h * 16 + l);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    out
 }
 
 /// `file://` URL → **按可能性排序**的本地路径候选（纯函数，无 IO）。
@@ -115,13 +102,4 @@ pub(crate) fn resolve_file_url_to_path(url: &str) -> Option<String> {
 
 fn is_unc_path(p: &str) -> bool {
     p.starts_with("\\\\")
-}
-
-fn hex_byte(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }

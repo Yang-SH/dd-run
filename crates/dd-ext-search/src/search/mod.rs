@@ -31,6 +31,7 @@ mod invoke;
 mod items;
 mod paths;
 
+pub(crate) use dd_ext::file_url::path_to_file_url;
 pub(crate) use es_fallback::*;
 pub(crate) use everything::*;
 pub(crate) use icons::*;

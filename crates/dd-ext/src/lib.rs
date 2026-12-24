@@ -42,8 +42,12 @@ use dd_protocol::methods::{
 };
 use dd_protocol::model::{CommandItem, CommandResult};
 
+/// 跨 crate `file://` URL 编解码契约（文件搜索编码，宿主解码）。
+pub mod file_url;
 /// 内置扩展轻量 i18n（批次 D）：环境注入生效语言，按 zh/en 选文案。
 pub mod i18n;
+
+/// 本地索引扫描范围（宿主设置与搜索 sidecar 共享）。
 pub mod index_scope;
 
 /// M9：内置扩展集合（集中 5 个 `ExtensionSpec`，运行期按生效语言构造；
