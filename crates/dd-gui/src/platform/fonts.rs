@@ -217,6 +217,7 @@ fn load_cjk_font_definitions() -> Option<egui::FontDefinitions> {
 }
 
 /// 加载主 CJK 字体并追加到 Proportional / Monospace 族。
+#[cfg(windows)]
 fn load_primary_cjk_font(fonts: &mut egui::FontDefinitions, cjk_candidates: &[&str]) -> bool {
     let Some(path) = cjk_candidates
         .iter()
@@ -247,6 +248,7 @@ fn load_primary_cjk_font(fonts: &mut egui::FontDefinitions, cjk_candidates: &[&s
 }
 
 /// 加载符号回退字体（append 在 cjk 之后）。
+#[cfg(windows)]
 fn load_symbol_font(fonts: &mut egui::FontDefinitions, sym_candidate: &str) -> bool {
     if let Some(data) = load_font_file(sym_candidate) {
         // 符号后援：append 在 cjk 之后，egui 字形回退按字体族顺序查找，
@@ -274,6 +276,7 @@ fn load_symbol_font(fonts: &mut egui::FontDefinitions, sym_candidate: &str) -> b
 }
 
 /// 加载拉丁 regular 字体（SegUIVar 优先、segoeui 兜底）。
+#[cfg(windows)]
 fn load_latin_fonts(fonts: &mut egui::FontDefinitions) {
     // T-09：拉丁 regular 优先 SegUIVar.ttf（variable），segoeui.ttf 紧随兜底。
     // epaint 0.36 不暴露 variable 字重轴（Semibold 仍用静态 seguisb.ttf）；
@@ -310,6 +313,7 @@ fn load_latin_fonts(fonts: &mut egui::FontDefinitions) {
 }
 
 /// 真实 600 字体（拉丁 semibold + CJK bold）仅注册 font_data。
+#[cfg(windows)]
 fn load_semibold_font_data(
     fonts: &mut egui::FontDefinitions,
     latin_semibold: &str,
@@ -334,6 +338,7 @@ fn load_semibold_font_data(
 }
 
 /// 加载 glyph 图标字体并追加到族末。
+#[cfg(windows)]
 fn load_icon_font(fonts: &mut egui::FontDefinitions, icon_candidates: &[&str]) -> bool {
     let Some(path) = icon_candidates
         .iter()
@@ -368,6 +373,7 @@ fn load_icon_font(fonts: &mut egui::FontDefinitions, icon_candidates: &[&str]) -
 }
 
 /// 按 F3/真实 600/小字号语义族规则重排字体族序。
+#[cfg(windows)]
 fn apply_font_family_orders(fonts: &mut egui::FontDefinitions) {
     // F3 拉丁主字纠偏（2026-09-13）：显式重排 Proportional 族序——只做两个
     // 动作：`segoe` 提到最前（拉丁/数字主字 = Segoe UI，见函数 doc）、
