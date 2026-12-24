@@ -1017,11 +1017,12 @@ fn clear_fallback_restores_regular_empty_state() {
     assert_eq!(s.selected(), Selected::None);
 }
 
-/// 2026-12-14 真机反馈（输入「测试」先看到第一屏兜底项，文件结果到达后
-/// 整张列表被换掉一次）：内联文件行**不得把兜底项顶掉**。兜底项保持原位置
-/// 在列首，文件行接在其后，选中按身份留在原行。
+/// 2026-12-24 真机反馈（搜索文件时回车应该是打开选中的文件）：兜底模式下
+/// 内联文件行排在兜底入口之前；文件结果到达后默认选中落在首行文件，Enter
+/// 直接打开选中的文件。兜底入口仍留在列（不会被文件结果顶掉）；用户挪到兜底
+/// 行后同查询再刷新文件结果，选中按身份留在原行。
 #[test]
-fn inline_files_keep_fallback_rows_in_place() {
+fn inline_files_with_fallback_rows_lead_and_enter_opens_file() {
     let mut s = PanelState::new(sample_items());
     s.set_query("测试");
     s.set_fallback(vec![
@@ -1030,38 +1031,89 @@ fn inline_files_keep_fallback_rows_in_place() {
     ]);
     assert!(s.is_fallback_mode(), "前置：无常规命中 → 兜底模式");
     assert!(!s.has_regular_match(), "只有兜底项时不算常规命中");
-    let before: Vec<String> = s.filtered().map(|(_, it)| it.title.clone()).collect();
-    assert_eq!(before.len(), 2);
-    let selected_before = s.selected_item().map(|it| it.id.clone());
+    assert_eq!(
+        s.confirm().map(|it| it.id.as_str()),
+        Some("websearch.google.query"),
+        "前置：没有文件行时默认首行是兜底项"
+    );
 
+    // 文件结果到达：文件行到列首并接住默认选中（首次到达、用户没挪过）
     s.set_inline_items(vec![
         inline_file_item("files.open.1", "测试.docx", r"E:\Work\测试.docx"),
         inline_file_item("files.open.2", "测试.txt", r"E:\Work\测试.txt"),
     ]);
-
     let after: Vec<&str> = s.filtered().map(|(_, it)| it.title.as_str()).collect();
+    assert_eq!(
+        after,
+        ["测试.docx", "测试.txt", "在 Google 搜索 测试", "运行 测试"],
+        "文件行在列首、兜底项接在其后：{after:?}"
+    );
     assert!(s.is_fallback_mode(), "文件行到达不夺走兜底模式");
-    assert_eq!(
-        after[..2],
-        [before[0].as_str(), before[1].as_str()],
-        "兜底项位置不变（列表不再被整体替换）：{after:?}"
-    );
-    assert_eq!(
-        &after[2..],
-        ["测试.docx", "测试.txt"],
-        "文件行接在兜底项之后：{after:?}"
-    );
     assert_eq!(s.visible_count(), 4);
     assert_eq!(
-        s.selected_item().map(|it| it.id.clone()),
-        selected_before,
-        "选中按身份留在原兜底项，不跳到文件行"
+        s.confirm().map(|it| it.id.as_str()),
+        Some("files.open.1"),
+        "Enter 应打开选中的文件（默认首行 = 首条文件）"
+    );
+
+    // 用户挪到兜底行后同查询再刷新文件结果：选中按身份留在原行
+    s.move_end();
+    assert_eq!(
+        s.confirm().map(|it| it.id.as_str()),
+        Some("shell.run.query")
+    );
+    s.set_inline_items(vec![
+        inline_file_item("files.open.3", "测试.docx", r"E:\Work\测试.docx"),
+        inline_file_item("files.open.4", "测试.txt", r"E:\Work\测试.txt"),
+    ]);
+    assert_eq!(
+        s.confirm().map(|it| it.id.as_str()),
+        Some("shell.run.query"),
+        "用户挪过的兜底行按身份保持选中"
     );
 
     // 常规命中仍在时，fallback 不参与（混排口径不变）
     s.set_query("open");
     assert!(!s.is_fallback_mode(), "常规有匹配 → 不进入兜底");
     assert!(s.has_regular_match());
+}
+
+/// 反向到达序（内联文件先落地、兜底模板后到）：兜底项只能接在文件行之后，
+/// 不得把默认选中从首行文件抢回「在文件中搜索 …」（真机回车进文件页的成因）。
+#[test]
+fn late_fallback_templates_keep_selection_on_first_inline_file() {
+    let mut s = PanelState::new(sample_items());
+    s.set_query("补丁");
+    s.set_inline_items(vec![
+        inline_file_item("files.open.1", "汉化补丁.zip", r"G:\补丁\汉化补丁.zip"),
+        inline_file_item("inlinefiles:more", "查看更多文件结果", ""),
+    ]);
+    assert_eq!(
+        s.confirm().map(|it| it.id.as_str()),
+        Some("files.open.1"),
+        "文件先到时首行文件默认选中"
+    );
+
+    s.set_fallback(vec![
+        fallback_item("files.search.query", "在文件中搜索「补丁」"),
+        fallback_item("websearch.google.query", "在 Google 搜索 补丁"),
+    ]);
+    let after: Vec<&str> = s.filtered().map(|(_, it)| it.title.as_str()).collect();
+    assert_eq!(
+        after,
+        [
+            "汉化补丁.zip",
+            "查看更多文件结果",
+            "在文件中搜索「补丁」",
+            "在 Google 搜索 补丁"
+        ],
+        "文件行在前、兜底项接在其后：{after:?}"
+    );
+    assert_eq!(
+        s.confirm().map(|it| it.id.as_str()),
+        Some("files.open.1"),
+        "兜底模板后到不得把选中从文件抢回兜底项"
+    );
 }
 
 /// R-23：查询 clamp 边界——300 字符截为前 256（返回 true = 发生截断）；
