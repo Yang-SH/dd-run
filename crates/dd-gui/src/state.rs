@@ -316,8 +316,13 @@ impl PanelState {
             if self.fallback == items {
                 return;
             }
+            // 2026-12-24（A2 去重）：兜底集可能随内联文件行到达/清空而增删条目
+            // （「在文件中搜索 …」在有文件行时被剔除）——替换前记选中身份，替换后
+            // 按身份恢复，避免删行让下标漂移/越界把高亮跳回首行；身份已不在可见集
+            // 时回落夹紧。
+            let anchor = self.selected_identity();
             self.fallback = items;
-            self.clamp_selection();
+            self.restore_identity(anchor);
         }
     }
 
@@ -485,8 +490,7 @@ impl PanelState {
         self.clamp_selection();
     }
 
-    /// 当前内联文件结果条数（测试与状态机用）。
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// 当前内联文件结果条数（状态机与兜底去重用）。
     pub(crate) fn inline_len(&self) -> usize {
         self.inline_len
     }

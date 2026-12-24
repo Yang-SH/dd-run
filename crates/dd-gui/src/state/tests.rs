@@ -1142,3 +1142,34 @@ fn r23_query_clamp_boundary() {
     assert!(!s.set_query(""));
     assert_eq!(s.query(), "");
 }
+
+/// A2 去重（2026-12-24）：兜底集删行（根页有内联文件行时剔除「在文件中搜索 …」）
+/// 后选中按身份留在原兜底项，不因下标越界跳回首行。
+#[test]
+fn set_fallback_keeps_selected_identity_when_rows_removed() {
+    let mut s = PanelState::new(sample_items());
+    s.set_query("补丁");
+    s.set_fallback(vec![
+        fallback_item("files.search.query", "在文件中搜索「补丁」"),
+        fallback_item("websearch.google.query", "在 Google 搜索 补丁"),
+        fallback_item("calc.eval.query", "= 补丁"),
+    ]);
+    s.move_end();
+    assert_eq!(s.selected_index(), Some(2));
+    assert_eq!(
+        s.confirm().map(|i| i.id.as_str()),
+        Some("calc.eval.query"),
+        "前置：选中最后一条兜底项"
+    );
+    // 内联文件行到达 → 剔除 files.search.query（其它兜底项保留）
+    s.set_fallback(vec![
+        fallback_item("websearch.google.query", "在 Google 搜索 补丁"),
+        fallback_item("calc.eval.query", "= 补丁"),
+    ]);
+    assert_eq!(
+        s.selected_index(),
+        Some(1),
+        "选中跟着原兜底项挪到新下标（旧 clamp 会把越界的 2 夹回 0）"
+    );
+    assert_eq!(s.confirm().map(|i| i.id.as_str()), Some("calc.eval.query"));
+}

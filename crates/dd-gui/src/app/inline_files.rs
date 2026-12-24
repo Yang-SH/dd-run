@@ -49,6 +49,25 @@ pub(crate) const INLINE_FAILED_ITEM_ID: &str = "inlinefiles:failed";
 /// 「查看更多文件结果」宿主虚拟条目 id（`dispatch_invoke` 内部分发）。
 pub(crate) const INLINE_MORE_ITEM_ID: &str = "inlinefiles:more";
 
+/// 文件搜索兜底入口模板 id（`dd-ext-search` `fallback_commands`：「在文件中搜索 {query}」）。
+/// 根页已有内联文件行时由 `sync_fallback_in` 剔除——它与文件分组末尾的
+/// 「查看更多文件结果」是同一动作，同屏出现就是重复行；无文件行时保留。
+pub(crate) const FILE_SEARCH_FALLBACK_ITEM_ID: &str = "files.search.query";
+
+/// 根页内联 `get_items` 结果的**完整**副本（未裁剪、含目录行），供进入文件搜索页
+/// 时直接作为首屏复用：不再发起二次 `get_items`（进页零等待；也不占 `inflight`，
+/// 首屏上的文件行 `Enter` 可立即打开）。`files.open.*` 的 pid 只对池内同一个
+/// warm 客户端有效，故只在客户端仍在池内时复用（驱逐/崩溃由
+/// `inline_source_removed` 清空）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InlinePageSeed {
+    /// 对应查询（trim 后，与根页派发口径一致）。
+    pub(crate) query: String,
+    /// 全量条目（`aggregator::to_panel_item` 转换后，含目录行与 tags/more_commands，
+    /// 文件页的目录浏览与右键动作依赖它们）。
+    pub(crate) items: Vec<PanelItem>,
+}
+
 /// 内联查询状态（挂在 `ExtPool`；单槽在途）。
 #[derive(Default)]
 pub(crate) struct InlineFileState {
@@ -60,6 +79,9 @@ pub(crate) struct InlineFileState {
     pub(crate) last_query: Option<String>,
     /// 当前已落地的文件结果对应查询（诊断 / 选中恢复判定）。
     pub(crate) applied_query: Option<String>,
+    /// 当前已落地内联结果的完整副本（文件页首屏复用；查询变化 / 离根页 / 失败 /
+    /// 驱逐 / 聚合重启即清空）。
+    pub(crate) seed: Option<InlinePageSeed>,
     /// 去抖到期时刻。
     pub(crate) due: Option<Instant>,
     /// spawn 失败冷却截止时刻。
@@ -74,6 +96,7 @@ impl InlineFileState {
         self.generation = self.generation.wrapping_add(1);
         self.last_query = None;
         self.applied_query = None;
+        self.seed = None;
         self.due = None;
         self.retries = 0;
     }
@@ -83,6 +106,7 @@ impl InlineFileState {
     pub(crate) fn schedule_retry(&mut self, query: &str) -> bool {
         self.last_query = Some(query.to_string());
         self.applied_query = None;
+        self.seed = None;
         if self.retries >= INLINE_MAX_RETRIES {
             return false;
         }
@@ -343,6 +367,8 @@ impl PaletteApp {
             if applicable {
                 let items = inline_items_from_result(res, lang);
                 self.view.stack.root_mut().list.set_inline_items(items);
+                // 同一结果的完整副本留给文件页首屏复用（A1）。
+                self.pool.inline_files.seed = page_seed_from_result(&query, res, lang);
                 self.pool.inline_files.applied_query = Some(query.clone());
                 self.pool.inline_files.last_query = Some(query.clone());
                 self.pool.inline_files.cooldown_until = None;
@@ -463,6 +489,7 @@ impl PaletteApp {
         st.last_query = None;
         st.due = None;
         st.applied_query = None;
+        st.seed = None;
         st.cooldown_until = None;
     }
 
@@ -479,6 +506,7 @@ impl PaletteApp {
         let st = &mut self.pool.inline_files;
         st.generation = st.generation.wrapping_add(1);
         st.applied_query = None;
+        st.seed = None;
         st.due = None;
         // 仅「根页可见且确有已落地文件行」时抑制同一查询自动重试；
         // 其余情况（未落地/已离开根页/隐藏）重置为 None，返回根页后重新查询。
@@ -498,6 +526,27 @@ fn inline_host_row_icon() -> Icon {
         kind: IconKind::Glyph,
         value: "\u{E721}".to_string(),
     }
+}
+
+/// 把内联 `get_items` 结果转换为文件页首屏缓存（A1）：保留**完整**结果
+/// （未裁剪、含目录行与 `tags`/`more_commands`），`is_loading` 的占位结果不是
+/// 权威列表 → 返回 `None`（进页仍走正常拉取）。
+pub(crate) fn page_seed_from_result(
+    query: &str,
+    res: &GetItemsResult,
+    lang: Lang,
+) -> Option<InlinePageSeed> {
+    if res.is_loading {
+        return None;
+    }
+    Some(InlinePageSeed {
+        query: query.to_string(),
+        items: res
+            .items
+            .iter()
+            .map(|cmd| aggregator::to_panel_item(cmd, FILE_SEARCH_EXT_ID, "", lang))
+            .collect(),
+    })
 }
 
 /// 把扩展结果转为根页内联文件条目：仅保留 `files.open.*` 且非目录项，

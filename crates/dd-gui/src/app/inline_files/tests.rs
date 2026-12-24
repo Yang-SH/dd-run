@@ -158,3 +158,58 @@ fn failed_item_is_clickable_host_row() {
     assert_eq!(en.section, "Files");
     assert_ne!(en.title, it.title);
 }
+
+/// A1：文件页首屏缓存随调度重置 / 失败重试 / 唤起 / 聚合重启清空（不得跨查询
+/// 或跨进程复用旧查询的完整结果）。
+#[test]
+fn page_seed_cleared_by_reset_and_retry() {
+    let seed = || InlinePageSeed {
+        query: "补丁".into(),
+        items: vec![PanelItem::new("汉化补丁.zip")],
+    };
+    let mut st = InlineFileState {
+        seed: Some(seed()),
+        ..Default::default()
+    };
+    st.reset_scheduling();
+    assert!(st.seed.is_none(), "reset_scheduling 必须清空文件页首屏缓存");
+    st.seed = Some(seed());
+    assert!(st.schedule_retry("补丁"), "首次失败排定重试");
+    assert!(st.seed.is_none(), "失败重试期间不得保留旧首屏缓存");
+    st.seed = Some(seed());
+    st.on_show();
+    assert!(st.seed.is_none(), "重新显示清空缓存");
+    st.seed = Some(seed());
+    st.reset_for_aggregation();
+    assert!(st.seed.is_none(), "聚合重启清空缓存");
+}
+
+/// A1：`is_loading` 的占位结果不写成文件页首屏缓存（占位列表不是权威结果）；
+/// 正常结果按**完整**条目缓存（未被内联的目录过滤裁剪）。
+#[test]
+fn page_seed_skipped_for_loading_placeholder_and_keeps_full_items() {
+    let loading = GetItemsResult {
+        items: vec![file_cmd("files.open.1", "a.txt", r"C:\a.txt", false)],
+        has_more_items: false,
+        is_loading: true,
+    };
+    assert!(
+        page_seed_from_result("补丁", &loading, Lang::ZhCn).is_none(),
+        "is_loading 占位结果不得成为文件页首屏缓存"
+    );
+    let ok = result(vec![
+        file_cmd("files.open.1", "a.txt", r"C:\a.txt", false),
+        file_cmd("files.open.2", "dir", r"C:\dir", true),
+    ]);
+    let seed = page_seed_from_result("补丁", &ok, Lang::ZhCn).expect("正常结果应缓存");
+    assert_eq!(seed.query, "补丁");
+    assert_eq!(
+        seed.items.len(),
+        2,
+        "缓存保留完整结果（含目录行，不按内联口径裁剪）"
+    );
+    assert!(seed
+        .items
+        .iter()
+        .any(|it| it.tags.iter().any(|t| t == "dir")));
+}
