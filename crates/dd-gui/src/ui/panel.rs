@@ -2,13 +2,13 @@
 
 use std::time::Instant;
 
-use crate::app::PaletteApp;
+use crate::app::{ExtPool, HotkeyState, OverlayState, SettingsDraft, UiViewState, WindowState};
 use crate::state::PanelItem;
 use crate::text::footer_action_text;
 use crate::text::nested_search_placeholder;
 use crate::theme;
 use crate::ui::row::draw_item_row;
-use crate::ui::settings_view::draw_ext_chip;
+use crate::ui::settings_view::{draw_ext_chip, SettingsAction, SettingsUi};
 use crate::ui::states::draw_empty_state;
 use crate::ui::states::draw_loading_state;
 use crate::ui::widgets::draw_back_btn;
@@ -19,6 +19,69 @@ use crate::ui::widgets::paint_keycap;
 use crate::ui::widgets::paint_keys_at;
 use crate::ui::widgets::text_width;
 use eframe::egui;
+
+/// 面板绘制层显式状态视图（1-C 第 1 步）：替代 `PaletteApp` 直读字段。
+///
+/// 绘制函数只拿到显式子状态引用；少数需要跨子状态/宿主副作用的动作收集到
+/// `actions`（面板交互）或 `settings_actions`（设置页交互），由 `app` 层在
+/// 绘制返回后按序执行。
+pub(crate) struct PanelUi<'a> {
+    pub(crate) overlay: &'a mut OverlayState,
+    pub(crate) hotkeys: &'a mut HotkeyState,
+    pub(crate) draft: &'a mut SettingsDraft,
+    pub(crate) view: &'a mut UiViewState,
+    pub(crate) pool: &'a mut ExtPool,
+    pub(crate) window: &'a mut WindowState,
+    pub(crate) actions: Vec<PanelAction>,
+    pub(crate) settings_actions: Vec<SettingsAction>,
+}
+
+/// 面板交互动作（绘制层 → app 层）。
+#[derive(Debug)]
+pub(crate) enum PanelAction {
+    ConfirmSelected,
+}
+
+impl PanelUi<'_> {
+    fn tr(&self, key: &'static str) -> &'static str {
+        crate::text::t(self.view.lang_effective, key)
+    }
+
+    fn open_settings(&mut self) {
+        crate::app::keys::open_settings_in(self.draft, self.view, self.window);
+    }
+
+    fn go_back_focused(&mut self) {
+        crate::app::page::go_back_focused_in(self.view, self.window, self.pool);
+    }
+
+    fn schedule_page_query_debounce(&mut self) {
+        crate::app::refresh::schedule_page_query_debounce_in(self.view, self.pool);
+    }
+
+    fn sync_inline_files(&mut self, ctx: &egui::Context) {
+        crate::app::inline_files::sync_inline_files_in(ctx, self.draft, self.view, self.pool);
+    }
+
+    fn sync_fallback(&mut self) {
+        crate::app::fallback_flow::sync_fallback_in(self.view, self.pool);
+    }
+
+    fn open_ctx_menu(&mut self, idx: usize, item: &PanelItem, anchor: egui::Pos2) {
+        crate::app::ctx_menu::open_ctx_menu_in(
+            self.overlay,
+            self.view,
+            self.draft,
+            idx,
+            item,
+            anchor,
+        );
+    }
+
+    fn confirm_selected(&mut self, _ctx: &egui::Context) {
+        self.actions.push(PanelAction::ConfirmSelected);
+    }
+}
 
 /// 搜索栏前缀搜索图标（Segoe MDL2 "Search" U+E721；设计稿 01 searchbar glyph）。
 pub(crate) const SEARCH_GLYPH: char = '\u{E721}';
@@ -41,11 +104,11 @@ fn move_text_cursor_to_end(ctx: &egui::Context, id: egui::Id, char_count: usize)
 // ── 渲染 ─────────────────────────────────────────────────
 
 /// A-07：界面动效开关 **且** 系统未开启「减少动画」时才播放动效。
-fn animations_enabled(app: &PaletteApp) -> bool {
+fn animations_enabled(app: &PanelUi<'_>) -> bool {
     app.draft.settings.ui_animations && crate::platform::system_animations_enabled()
 }
 
-pub(crate) fn draw_panel(app: &mut PaletteApp, ui: &mut egui::Ui) {
+pub(crate) fn draw_panel(app: &mut PanelUi<'_>, ui: &mut egui::Ui) {
     restore_panel_focus(app, ui);
     // A-6/A-05：确认框/热键捕获期间背景整体禁用——不可聚焦、不显示
     // hover（模态层由遮罩设置，另行阻断命中测试）。
@@ -81,7 +144,7 @@ pub(crate) fn draw_panel(app: &mut PaletteApp, ui: &mut egui::Ui) {
 }
 
 /// A-6/A-05：热键捕获框关闭后的焦点归还（目标已消失 → 搜索框）。
-fn restore_panel_focus(app: &mut PaletteApp, ui: &mut egui::Ui) {
+fn restore_panel_focus(app: &mut PanelUi<'_>, ui: &mut egui::Ui) {
     if let Some(target) = app.hotkeys.focus_restore.take() {
         let id = if ui.ctx().read_response(target).is_some() {
             target
@@ -94,7 +157,7 @@ fn restore_panel_focus(app: &mut PaletteApp, ui: &mut egui::Ui) {
 
 /// T9（2026-10-05）：背景图层（互斥语义）——帧首先把图铺满整窗，页脚 /
 /// CentralPanel 的 Frame 填充在背景图生效时置透明让图层透出。返回背景图是否生效。
-fn draw_panel_backdrop(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) -> bool {
+fn draw_panel_backdrop(app: &mut PanelUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) -> bool {
     let bg_path = app.draft.settings.background_image_path.clone();
     let bg_tex = bg_path.and_then(|path| {
         app.view
@@ -126,7 +189,7 @@ fn draw_panel_backdrop(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palet
 /// 底部固定栏：源状态 + 键位提示（始终贴窗口底，不受中央列表高度影响）。
 /// 返回齿轮按钮是否被点击。
 fn draw_panel_footer(
-    app: &mut PaletteApp,
+    app: &mut PanelUi<'_>,
     ui: &mut egui::Ui,
     p: &theme::Palette,
     bg_active: bool,
@@ -176,10 +239,21 @@ fn draw_panel_footer(
 }
 
 /// 中央区域：设置页直出；否则顶行搜索栏 + 内联文件/fallback 同步 + 列表。
-fn draw_panel_center(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+fn draw_panel_center(app: &mut PanelUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     // ── 设置页（批次 4.0）：独立视图，不走 searchbar/列表链路 ──
     if app.view.stack.current().is_settings {
-        crate::ui::settings_view::draw_settings(app, ui);
+        let mut settings = SettingsUi {
+            draft: &mut *app.draft,
+            view: &mut *app.view,
+            window: &mut *app.window,
+            hotkeys: &mut *app.hotkeys,
+            pool: &mut *app.pool,
+            actions: Vec::new(),
+        };
+        crate::ui::settings_view::draw_settings(&mut settings, ui);
+        let actions = std::mem::take(&mut settings.actions);
+        drop(settings);
+        app.settings_actions.extend(actions);
         return;
     }
     draw_search_area(app, ui, p);
@@ -218,7 +292,7 @@ fn draw_panel_center(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette
 
 /// 统一顶行（设计稿 §07.1 v4）：嵌套页返回按钮 + 搜索框；处理查询写回、
 /// 光标置尾、返回点击与页内查询去抖。
-fn draw_search_area(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+fn draw_search_area(app: &mut PanelUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     // ── 统一顶行（设计稿 §07.1 v4，C 组批次 C1）──────────────
     // Root = 搜索框占满；嵌套页 = 返回按钮 28×28 + 搜索框 flex:1，
     // 页标题进 placeholder、ext_id 徽标移页脚右端（D2）。
@@ -340,7 +414,7 @@ fn draw_search_area(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette)
 ///   状态点与聚合 note 不再进页脚（原 C8"仅异常时显示"规格废止）。
 /// - 批次 4.0：齿轮在最左（Root/子页/空态恒定，设置页除外，§6.1）；
 ///   返回值 = 本帧齿轮是否被点击（调用方在面板闭包结束后 `open_settings`）。
-pub(crate) fn draw_status_footer(app: &PaletteApp, ui: &mut egui::Ui) -> bool {
+pub(crate) fn draw_status_footer(app: &PanelUi<'_>, ui: &mut egui::Ui) -> bool {
     let p = theme::Palette::of(ui.visuals().dark_mode);
 
     if app.view.stack.current().is_settings {
@@ -451,7 +525,7 @@ pub(crate) fn draw_status_footer(app: &PaletteApp, ui: &mut egui::Ui) -> bool {
 }
 
 /// 设置页页脚：左说明文案 + 右 Esc 返回键位（不渲染齿轮）。
-fn draw_settings_footer(app: &PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) -> bool {
+fn draw_settings_footer(app: &PanelUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) -> bool {
     // §08 设计稿 D15（line 595、line 971、line 1449）：设置页**不渲染齿轮**，
     // 左 = "修改主题立即生效并持久化" 说明文案，右 = "Esc 返回" 键位。
     // 此分支早返回 false（设置页无齿轮点击）。
@@ -502,7 +576,7 @@ fn draw_settings_footer(app: &PaletteApp, ui: &mut egui::Ui, p: &theme::Palette)
 /// - `hovered`：**仅当鼠标指针本帧真正移动过**（`hover_pos` 与上帧不同）且悬停行
 ///   与基准不同才接管选中——静止不动的鼠标不抢占键盘（Tab/↓/↑）选中，修复
 ///   「一直按 ↑ 滚到顶部时，内容从静止鼠标下方滑过把选中抢回鼠标所在行」。
-pub(crate) fn draw_list(app: &mut PaletteApp, ui: &mut egui::Ui) {
+pub(crate) fn draw_list(app: &mut PanelUi<'_>, ui: &mut egui::Ui) {
     let frame = prepare_list_frame(app, ui);
     let p = frame.p;
     let metrics = frame.metrics;
@@ -546,7 +620,7 @@ pub(crate) fn draw_list(app: &mut PaletteApp, ui: &mut egui::Ui) {
     // 后置——`&self` 只读与 items 不可变借用共存；`ingest_icon_writes` 在
     // 闭包结束、借用结束后统一落盘）
     let (icon_views, icon_writes) =
-        crate::ui::icons::resolve_icons_readonly(&app.view, ui.ctx(), &items);
+        crate::ui::icons::resolve_icons_readonly(app.view, ui.ctx(), &items);
 
     let single_click = app.draft.settings.single_click_activation;
     let scroll_follow = app.window.scroll_follow;
@@ -598,7 +672,7 @@ pub(crate) fn draw_list(app: &mut PaletteApp, ui: &mut egui::Ui) {
     }
     app.overlay.ctx_row_rects = outcome.row_rects;
     // F8：图标缓存写落盘（items 借用已随 ScrollArea 闭包结束，`&mut self` 合法）
-    crate::ui::icons::ingest_icon_writes(&mut app.view, icon_writes);
+    crate::ui::icons::ingest_icon_writes(app.view, icon_writes);
 
     write_back_list_selection(
         app,
@@ -623,7 +697,7 @@ struct ListFrameState {
     scroll_to_top: bool,
 }
 
-fn prepare_list_frame(app: &mut PaletteApp, ui: &mut egui::Ui) -> ListFrameState {
+fn prepare_list_frame(app: &mut PanelUi<'_>, ui: &mut egui::Ui) -> ListFrameState {
     // M5 批次 3：本帧主题色板（组件色统一经 Palette，不写裸色值）
     let p = theme::Palette::of(ui.visuals().dark_mode);
     // F2：列表密度档 → 行几何/排印指标（行高/字号/图标格一档联动）
@@ -683,7 +757,7 @@ fn prepare_list_frame(app: &mut PaletteApp, ui: &mut egui::Ui) -> ListFrameState
 /// 绘制列表占位态（Loading 骨架 / 各类空态）；返回 `true` 表示本帧已结束。
 #[allow(clippy::too_many_arguments)]
 fn draw_list_placeholder(
-    app: &PaletteApp,
+    app: &PanelUi<'_>,
     ui: &mut egui::Ui,
     p: &theme::Palette,
     metrics: theme::ListMetrics,
@@ -734,7 +808,7 @@ fn draw_list_placeholder(
 
 /// 回写列表的鼠标选择结果（单击/双击/悬停接管）。
 fn write_back_list_selection(
-    app: &mut PaletteApp,
+    app: &mut PanelUi<'_>,
     ui: &mut egui::Ui,
     current_hover_pos: Option<egui::Pos2>,
     select_only: Option<usize>,
@@ -789,7 +863,7 @@ fn write_back_list_selection(
 
 /// 右键行 / `Shift+F10` 触发上下文菜单。
 fn apply_list_context_menu_triggers(
-    app: &mut PaletteApp,
+    app: &mut PanelUi<'_>,
     ui: &mut egui::Ui,
     right_clicked: Option<(usize, egui::Pos2)>,
     selected_rect: Option<egui::Rect>,
@@ -825,7 +899,7 @@ fn apply_list_context_menu_triggers(
 }
 
 /// F8：按 index 重查可见项并 clone（仅在真实右键 / Shift+F10 时发生）。
-fn filtered_item_clone(app: &PaletteApp, idx: usize) -> Option<PanelItem> {
+fn filtered_item_clone(app: &PanelUi<'_>, idx: usize) -> Option<PanelItem> {
     app.view
         .stack
         .current()
@@ -883,7 +957,7 @@ struct DrawListScrollOutcome {
     row_rects: Vec<(usize, egui::Rect)>,
 }
 
-/// 绘制滚动区内的分组与行，收集本帧鼠标交互结果（不触碰 `&mut PaletteApp`）。
+/// 绘制滚动区内的分组与行，收集本帧鼠标交互结果（不触碰 `&mut PanelUi<'_>`）。
 fn draw_list_scroll(ui: &mut egui::Ui, args: DrawListScrollArgs<'_>) -> DrawListScrollOutcome {
     let p = theme::Palette::of(ui.visuals().dark_mode);
     let DrawListScrollArgs {

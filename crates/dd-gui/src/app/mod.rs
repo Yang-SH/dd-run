@@ -23,6 +23,7 @@ pub(crate) mod lifecycle;
 /// 2026-12-22：宿主「打开」动作常驻工作线程（ShellExecuteW / 浏览器移出 UI 线程）。
 pub(crate) mod open_worker;
 pub(crate) mod page;
+mod panel_actions;
 pub(crate) mod pool;
 /// N11 补缺：最近文件条目图标解析（Shell 文件类型图标后台抽取 + Root 回填）。
 pub(crate) mod recent_icons;
@@ -254,17 +255,53 @@ pub(crate) use state::{
 
 pub struct PaletteApp {
     /// 浮层状态（Toast / 确认对话框 / 右键菜单）。
-    pub(crate) overlay: OverlayState,
+    pub(in crate::app) overlay: OverlayState,
     /// 全局热键与捕获状态。
-    pub(crate) hotkeys: HotkeyState,
+    pub(in crate::app) hotkeys: HotkeyState,
     /// 设置草稿（设置本体 + 脏标记 + 设置页输入缓冲）。
-    pub(crate) draft: SettingsDraft,
+    pub(in crate::app) draft: SettingsDraft,
     /// UI 视图状态（页面栈 / 纹理缓存 / 生效语言 / 刷新调度）。
-    pub(crate) view: UiViewState,
+    pub(in crate::app) view: UiViewState,
     /// 扩展池（聚合 / 保活客户端 / 信任 / 熔断 / fallback / 桩缓存）。
-    pub(crate) pool: ExtPool,
+    pub(in crate::app) pool: ExtPool,
     /// 窗口状态（可见性 / 焦点 / 托盘 / 材质 / 尺寸记忆）。
-    pub(crate) window: WindowState,
+    pub(in crate::app) window: WindowState,
+}
+
+/// 1-C 第 1 步：`PaletteApp` 六个顶层子状态字段收紧为 `pub(in crate::app)`；
+/// crate 根级测试文件通过以下 `#[cfg(test)]` 访问器读取/改写子状态。
+#[cfg(test)]
+impl PaletteApp {
+    pub(crate) fn overlay(&self) -> &OverlayState {
+        &self.overlay
+    }
+    pub(crate) fn overlay_mut(&mut self) -> &mut OverlayState {
+        &mut self.overlay
+    }
+    pub(crate) fn draft(&self) -> &SettingsDraft {
+        &self.draft
+    }
+    pub(crate) fn draft_mut(&mut self) -> &mut SettingsDraft {
+        &mut self.draft
+    }
+    pub(crate) fn view(&self) -> &UiViewState {
+        &self.view
+    }
+    pub(crate) fn view_mut(&mut self) -> &mut UiViewState {
+        &mut self.view
+    }
+    pub(crate) fn pool(&self) -> &ExtPool {
+        &self.pool
+    }
+    pub(crate) fn pool_mut(&mut self) -> &mut ExtPool {
+        &mut self.pool
+    }
+    pub(crate) fn window(&self) -> &WindowState {
+        &self.window
+    }
+    pub(crate) fn window_mut(&mut self) -> &mut WindowState {
+        &mut self.window
+    }
 }
 
 /// `DDRUN_LEGACY_HIDE` → 运行时回滚到旧 `Visible` 显隐路径（方案 §11）。
@@ -976,7 +1013,7 @@ impl PaletteApp {
         let paint_hide_frame = std::mem::take(&mut self.window.paint_hide_frame);
         self.window.ready_dirty = false;
         let ctx = ui.ctx().clone();
-        crate::ui::panel::draw_panel(self, ui);
+        self.draw_panel_frame(ui);
         self.mark_ready_frame(&ctx);
         self.e2e_report(); // E2E：隐藏帧同样结算，避免隐藏期计入下次可见帧
                            // 内存优化 M3+M1（docs/memory-optimization-plan.md §3）：每张隐藏帧画完
@@ -1127,7 +1164,7 @@ impl PaletteApp {
         if fx.hide {
             self.hide(ctx);
         }
-        crate::ui::panel::draw_panel(self, ui);
+        self.draw_panel_frame(ui);
         self.e2e_report(); // E2E：本帧绘制完成 → 结算首屏样本（若落地发生在本帧）
         crate::ui::toast::draw_toast(&mut self.overlay, &self.view, &self.hotkeys, ctx);
         let confirm =

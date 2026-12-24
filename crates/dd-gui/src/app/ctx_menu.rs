@@ -128,6 +128,46 @@ impl OverlayState {
     }
 }
 
+/// 打开右键菜单（显式状态引用版本，供绘制层视图结构与 `PaletteApp` 共用）：
+/// 按 D18 映射固化菜单内容，焦点落在第一项（默认动作）。
+pub(crate) fn open_ctx_menu_in(
+    overlay: &mut OverlayState,
+    view: &crate::app::UiViewState,
+    draft: &crate::app::SettingsDraft,
+    visible_idx: usize,
+    item: &PanelItem,
+    anchor: egui::Pos2,
+) {
+    // N11：置顶态与可钉判定——仅根页条目（嵌套页/设置页不可钉）；direct:
+    // 查询态条目无持久语义，不钉。键族见 `aggregator::pin_key_for`。
+    let current = view.stack.current();
+    let pin_state = if current.page_id.is_none()
+        && !current.is_settings
+        && !item.id.starts_with(crate::aggregator::DIRECT_ITEM_PREFIX)
+    {
+        let key = crate::aggregator::pin_key_for(item);
+        Some(draft.settings.pinned_keys.contains(&key))
+    } else {
+        None
+    };
+    let rows = context_menu_rows_with_pin(view.lang_effective, item, pin_state);
+    log::debug!(
+        "[dd-gui] 右键菜单：item={} category={:?}（{} 项）",
+        item.id,
+        item.result_category,
+        rows.iter()
+            .filter(|r| matches!(r, CtxRow::Entry(_)))
+            .count()
+    );
+    overlay.ctx_menu = Some(CtxMenuState {
+        visible_idx,
+        item_id: item.id.clone(),
+        rows,
+        anchor,
+        focus: 0,
+    });
+}
+
 impl PaletteApp {
     // ── 右键菜单（设计稿 10B，v4.4）─────────────────────────────────
 
@@ -138,34 +178,14 @@ impl PaletteApp {
         item: &PanelItem,
         anchor: egui::Pos2,
     ) {
-        // N11：置顶态与可钉判定——仅根页条目（嵌套页/设置页不可钉）；direct:
-        // 查询态条目无持久语义，不钉。键族见 `aggregator::pin_key_for`。
-        let current = self.view.stack.current();
-        let pin_state = if current.page_id.is_none()
-            && !current.is_settings
-            && !item.id.starts_with(crate::aggregator::DIRECT_ITEM_PREFIX)
-        {
-            let key = crate::aggregator::pin_key_for(item);
-            Some(self.draft.settings.pinned_keys.contains(&key))
-        } else {
-            None
-        };
-        let rows = context_menu_rows_with_pin(self.view.lang_effective, item, pin_state);
-        log::debug!(
-            "[dd-gui] 右键菜单：item={} category={:?}（{} 项）",
-            item.id,
-            item.result_category,
-            rows.iter()
-                .filter(|r| matches!(r, CtxRow::Entry(_)))
-                .count()
-        );
-        self.overlay.ctx_menu = Some(CtxMenuState {
+        open_ctx_menu_in(
+            &mut self.overlay,
+            &self.view,
+            &self.draft,
             visible_idx,
-            item_id: item.id.clone(),
-            rows,
+            item,
             anchor,
-            focus: 0,
-        });
+        );
     }
 
     /// 菜单开着时右键另一行（D19 修正）：捕获层吞掉了该行的

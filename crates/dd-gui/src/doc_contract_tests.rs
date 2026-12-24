@@ -122,7 +122,7 @@ fn show_status_state_parsed_but_rendered_as_info() {
             &msg,
         );
         let toast = app
-            .overlay
+            .overlay()
             .toast
             .as_ref()
             .unwrap_or_else(|| panic!("state={state} 应弹出 Toast"));
@@ -161,13 +161,13 @@ fn toast_duration_zero_expires_next_frame_not_persistent() {
 #[test]
 fn notifications_for_invisible_pages_are_dropped() {
     let mut app = make_app();
-    app.pool.processes.push((
+    app.pool_mut().processes.push((
         "com.ddrun.doccontract".to_string(),
         inproc_client_with(items_changed(Some("calc.history"))),
     ));
     app.poll_notifications();
     assert!(
-        app.view.refresh.is_none(),
+        app.view().refresh.is_none(),
         "不可见页通知必须直接丢弃（无脏标记）"
     );
 }
@@ -181,14 +181,14 @@ fn notifications_for_invisible_pages_are_dropped() {
 #[test]
 fn top_notification_enters_merge_window_not_immediate() {
     let mut app = make_app();
-    app.pool.processes.push((
+    app.pool_mut().processes.push((
         "com.ddrun.doccontract".to_string(),
         inproc_client_with(items_changed(None)),
     ));
     let before = std::time::Instant::now();
     app.poll_notifications();
     let r = app
-        .view
+        .view()
         .refresh
         .as_ref()
         .expect("顶层 items_changed 必须进入刷新调度");
@@ -231,12 +231,14 @@ fn poll_notifications_is_consuming_take() {
 fn exit_zero_drops_to_stub_without_crash_count() {
     let mut app = make_app();
     let ext_id = "com.example.graceful";
-    app.pool.sources.push(crate::aggregator::SourceSummary {
-        id: ext_id.to_string(),
-        name: "Graceful".to_string(),
-        status: crate::aggregator::SourceStatus::Warm { commands: 3 },
-    });
-    app.pool.processes.push((
+    app.pool_mut()
+        .sources
+        .push(crate::aggregator::SourceSummary {
+            id: ext_id.to_string(),
+            name: "Graceful".to_string(),
+            status: crate::aggregator::SourceStatus::Warm { commands: 3 },
+        });
+    app.pool_mut().processes.push((
         ext_id.to_string(),
         ExtClient::Subprocess(exiting_process(ext_id, 0)),
     ));
@@ -244,11 +246,11 @@ fn exit_zero_drops_to_stub_without_crash_count() {
     app.refresh_health();
 
     assert!(
-        app.pool.processes.iter().all(|(id, _)| id != ext_id),
+        app.pool().processes.iter().all(|(id, _)| id != ext_id),
         "已退出进程应从保活集移除（回落 stub）"
     );
     let status = &app
-        .pool
+        .pool()
         .sources
         .iter()
         .find(|s| s.id == ext_id)
@@ -262,7 +264,7 @@ fn exit_zero_drops_to_stub_without_crash_count() {
         "退出（EOF）回落 stub、保留命令数，实际 {status:?}"
     );
     assert!(
-        app.pool.crash_guards.is_empty(),
+        app.pool().crash_guards.is_empty(),
         "退出码 0（EOF）不计崩溃——崩溃计数只认非 0 退出码"
     );
     assert!(!app.is_crash_tripped(ext_id), "EOF 不得触发熔断");

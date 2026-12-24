@@ -34,7 +34,145 @@ fn set_apps_blocklist(
     }
 }
 
+/// 当前屏蔽名单片段（`ext_settings["com.ddrun.apps"]["blocklist"]` 逗号
+/// 分隔解析；trim、去空）。
+pub(crate) fn blocklist_fragments_of(draft: &crate::app::SettingsDraft) -> Vec<String> {
+    draft
+        .settings
+        .ext_settings
+        .get("com.ddrun.apps")
+        .and_then(|m| m.get("blocklist"))
+        .map(|s| {
+            s.split(',')
+                .map(|f| f.trim().to_string())
+                .filter(|f| !f.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 打开设置页（显式状态引用版本，供绘制层视图结构与 `PaletteApp` 共用）。
+pub(crate) fn open_settings_in(
+    draft: &mut crate::app::SettingsDraft,
+    view: &mut crate::app::UiViewState,
+    window: &mut crate::app::WindowState,
+) {
+    if view.stack.current().is_settings {
+        return;
+    }
+    log::debug!("[dd-gui] 打开设置页（PageStack 推页）");
+    draft.settings_category = SettingsCategory::default();
+    view.stack.push(PageState::settings());
+    // A-5（A-02）：进入设置页首帧聚焦当前栏目导航项。
+    window.settings_focus_pending = true;
+}
+
+/// 重算扩展信任判定（纯逻辑，供设置页就地切换栏目与 `PaletteApp` 共用）。
+pub(crate) fn refresh_extension_trust_in_pool(pool: &mut crate::app::ExtPool) {
+    if pool.exts.is_empty() {
+        return;
+    }
+    let (trust, ledger_state) = crate::aggregator::reassess_trust(&pool.exts, &pool.trust);
+    if trust == pool.trust && ledger_state == pool.ledger_state {
+        return;
+    }
+    let pending = crate::aggregator::pending_count(&trust);
+    log::debug!(
+        "[dd-gui] 扩展信任判定已刷新：{} 项（待批准 {pending}）",
+        trust.len()
+    );
+    pool.trust = trust;
+    pool.ledger_state = ledger_state;
+}
+
 impl PaletteApp {
+    /// 按序执行设置页绘制层收集的动作。
+    pub(crate) fn apply_settings_actions(
+        &mut self,
+        ctx: &egui::Context,
+        actions: Vec<SettingsAction>,
+    ) {
+        for action in actions {
+            match action {
+                SettingsAction::GoBack => {
+                    self.go_back_focused();
+                }
+                SettingsAction::SetExtensionTrust { id, decision } => {
+                    self.set_extension_trust(&id, decision);
+                }
+                SettingsAction::ApplyExtensionEnabled { id, enabled } => {
+                    self.apply_extension_enabled(&id, enabled);
+                }
+                SettingsAction::AppsBlocklistAdd => self.apps_blocklist_add(),
+                SettingsAction::AppsBlocklistRemove(frag) => self.apps_blocklist_remove(&frag),
+                SettingsAction::ResetCrash(id) => self.reset_crash(&id),
+                SettingsAction::RestartAggregation => self.restart_aggregation(),
+                SettingsAction::ShowToast {
+                    message,
+                    duration_ms,
+                } => self.show_toast(message, duration_ms),
+                SettingsAction::ApplyOpenView(show_all) => self.apply_open_view(ctx, show_all),
+                SettingsAction::StartHotkeyCapture => self.start_hotkey_capture(),
+                SettingsAction::ApplyHotkeyDefault => self.apply_hotkey_default(),
+                SettingsAction::ApplyAutostart(on) => self.apply_autostart(on),
+                SettingsAction::ApplyLang(lang) => self.apply_lang(lang),
+                SettingsAction::ApplyWarmCapacity(cap) => self.apply_warm_capacity(cap),
+                SettingsAction::SaveSettingsWithFeedback => self.save_settings_with_feedback(),
+                SettingsAction::SyncCommandHotkeySlots => self.sync_command_hotkey_slots(),
+                SettingsAction::StartCommandHotkeyCapture => self.start_command_hotkey_capture(),
+                SettingsAction::StartUpdateCheck => self.start_update_check(),
+                SettingsAction::StartUpdateDownload => self.start_update_download(),
+                SettingsAction::ResetUsageData => self.reset_usage_data(),
+                SettingsAction::ExportSettingsBackup => self.export_settings_backup(),
+                SettingsAction::ImportSettingsBackup => self.import_settings_backup(ctx),
+                SettingsAction::RestoreFromBackupRing => self.restore_from_backup_ring(ctx),
+                SettingsAction::DeleteCustomCommand(keyword) => {
+                    self.delete_custom_command(&keyword);
+                }
+                SettingsAction::OpenLogsDir => self.open_logs_dir(ctx),
+                SettingsAction::ExportDiagnostic => self.export_diagnostic(),
+                SettingsAction::ApplyThemePref(pref) => self.apply_theme_pref(ctx, pref),
+                SettingsAction::ApplyBackdrop(backdrop) => self.apply_backdrop(ctx, backdrop),
+                SettingsAction::ApplyMaterialOpacity(pct) => self.apply_material_opacity(ctx, pct),
+                SettingsAction::ApplyColorization(mode) => self.apply_colorization(ctx, mode),
+                SettingsAction::ApplyCustomTintColor(rgb) => self.apply_custom_tint_color(ctx, rgb),
+                SettingsAction::ApplyCustomTintIntensity(pct) => {
+                    self.apply_custom_tint_intensity(ctx, pct);
+                }
+                SettingsAction::ApplyCornerPref(pref) => self.apply_corner_pref(pref),
+                SettingsAction::ApplyBorderMode(mode) => self.apply_border_mode(ctx, mode),
+                SettingsAction::ApplyBackgroundPath(path) => self.apply_background_path(ctx, path),
+                SettingsAction::ApplyBackgroundFit(fit) => self.apply_background_fit(fit),
+                SettingsAction::ApplyBackgroundOpacity(pct) => self.apply_background_opacity(pct),
+                SettingsAction::ApplyBackgroundTint(pct) => self.apply_background_tint(pct),
+                SettingsAction::ApplyResetAppearance => self.apply_reset_appearance(ctx),
+                SettingsAction::EndHotkeyCapture => self.end_hotkey_capture(),
+                SettingsAction::ApplyCommandSlot { mods, vk } => self.apply_command_slot(mods, vk),
+                SettingsAction::ApplyCapturedHotkey { mods, vk } => {
+                    self.apply_captured_hotkey(mods, vk);
+                }
+                SettingsAction::ApplySearchApps(on) => self.apply_search_apps(ctx, on),
+                SettingsAction::ApplySearchSteamGames(on) => {
+                    self.apply_search_steam_games(ctx, on);
+                }
+                SettingsAction::ApplyInlineFileSearch(on) => self.apply_inline_file_search(ctx, on),
+                SettingsAction::ApplyFileSearchUseEverything(on) => {
+                    self.apply_file_search_use_everything(ctx, on);
+                }
+                SettingsAction::ApplyIndexScope { scope, roots } => {
+                    self.apply_index_scope(ctx, scope, roots);
+                }
+                SettingsAction::ClearQueryHistory => self.clear_query_history(),
+                SettingsAction::ApplyEscBehavior(b) => self.apply_esc_behavior(b),
+                SettingsAction::ApplyBackspaceGoBack(on) => self.apply_backspace_go_back(on),
+                SettingsAction::ApplySingleClickActivation(on) => {
+                    self.apply_single_click_activation(on);
+                }
+                SettingsAction::ApplyUiAnimations(on) => self.apply_ui_animations(on),
+                SettingsAction::ApplySearchEngines => self.apply_search_engines(ctx),
+            }
+        }
+    }
     /// 设置页开机自启开关（M6 批次 6.3）：注册表先落，成功才持久化；
     /// 失败 Toast 错误并保持原状态。
     pub(crate) fn apply_autostart(&mut self, on: bool) {
@@ -85,18 +223,7 @@ impl PaletteApp {
     /// 当前屏蔽名单片段（`ext_settings["com.ddrun.apps"]["blocklist"]` 逗号
     /// 分隔解析；trim、去空）。
     pub(crate) fn apps_blocklist_fragments(&self) -> Vec<String> {
-        self.draft
-            .settings
-            .ext_settings
-            .get("com.ddrun.apps")
-            .and_then(|m| m.get("blocklist"))
-            .map(|s| {
-                s.split(',')
-                    .map(|f| f.trim().to_string())
-                    .filter(|f| !f.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default()
+        blocklist_fragments_of(&self.draft)
     }
 
     /// 名单变更统一落盘：写 `ext_settings` + 持久化 + 重聚合脏标记
@@ -370,25 +497,13 @@ impl PaletteApp {
     /// 阻止」，用户只能重启宿主才能批准。进入「扩展」栏时重判一次即可。
     ///
     /// 只重算判定表：不重扫扩展目录、不重聚合、不动命令列表。
+    #[cfg(test)]
     pub(crate) fn refresh_extension_trust(&mut self) {
-        if self.pool.exts.is_empty() {
-            return;
-        }
-        let (trust, ledger_state) =
-            crate::aggregator::reassess_trust(&self.pool.exts, &self.pool.trust);
-        if trust == self.pool.trust && ledger_state == self.pool.ledger_state {
-            return;
-        }
-        let pending = crate::aggregator::pending_count(&trust);
-        log::debug!(
-            "[dd-gui] 扩展信任判定已刷新：{} 项（待批准 {pending}）",
-            trust.len()
-        );
-        self.pool.trust = trust;
-        self.pool.ledger_state = ledger_state;
+        refresh_extension_trust_in_pool(&mut self.pool);
     }
 
     /// 设置页切换栏目：切入「扩展」栏时刷新信任判定，其余栏目零副作用。
+    #[cfg(test)]
     pub(crate) fn set_settings_category(&mut self, cat: SettingsCategory) {
         if self.draft.settings_category == cat {
             return;
@@ -403,14 +518,7 @@ impl PaletteApp {
     /// 已在设置页时幂等（不重复推栈）。每次进入重置左栏栏目到首栏「外观」
     /// （§08 v4.6 B5：栏目为纯视图状态，与 go_home 复位语义一致）。
     pub(crate) fn open_settings(&mut self) {
-        if self.view.stack.current().is_settings {
-            return;
-        }
-        log::debug!("[dd-gui] 打开设置页（PageStack 推页）");
-        self.draft.settings_category = SettingsCategory::default();
-        self.view.stack.push(PageState::settings());
-        // A-5（A-02）：进入设置页首帧聚焦当前栏目导航项。
-        self.window.settings_focus_pending = true;
+        open_settings_in(&mut self.draft, &mut self.view, &mut self.window);
     }
 
     /// 设置页改选主题（批次 4.0）：立即生效 + 持久化（best-effort）。

@@ -21,6 +21,25 @@ pub(crate) struct RefreshState {
     pub(crate) top: bool,
 }
 
+/// 调度嵌套页「页内二次输入」的去抖重拉（显式状态引用版本，供绘制层视图
+/// 结构与 `PaletteApp` 共用）。
+pub(crate) fn schedule_page_query_debounce_in(
+    view: &mut crate::app::UiViewState,
+    pool: &crate::app::ExtPool,
+) {
+    // 仅嵌套页的输入共生（Root 的输入走 fallback/聚合，不在此列）
+    let page = view.stack.current();
+    if page.page_id.is_none() || page.is_settings {
+        return;
+    }
+    if page.is_loading {
+        return; // 正在拉取：等待落地后自然再比较，避免叠加
+    }
+    if !pool.aggregating {
+        view.page_query_debounce = Some(Instant::now() + PAGE_QUERY_DEBOUNCE);
+    }
+}
+
 impl PaletteApp {
     /// `items_changed` 通知轮询：命中当前页则进入 100ms 合并窗口；顶层变更
     /// 同样进入合并窗口，到期触发 Root 全量重聚合。同时收集扩展发来的 `host/*`
@@ -155,17 +174,7 @@ impl PaletteApp {
     /// query 变化后调用（见 panel.rs）。仅在有实际查询文本、且页面列表非空（非加载态）
     /// 时生效；连续输入会刷新到期时刻（天然去抖）。
     pub(crate) fn schedule_page_query_debounce(&mut self) {
-        // 仅嵌套页的输入共生（Root 的输入走 fallback/聚合，不在此列）
-        let page = self.view.stack.current();
-        if page.page_id.is_none() || page.is_settings {
-            return;
-        }
-        if page.is_loading {
-            return; // 正在拉取：等待落地后自然再比较，避免叠加
-        }
-        if !self.pool.aggregating {
-            self.view.page_query_debounce = Some(Instant::now() + PAGE_QUERY_DEBOUNCE);
-        }
+        schedule_page_query_debounce_in(&mut self.view, &self.pool);
     }
 
     /// 强制重武装页内输入去抖（**绕过 `is_loading` 早退**）。

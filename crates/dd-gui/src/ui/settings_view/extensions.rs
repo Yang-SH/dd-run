@@ -7,7 +7,11 @@ use super::*;
 
 /// 扩展栏：扩展管理（v4.8 排版优化：名称独占一行，版本并入第二行
 /// 「v0.1.0 · com.ddrun.apps」，不再挤在名称后）。（1-D：卡体拆为头/行/屏蔽名单编辑器）
-pub(super) fn draw_extensions_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+pub(super) fn draw_extensions_card(
+    app: &mut SettingsUi<'_>,
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+) {
     // 闭包外拷贝数据（闭包内只收集交互结果）。运行时状态（失败原因 / 是否熔断）
     // 一并收集，驱动失败提示行与「重试」按钮（协议 §11 用户手动重试，M6.4 L2）。
     let rows = extension_rows(

@@ -10,7 +10,11 @@ use super::*;
 /// 选中态 = 2px accent + accent_soft 底 + 实心圆点；未选 = 1px
 /// border-strong + input_fill 底 + 空心圆点（1.5px stroke）。
 /// 选择即生效：点击 radio-card 立即 `apply_theme_pref`（set_theme + save）。
-pub(super) fn draw_appearance_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+pub(super) fn draw_appearance_card(
+    app: &mut SettingsUi<'_>,
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+) {
     let dark = ui.visuals().dark_mode;
     let lang = app.view.lang_effective;
     let mut pick: Option<crate::settings::ThemePref> = None;
@@ -103,7 +107,7 @@ pub(super) fn draw_appearance_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &
 /// （`add_enabled_ui`，与 S6 降级语义一致——圆角行与材质无关保持可用）。
 /// P2 滑杆即时生效不落盘，松手（`drag_released`）时统一 `settings.save()`。
 pub(super) fn draw_material_card(
-    app: &mut PaletteApp,
+    app: &mut SettingsUi<'_>,
     ui: &mut egui::Ui,
     p: &theme::Palette,
     ctx: &egui::Context,
@@ -582,7 +586,7 @@ fn draw_border_pills(
 /// （搜索引擎 / 自定义命令卡同款范式）。滑杆即时生效、松手落盘（材质
 /// 不透明度同口径）。
 pub(super) fn draw_background_image_card(
-    app: &mut PaletteApp,
+    app: &mut SettingsUi<'_>,
     ui: &mut egui::Ui,
     p: &theme::Palette,
     ctx: &egui::Context,
@@ -907,7 +911,7 @@ fn draw_bg_tint_row(
 /// 「图标/文字大小可调」）——紧凑/标准/宽松三选 pill，一档联动行高、
 /// 字号与图标格（`theme::ListMetrics`）。点击即落盘；面板默认高度在
 /// 下次唤起时按新档推导（`base_height_for_workarea`）。
-pub(super) fn draw_density_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+pub(super) fn draw_density_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     let dark = ui.visuals().dark_mode;
     let lang = app.view.lang_effective;
     let current = app.draft.settings.density;
@@ -991,7 +995,7 @@ pub(super) fn draw_density_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &the
 /// 刻意**不复用** `ConfirmDialog`：该组件语义绑定「扩展 invoke 的二次确认」
 /// （携带 ext_id + pending 参数），几何与生命周期也不同；此处为宿主本地操作。
 pub(super) fn draw_reset_appearance_card(
-    app: &mut PaletteApp,
+    app: &mut SettingsUi<'_>,
     ui: &mut egui::Ui,
     p: &theme::Palette,
 ) {

@@ -17,7 +17,7 @@ use super::*;
 ///（`apply_captured_hotkey`），成功回发后 `end_hotkey_capture` 关闭本窗
 /// ——设置只在确认成功后写入，失败行内报错、候选保留可重试。
 pub(super) fn draw_hotkey_capture_dialog(
-    app: &mut PaletteApp,
+    app: &mut SettingsUi<'_>,
     ctx: &egui::Context,
     p: &theme::Palette,
 ) {
@@ -137,7 +137,7 @@ pub(super) fn draw_hotkey_capture_dialog(
 
 /// 标题 + 副题（N17：命令槽不显示 slot 0 副题）。
 fn draw_hotkey_dialog_header(
-    _app: &PaletteApp,
+    _app: &SettingsUi<'_>,
     ui: &mut egui::Ui,
     lang: crate::settings::Lang,
     p: &theme::Palette,
@@ -171,7 +171,7 @@ fn draw_hotkey_dialog_header(
 /// 键帽预览区：固定高 48 水平居中（PowerToys：按住的修饰键实时亮起；
 /// 候选成立后显示完整组合键帽）。
 fn draw_hotkey_preview(
-    app: &PaletteApp,
+    app: &SettingsUi<'_>,
     ui: &mut egui::Ui,
     lang: crate::settings::Lang,
     p: &theme::Palette,
@@ -246,7 +246,7 @@ fn draw_hotkey_preview(
 
 /// 提示行 caption 11 text3 + 占用红行 + R-21 警示行。
 fn draw_hotkey_feedback(
-    app: &PaletteApp,
+    app: &SettingsUi<'_>,
     ui: &mut egui::Ui,
     lang: crate::settings::Lang,
     p: &theme::Palette,
@@ -288,7 +288,7 @@ fn draw_hotkey_feedback(
 
 /// N17：命令槽绑定——关键词选择（必须命中既有自定义命令）+ 行内校验错误行。
 fn draw_hotkey_command_slot_picker(
-    app: &mut PaletteApp,
+    app: &mut SettingsUi<'_>,
     ui: &mut egui::Ui,
     lang: crate::settings::Lang,
     p: &theme::Palette,
@@ -339,7 +339,7 @@ fn draw_hotkey_command_slot_picker(
 /// 按钮行（高 32、间距 8、右对齐；视觉 [保存][重置][取消]）。
 /// 返回 `(保存点击, 重置点击, 取消点击)`。
 fn draw_hotkey_dialog_buttons(
-    app: &PaletteApp,
+    app: &SettingsUi<'_>,
     ui: &mut egui::Ui,
     lang: crate::settings::Lang,
     p: &theme::Palette,

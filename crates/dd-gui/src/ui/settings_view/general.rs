@@ -9,7 +9,7 @@ use super::*;
 /// 「全局热键」（可改：更改 = 捕获模式、恢复默认 = Alt+Space 一键还原）+
 /// 「开机自启」（功能态开关）+「语言」（v4.13 D38，ComboBox 三选）。
 /// 动作入口在 `app/keys.rs`（M6 批次 6.3；语言切换 apply_lang）。
-pub(super) fn draw_general_cards(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+pub(super) fn draw_general_cards(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     draw_open_view_card(app, ui, p);
     ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
     draw_hotkey_card(app, ui, p);
@@ -29,7 +29,7 @@ pub(super) fn draw_general_cards(app: &mut PaletteApp, ui: &mut egui::Ui, p: &th
 }
 
 /// 常规栏「打开面板时显示」卡（1-D：自 draw_general_cards 拆出）。
-fn draw_open_view_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+fn draw_open_view_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     let lang = app.view.lang_effective;
     // ── 卡 1：打开面板时显示 ──
     let mut show_all = app.draft.settings.open_view == crate::settings::OpenView::All;
@@ -85,7 +85,7 @@ fn draw_open_view_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palet
 }
 
 /// 常规栏「全局热键」卡（1-D：自 draw_general_cards 拆出）。
-fn draw_hotkey_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+fn draw_hotkey_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     let lang = app.view.lang_effective;
     let capturing = app.hotkeys.hotkey_capturing;
     // R-15：热键未注册（启动注册失败 / 热键线程死亡）→ 标题行「未注册」徽标。
@@ -257,7 +257,7 @@ fn draw_hotkey_current_row(
 }
 
 /// 常规栏「开机自启」卡（1-D：自 draw_general_cards 拆出）。
-fn draw_autostart_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+fn draw_autostart_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     let lang = app.view.lang_effective;
     let autostart_on = app.draft.settings.autostart;
     let mut autostart_toggled = false;
@@ -316,7 +316,7 @@ fn draw_autostart_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palet
 }
 
 /// 常规栏「语言」卡（1-D：自 draw_general_cards 拆出）。
-fn draw_lang_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+fn draw_lang_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     let lang_pref = app.draft.settings.lang;
     let lang_eff = app.view.lang_effective;
     let mut lang_picked: Option<crate::settings::Lang> = None;
@@ -393,7 +393,7 @@ fn draw_lang_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
 }
 
 /// 常规栏「预热容量」卡（1-D：自 draw_general_cards 拆出）。
-fn draw_warm_capacity_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+fn draw_warm_capacity_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     let lang_eff = app.view.lang_effective;
     let warm_labels: Vec<String> = (1..=crate::settings::WARM_CAPACITY_MAX as u32)
         .map(|n| n.to_string())
@@ -494,7 +494,7 @@ fn draw_warm_capacity_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::P
 /// 组合键」（复用捕获模态，capture_target = CommandSlot；对话框内选
 /// 关键词后保存，校验失败行内报错）。绑定属机器态随导入保留本机现值。
 pub(super) fn draw_command_hotkey_card(
-    app: &mut PaletteApp,
+    app: &mut SettingsUi<'_>,
     ui: &mut egui::Ui,
     p: &theme::Palette,
 ) {
@@ -585,7 +585,7 @@ pub(super) fn draw_command_hotkey_card(
 /// 常规栏「文本片段」卡（N18，2026-11-22）：一档 = 面板内搜片段 → Enter
 /// 复制剪贴板。列表行（名称 → 关键词 + 删除）+ 添加表单（名称 / 关键词 /
 /// 多行正文；校验失败行内报错）。`;keyword` 全局展开维持缓办（§3.2）。
-pub(super) fn draw_snippets_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+pub(super) fn draw_snippets_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     let lang = app.view.lang_effective;
     let mut delete_kw: Option<String> = None;
     let mut add_clicked = false;
@@ -677,7 +677,7 @@ pub(super) fn draw_snippets_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &th
 
 /// 常规栏「文本片段」卡：名称 / 关键词 / 多行正文添加表单。
 fn draw_snippet_add_form(
-    app: &mut PaletteApp,
+    app: &mut SettingsUi<'_>,
     card: &mut egui::Ui,
     p: &theme::Palette,
     lang: crate::settings::Lang,
@@ -766,7 +766,7 @@ fn draw_snippet_add_form(
 
 /// 常规栏「关于」卡（§5.2）：当前版本 + 「检查更新」按钮 + 「启动时检查」
 /// 开关。检查经后台 curl（3s 超时）→ toast；无网络/超时给出可读失败原因。
-pub(super) fn draw_about_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+pub(super) fn draw_about_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     let lang = app.view.lang_effective;
     let mut check_clicked = false;
     let mut download_clicked = false;
@@ -861,7 +861,7 @@ pub(super) fn draw_about_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme
 
 /// 常规栏「使用数据」卡（§5.1）：说明 + 「重置使用数据」按钮
 ///（卡式样复用诊断卡——图标 + 标题/说明 + 小按钮行）。
-pub(super) fn draw_usage_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+pub(super) fn draw_usage_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     let lang = app.view.lang_effective;
     let mut reset = false;
     draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
@@ -913,7 +913,7 @@ pub(super) fn draw_usage_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme
 /// 未确认自动撤销——`appearance_reset_armed` 同范式）→ 覆盖并应用。
 /// 失败一律 toast（复用既有 toast 组件；spec §4.5 零文件对话框依赖——
 /// 固定路径 + 展示路径）。
-pub(super) fn draw_backup_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+pub(super) fn draw_backup_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     use std::time::{Duration, Instant};
     const ARM_WINDOW: Duration = Duration::from_secs(5);
     let lang = app.view.lang_effective;
@@ -1055,7 +1055,7 @@ fn draw_backup_card_header(card: &mut egui::Ui, p: &theme::Palette, lang: crate:
 /// 「添加」按钮）。校验经 [`crate::settings::CustomCommand::new`]（trim /
 /// 小写化 / 空字段与空白关键词拒绝）+ 关键词唯一性，错误行 danger 提示。
 pub(super) fn draw_custom_commands_card(
-    app: &mut PaletteApp,
+    app: &mut SettingsUi<'_>,
     ui: &mut egui::Ui,
     p: &theme::Palette,
 ) {
@@ -1089,7 +1089,7 @@ pub(super) fn draw_custom_commands_card(
 
 /// 自定义命令卡头：图标 + 名称 + 描述 + 间距。
 fn draw_custom_commands_header(
-    _app: &PaletteApp,
+    _app: &SettingsUi<'_>,
     card: &mut egui::Ui,
     lang: crate::settings::Lang,
     p: &theme::Palette,
@@ -1129,7 +1129,7 @@ fn draw_custom_commands_header(
 
 /// 添加区（下拉类型 + 名称/关键词 + 目标 + 错误行），返回 `(类型选择, 是否添加)`。
 fn draw_custom_command_add_form(
-    app: &mut PaletteApp,
+    app: &mut SettingsUi<'_>,
     card: &mut egui::Ui,
     lang: crate::settings::Lang,
     p: &theme::Palette,
@@ -1201,7 +1201,7 @@ fn draw_custom_command_add_form(
 }
 
 /// 应用「添加自定义命令」：校验、重复关键词检查、写入并保存。
-fn apply_custom_command_add(app: &mut PaletteApp, lang: crate::settings::Lang) {
+fn apply_custom_command_add(app: &mut SettingsUi<'_>, lang: crate::settings::Lang) {
     let kind = if app.draft.custom_kind_idx == 0 {
         crate::settings::CustomCommandKind::Url
     } else {
@@ -1322,7 +1322,11 @@ fn draw_custom_command_rows(
 /// P2-5.3②③（dd-run-改进分析.md §5.3）：「诊断」卡——日志留存说明 +
 /// 「打开日志目录」/「导出诊断报告」两个动作。逻辑收在
 /// `PaletteApp::open_logs_dir` / `export_diagnostic`（本卡只做触发与反馈）。
-pub(super) fn draw_diagnostics_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+pub(super) fn draw_diagnostics_card(
+    app: &mut SettingsUi<'_>,
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+) {
     let lang = app.view.lang_effective;
     let mut open_logs = false;
     let mut export_diag = false;

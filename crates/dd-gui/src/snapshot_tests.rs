@@ -139,7 +139,7 @@ fn snapshot_app_with(
     );
     // 构造点 visible = false（等热键唤起）——快照要画首屏，显式置真。
     // 直构不触 main.rs 的窗口显现链路（Show 队列等），仅应用态布尔。
-    app.window.visible = true;
+    app.window_mut().visible = true;
     configure(&mut app);
     app
 }
@@ -175,8 +175,8 @@ fn snapshot_app_loading(theme: ThemePref) -> crate::app::PaletteApp {
         Arc::new(std::sync::atomic::AtomicBool::new(false)),
         crate::fast_path::FastCtx::new(Arc::new(std::sync::atomic::AtomicBool::new(false))),
     );
-    app.window.visible = true;
-    app.pool.aggregating = true;
+    app.window_mut().visible = true;
+    app.pool_mut().aggregating = true;
     app
 }
 
@@ -233,7 +233,7 @@ fn snapshot_harness(
 fn snapshot_empty_query_dark() {
     let mut harness = snapshot_harness(egui::Theme::Dark, fixture_items(), |_| {});
     harness.run();
-    assert_eq!(harness.state().view.stack.root().list.visible_count(), 2);
+    assert_eq!(harness.state().view().stack.root().list.visible_count(), 2);
     harness.snapshot("empty_query_dark");
 }
 
@@ -243,7 +243,7 @@ fn snapshot_empty_query_dark() {
 fn snapshot_empty_query_light() {
     let mut harness = snapshot_harness(egui::Theme::Light, fixture_items(), |_| {});
     harness.run();
-    assert_eq!(harness.state().view.stack.root().list.visible_count(), 2);
+    assert_eq!(harness.state().view().stack.root().list.visible_count(), 2);
     harness.snapshot("empty_query_light");
 }
 
@@ -266,10 +266,10 @@ fn snapshot_loading_dark() {
     // 上限；用固定两帧步进（骨架在动效关闭下是静态的，帧数不影响像素）。
     harness.run_steps(2);
     assert!(
-        harness.state().pool.aggregating,
+        harness.state().pool().aggregating,
         "空通道应保持聚合中（未走 Disconnected 兜底）"
     );
-    assert_eq!(harness.state().view.stack.root().list.visible_count(), 0);
+    assert_eq!(harness.state().view().stack.root().list.visible_count(), 0);
     harness.snapshot("loading_dark");
 }
 
@@ -294,9 +294,9 @@ fn fixture_results() -> Vec<PanelItem> {
 fn snapshot_results_selected() {
     let mut harness = snapshot_harness(egui::Theme::Dark, fixture_results(), |_| {});
     harness.run(); // 首帧：消费 payload，Root 列表落地
-    assert_eq!(harness.state().view.stack.root().list.visible_count(), 5);
+    assert_eq!(harness.state().view().stack.root().list.visible_count(), 5);
     let app = harness.state_mut();
-    let root = app.view.stack.root_mut();
+    let root = app.view_mut().stack.root_mut();
     root.list.move_down();
     root.list.move_down();
     assert_eq!(root.list.selected_index(), Some(2));
@@ -317,12 +317,14 @@ fn snapshot_nested_page() {
         for it in &mut items {
             it.ext_id = "com.ddrun.calc".to_string();
         }
-        app.view.stack.push(crate::navigation::PageState::nested(
-            "calc",
-            "Calculator",
-            "com.ddrun.calc",
-            items,
-        ));
+        app.view_mut()
+            .stack
+            .push(crate::navigation::PageState::nested(
+                "calc",
+                "Calculator",
+                "com.ddrun.calc",
+                items,
+            ));
     });
     harness.run();
     harness.snapshot("nested_page");
@@ -336,7 +338,7 @@ fn snapshot_settings_appearance() {
     let mut harness = snapshot_harness(egui::Theme::Dark, fixture_items(), |app| {
         let mut page = crate::navigation::PageState::root(Vec::new());
         page.is_settings = true;
-        app.view.stack.push(page);
+        app.view_mut().stack.push(page);
     });
     harness.run();
     harness.snapshot("settings_appearance");
@@ -349,8 +351,8 @@ fn settings_page_harness(
     snapshot_harness(egui::Theme::Dark, fixture_items(), move |app| {
         let mut page = crate::navigation::PageState::root(Vec::new());
         page.is_settings = true;
-        app.view.stack.push(page);
-        app.draft.settings_category = cat;
+        app.view_mut().stack.push(page);
+        app.draft_mut().settings_category = cat;
     })
 }
 
@@ -361,7 +363,7 @@ fn snapshot_settings_general() {
     let mut harness = settings_page_harness(crate::ui::settings_view::SettingsCategory::General);
     harness.run();
     assert_eq!(
-        harness.state().draft.settings_category,
+        harness.state().draft().settings_category,
         crate::ui::settings_view::SettingsCategory::General
     );
     harness.snapshot("settings_general");
@@ -374,7 +376,7 @@ fn snapshot_settings_search() {
     let mut harness = settings_page_harness(crate::ui::settings_view::SettingsCategory::Search);
     harness.run();
     assert_eq!(
-        harness.state().draft.settings_category,
+        harness.state().draft().settings_category,
         crate::ui::settings_view::SettingsCategory::Search
     );
     harness.snapshot("settings_search");
@@ -387,7 +389,7 @@ fn snapshot_settings_extensions() {
     let mut harness = settings_page_harness(crate::ui::settings_view::SettingsCategory::Extensions);
     harness.run();
     assert_eq!(
-        harness.state().draft.settings_category,
+        harness.state().draft().settings_category,
         crate::ui::settings_view::SettingsCategory::Extensions
     );
     harness.snapshot("settings_extensions");
@@ -401,7 +403,7 @@ fn snapshot_ctx_menu() {
     let mut harness = snapshot_harness(egui::Theme::Dark, fixture_items(), |app| {
         use crate::app::ctx_menu::{CtxAction, CtxEntry, CtxMenuState, CtxRow};
         use crate::text::{CTX_GLYPH_COPY, CTX_GLYPH_FOLDER, CTX_GLYPH_OPEN};
-        app.overlay.ctx_menu = Some(CtxMenuState {
+        app.overlay_mut().ctx_menu = Some(CtxMenuState {
             visible_idx: 0,
             item_id: "Calculator".to_string(),
             rows: vec![
@@ -447,7 +449,7 @@ fn snapshot_confirm_critical() {
     use dd_protocol::model::Sender;
 
     let mut harness = snapshot_harness(egui::Theme::Dark, fixture_items(), |app| {
-        app.overlay.confirm = Some(ConfirmDialog {
+        app.overlay_mut().confirm = Some(ConfirmDialog {
             ext_id: "com.ddrun.calc".to_string(),
             title: "Delete profile".to_string(),
             description: "This removes the saved profile and cannot be undone.".to_string(),
@@ -462,7 +464,7 @@ fn snapshot_confirm_critical() {
         });
     });
     harness.run();
-    assert!(harness.state().overlay.confirm.is_some());
+    assert!(harness.state().overlay().confirm.is_some());
     harness.snapshot("confirm_critical");
 }
 
@@ -475,7 +477,7 @@ fn snapshot_toast_error() {
         app.show_error_toast("Command failed: access denied");
     });
     harness.run();
-    assert!(harness.state().overlay.toast.is_some());
+    assert!(harness.state().overlay().toast.is_some());
     harness.snapshot("toast_error");
 }
 
@@ -490,7 +492,7 @@ fn snapshot_help_page() {
     harness.run();
     let selected = harness
         .state()
-        .view
+        .view()
         .stack
         .current()
         .list
@@ -499,7 +501,7 @@ fn snapshot_help_page() {
         .expect("速查页应包含 Right 键位");
     harness
         .state_mut()
-        .view
+        .view_mut()
         .stack
         .current_mut()
         .list
@@ -515,14 +517,14 @@ fn snapshot_n6_title_highlight() {
     harness.run();
     harness
         .state_mut()
-        .view
+        .view_mut()
         .stack
         .root_mut()
         .list
         .set_query("cal");
     harness.run();
 
-    let root = harness.state().view.stack.root();
+    let root = harness.state().view().stack.root();
     assert_eq!(root.list.query(), "cal");
     assert_eq!(root.list.filtered().count(), 1);
     assert_eq!(root.list.title_highlight(0), &[0, 1, 2]);
@@ -567,7 +569,7 @@ fn snapshot_n16_window_category() {
     }));
     let mut harness = snapshot_harness(egui::Theme::Dark, items, |_| {});
     harness.run();
-    assert_eq!(harness.state().view.stack.root().list.visible_count(), 3);
+    assert_eq!(harness.state().view().stack.root().list.visible_count(), 3);
     harness.snapshot("n16_window_category");
 }
 
@@ -605,7 +607,7 @@ fn snapshot_n19_invalid_direct_marker() {
 
     let mut harness = snapshot_harness(egui::Theme::Dark, items, |_| {});
     harness.run();
-    assert_eq!(harness.state().view.stack.root().list.visible_count(), 2);
+    assert_eq!(harness.state().view().stack.root().list.visible_count(), 2);
     harness.snapshot("n19_invalid_direct_marker");
 }
 
@@ -651,11 +653,17 @@ fn snapshot_high_contrast_root() {
             app.show_error_toast("Command failed: access denied");
         });
         harness.run();
-        assert_eq!(harness.state().view.stack.root().list.visible_count(), 5);
-        harness.state_mut().view.stack.root_mut().list.move_down();
+        assert_eq!(harness.state().view().stack.root().list.visible_count(), 5);
+        harness
+            .state_mut()
+            .view_mut()
+            .stack
+            .root_mut()
+            .list
+            .move_down();
         harness.run();
         assert_eq!(
-            harness.state().view.stack.root().list.selected_index(),
+            harness.state().view().stack.root().list.selected_index(),
             Some(1)
         );
         harness.snapshot("high_contrast_root");
@@ -674,12 +682,12 @@ fn snapshot_high_contrast_settings() {
         let mut harness = snapshot_harness(egui::Theme::Light, fixture_items(), |app| {
             let mut page = crate::navigation::PageState::root(Vec::new());
             page.is_settings = true;
-            app.view.stack.push(page);
-            app.draft.settings_category = crate::ui::settings_view::SettingsCategory::General;
+            app.view_mut().stack.push(page);
+            app.draft_mut().settings_category = crate::ui::settings_view::SettingsCategory::General;
         });
         harness.run();
         assert_eq!(
-            harness.state().draft.settings_category,
+            harness.state().draft().settings_category,
             crate::ui::settings_view::SettingsCategory::General
         );
         harness.snapshot("high_contrast_settings");
@@ -763,7 +771,7 @@ fn default_glyphs_resolve_to_fluent_textures() {
         .collect();
     let refs: Vec<(usize, &PanelItem)> = items.iter().enumerate().collect();
 
-    let (views, writes) = crate::ui::icons::resolve_icons_readonly(&app.view, &ctx, &refs);
+    let (views, writes) = crate::ui::icons::resolve_icons_readonly(app.view(), &ctx, &refs);
     for (idx, ch) in mapped.iter().enumerate() {
         assert!(
             matches!(views.get(&idx), Some(IconView::Fluent { .. })),
@@ -784,8 +792,8 @@ fn default_glyphs_resolve_to_fluent_textures() {
     );
 
     // 落盘后再解析：必须命中缓存、不再新建纹理（否则每帧都会重传 GPU 纹理）
-    crate::ui::icons::ingest_icon_writes(&mut app.view, writes);
-    let (views2, writes2) = crate::ui::icons::resolve_icons_readonly(&app.view, &ctx, &refs);
+    crate::ui::icons::ingest_icon_writes(app.view_mut(), writes);
+    let (views2, writes2) = crate::ui::icons::resolve_icons_readonly(app.view(), &ctx, &refs);
     assert_eq!(
         writes2.fluent_textures_created(),
         0,
@@ -883,7 +891,7 @@ fn keyboard_input_suppresses_hover_until_pointer_moves() {
     harness.hover_at(egui::pos2(400.0, 200.0));
     harness.run();
     assert!(
-        !harness.state().window.keyboard_leading,
+        !harness.state().window().keyboard_leading,
         "指针活动后应回到鼠标主导（hover 可用）"
     );
 
@@ -891,14 +899,14 @@ fn keyboard_input_suppresses_hover_until_pointer_moves() {
     harness.key_press(egui::Key::ArrowDown);
     harness.run();
     assert!(
-        harness.state().window.keyboard_leading,
+        harness.state().window().keyboard_leading,
         "按键后应进入键盘主导（hover 填充/tooltip 关闭）"
     );
 
     // 没有任何输入：保持键盘主导（不逐帧抖回）
     harness.run();
     assert!(
-        harness.state().window.keyboard_leading,
+        harness.state().window().keyboard_leading,
         "无输入应保持上一帧状态"
     );
 
@@ -906,7 +914,7 @@ fn keyboard_input_suppresses_hover_until_pointer_moves() {
     harness.hover_at(egui::pos2(401.0, 200.0));
     harness.run();
     assert!(
-        !harness.state().window.keyboard_leading,
+        !harness.state().window().keyboard_leading,
         "指针真实移动应交还鼠标主导"
     );
 
@@ -914,7 +922,7 @@ fn keyboard_input_suppresses_hover_until_pointer_moves() {
     harness.event(egui::Event::Text("t".into()));
     harness.run();
     assert!(
-        harness.state().window.keyboard_leading,
+        harness.state().window().keyboard_leading,
         "打字（含输入法 Text）也应进入键盘主导"
     );
 }
@@ -993,7 +1001,7 @@ fn path_icon_resolves_to_texture_and_missing_file_falls_back() {
         ),
     ];
     let refs: Vec<(usize, &PanelItem)> = items.iter().enumerate().collect();
-    let (views, writes) = crate::ui::icons::resolve_icons_readonly(&app.view, &ctx, &refs);
+    let (views, writes) = crate::ui::icons::resolve_icons_readonly(app.view(), &ctx, &refs);
     assert!(
         matches!(views.get(&0), Some(IconView::Texture { .. })),
         "存在的 PNG 应解析成纹理（窗口行图标走的就是这条）"
@@ -1004,8 +1012,8 @@ fn path_icon_resolves_to_texture_and_missing_file_falls_back() {
     );
 
     // 落盘后第二次解析：存在项命中缓存、缺失项命中负缓存（都不再读盘）
-    crate::ui::icons::ingest_icon_writes(&mut app.view, writes);
-    let (views2, writes2) = crate::ui::icons::resolve_icons_readonly(&app.view, &ctx, &refs);
+    crate::ui::icons::ingest_icon_writes(app.view_mut(), writes);
+    let (views2, writes2) = crate::ui::icons::resolve_icons_readonly(app.view(), &ctx, &refs);
     assert!(matches!(views2.get(&0), Some(IconView::Texture { .. })));
     assert!(matches!(views2.get(&1), Some(IconView::Glyph { .. })));
     assert_eq!(writes2.path_writes_created(), (0, 0));

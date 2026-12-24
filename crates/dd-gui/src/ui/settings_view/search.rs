@@ -109,7 +109,7 @@ fn draw_toggle_setting_row(
 /// （「优先搜索文件」开关同日加入、同日撤销：自动进页劫持常规搜索，
 /// 用户反馈后移除——当时保留 `f ` 前缀直达；该前缀亦已于 2026-09-19 移除，现由 `Ctrl+F` 一键直达承担。）
 pub(super) fn draw_search_behavior_card(
-    app: &mut PaletteApp,
+    app: &mut SettingsUi<'_>,
     ui: &mut egui::Ui,
     p: &theme::Palette,
 ) {
@@ -226,7 +226,11 @@ fn draw_behavior_toggle_row(
 ///
 /// 闭包内只收集 `picked` / `apply_clicked`，`apply_*` 在闭包外用 `ui.ctx()`
 /// 调用——避免闭包内与 `&mut self` 再借冲突。
-pub(super) fn draw_index_scope_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+pub(super) fn draw_index_scope_card(
+    app: &mut SettingsUi<'_>,
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+) {
     use crate::settings::IndexScope;
 
     let lang = app.view.lang_effective;
@@ -331,7 +335,7 @@ pub(super) fn draw_index_scope_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: 
 /// 搜索栏「索引范围」卡：自定义目录编辑器（输入框、应用按钮与提示行）。
 #[allow(clippy::too_many_arguments)]
 fn draw_index_scope_custom_editor(
-    app: &mut PaletteApp,
+    app: &mut SettingsUi<'_>,
     card: &mut egui::Ui,
     p: &theme::Palette,
     lang: crate::settings::Lang,
@@ -398,7 +402,7 @@ fn draw_index_scope_custom_editor(
 /// N20（2026-11-22）：「搜索历史」卡——记录开关（默认开）+ 清空按钮。
 /// 开关关 = 停止记录 + 清空既有（写设置即生效）；历史本体存独立
 /// history.json（个人态，文件隔离承载 N5 剥离语义——不随导出迁移）。
-pub(super) fn draw_history_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+pub(super) fn draw_history_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     let lang = app.view.lang_effective;
     let on = app.draft.settings.record_search_history;
     let mut toggled = false;
@@ -463,7 +467,11 @@ pub(super) fn draw_history_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &the
 /// ① Esc 键行为（左侧标题描述 + 右侧 Fluent 下拉，排版同语言卡）；
 /// ② 退格键返回（左侧标题描述 + 右侧功能开关，排版同搜索应用卡）。
 /// 两者都是纯设置项：变更即时生效（按键分支每次读设置）并落盘。
-pub(super) fn draw_keys_behavior_card(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+pub(super) fn draw_keys_behavior_card(
+    app: &mut SettingsUi<'_>,
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+) {
     let lang = app.view.lang_effective;
     let esc_pref = app.draft.settings.esc_behavior;
     let backspace_on = app.draft.settings.backspace_go_back;
@@ -547,7 +555,7 @@ pub(super) fn draw_keys_behavior_card(app: &mut PaletteApp, ui: &mut egui::Ui, p
 /// 替换 v4.6 的「预设勾选列表 + 名称/URL 双输入表单」。变更落盘 +
 /// engines_dirty（离开设置页重聚合，协议 v1.0 冻结零新增）。
 pub(super) fn draw_search_engine_card(
-    app: &mut PaletteApp,
+    app: &mut SettingsUi<'_>,
     ui: &mut egui::Ui,
     p: &theme::Palette,
     ctx: &egui::Context,

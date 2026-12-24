@@ -8,6 +8,7 @@
 
 pub(crate) use crate::aggregator::{SourceStatus, SourceSummary};
 pub(crate) use crate::app::PaletteApp;
+pub(crate) use crate::app::{ExtPool, HotkeyState, SettingsDraft, UiViewState, WindowState};
 pub(crate) use crate::theme;
 pub(crate) use crate::ui::widgets::draw_back_btn;
 pub(crate) use crate::ui::widgets::text_width;
@@ -62,6 +63,370 @@ pub(crate) enum SettingsCategory {
     Extensions,
 }
 
+/// 设置页绘制层显式状态视图：替代 `&mut SettingsUi<'_>`，不直接持有应用整体。
+///
+/// 1-C 第 1 步：绘制函数只拿到本页需要的子状态引用；需要跨子状态/宿主副作用
+/// 的写入统一收集到 [`SettingsAction`]，由 `PaletteApp::apply_settings_actions`
+/// 在绘制返回后按序执行（保持原调用顺序与状态语义）。
+pub(crate) struct SettingsUi<'a> {
+    pub(crate) draft: &'a mut SettingsDraft,
+    pub(crate) view: &'a mut UiViewState,
+    pub(crate) window: &'a mut WindowState,
+    pub(crate) hotkeys: &'a mut HotkeyState,
+    pub(crate) pool: &'a mut ExtPool,
+    pub(crate) actions: Vec<SettingsAction>,
+}
+
+/// 设置页交互动作（绘制层 → app 层）。
+#[derive(Debug)]
+pub(crate) enum SettingsAction {
+    GoBack,
+    SetExtensionTrust {
+        id: String,
+        decision: Decision,
+    },
+    ApplyExtensionEnabled {
+        id: String,
+        enabled: bool,
+    },
+    AppsBlocklistAdd,
+    AppsBlocklistRemove(String),
+    ResetCrash(String),
+    RestartAggregation,
+    ShowToast {
+        message: String,
+        duration_ms: Option<u64>,
+    },
+    ApplyOpenView(bool),
+    StartHotkeyCapture,
+    ApplyHotkeyDefault,
+    ApplyAutostart(bool),
+    ApplyLang(crate::settings::Lang),
+    ApplyWarmCapacity(u8),
+    SaveSettingsWithFeedback,
+    SyncCommandHotkeySlots,
+    StartCommandHotkeyCapture,
+    StartUpdateCheck,
+    StartUpdateDownload,
+    ResetUsageData,
+    ExportSettingsBackup,
+    ImportSettingsBackup,
+    RestoreFromBackupRing,
+    DeleteCustomCommand(String),
+    OpenLogsDir,
+    ExportDiagnostic,
+    ApplyThemePref(crate::settings::ThemePref),
+    ApplyBackdrop(crate::settings::Backdrop),
+    ApplyMaterialOpacity(u8),
+    ApplyColorization(crate::settings::ColorizationMode),
+    ApplyCustomTintColor([u8; 3]),
+    ApplyCustomTintIntensity(u8),
+    ApplyCornerPref(crate::settings::CornerPref),
+    ApplyBorderMode(crate::settings::BorderMode),
+    ApplyBackgroundPath(Option<String>),
+    ApplyBackgroundFit(crate::settings::BgImageFit),
+    ApplyBackgroundOpacity(u8),
+    ApplyBackgroundTint(u8),
+    ApplyResetAppearance,
+    EndHotkeyCapture,
+    ApplyCommandSlot {
+        mods: u32,
+        vk: u32,
+    },
+    ApplyCapturedHotkey {
+        mods: u32,
+        vk: u32,
+    },
+    ApplySearchApps(bool),
+    ApplySearchSteamGames(bool),
+    ApplyInlineFileSearch(bool),
+    ApplyFileSearchUseEverything(bool),
+    ApplyIndexScope {
+        scope: crate::settings::IndexScope,
+        roots: Vec<String>,
+    },
+    ClearQueryHistory,
+    ApplyEscBehavior(crate::settings::EscBehavior),
+    ApplyBackspaceGoBack(bool),
+    ApplySingleClickActivation(bool),
+    ApplyUiAnimations(bool),
+    ApplySearchEngines,
+}
+
+impl SettingsUi<'_> {
+    pub(crate) fn tr(&self, key: &'static str) -> &'static str {
+        crate::text::t(self.view.lang_effective, key)
+    }
+
+    pub(crate) fn apps_blocklist_fragments(&self) -> Vec<String> {
+        crate::app::keys::blocklist_fragments_of(self.draft)
+    }
+
+    /// 设置页切换栏目：状态就地更新（内容区同帧读到新栏目）；切入「扩展」栏
+    /// 时刷新信任判定（仅依赖 `pool`，同样就地完成）。
+    pub(crate) fn set_settings_category(&mut self, cat: SettingsCategory) {
+        if self.draft.settings_category == cat {
+            return;
+        }
+        self.draft.settings_category = cat;
+        if cat == SettingsCategory::Extensions {
+            crate::app::keys::refresh_extension_trust_in_pool(self.pool);
+        }
+    }
+
+    pub(crate) fn go_back_focused(&mut self) {
+        self.actions.push(SettingsAction::GoBack);
+    }
+
+    pub(crate) fn apply_extension_enabled(&mut self, id: &str, enabled: bool) {
+        self.actions.push(SettingsAction::ApplyExtensionEnabled {
+            id: id.to_string(),
+            enabled,
+        });
+    }
+
+    pub(crate) fn apps_blocklist_remove(&mut self, frag: &str) {
+        self.actions
+            .push(SettingsAction::AppsBlocklistRemove(frag.to_string()));
+    }
+
+    pub(crate) fn apps_blocklist_add(&mut self) {
+        self.actions.push(SettingsAction::AppsBlocklistAdd);
+    }
+
+    pub(crate) fn set_extension_trust(&mut self, id: &str, decision: Decision) {
+        self.actions.push(SettingsAction::SetExtensionTrust {
+            id: id.to_string(),
+            decision,
+        });
+    }
+
+    pub(crate) fn reset_crash(&mut self, id: &str) {
+        self.actions
+            .push(SettingsAction::ResetCrash(id.to_string()));
+    }
+
+    pub(crate) fn restart_aggregation(&mut self) {
+        self.actions.push(SettingsAction::RestartAggregation);
+    }
+
+    pub(crate) fn show_toast(&mut self, message: impl Into<String>, duration_ms: Option<u64>) {
+        self.actions.push(SettingsAction::ShowToast {
+            message: message.into(),
+            duration_ms,
+        });
+    }
+
+    pub(crate) fn apply_open_view(&mut self, _ctx: &egui::Context, show_all: bool) {
+        self.actions.push(SettingsAction::ApplyOpenView(show_all));
+    }
+
+    pub(crate) fn start_hotkey_capture(&mut self) {
+        self.actions.push(SettingsAction::StartHotkeyCapture);
+    }
+
+    pub(crate) fn start_command_hotkey_capture(&mut self) {
+        self.actions.push(SettingsAction::StartCommandHotkeyCapture);
+    }
+
+    pub(crate) fn apply_hotkey_default(&mut self) {
+        self.actions.push(SettingsAction::ApplyHotkeyDefault);
+    }
+
+    pub(crate) fn apply_autostart(&mut self, on: bool) {
+        self.actions.push(SettingsAction::ApplyAutostart(on));
+    }
+
+    pub(crate) fn apply_lang(&mut self, lang: crate::settings::Lang) {
+        self.actions.push(SettingsAction::ApplyLang(lang));
+    }
+
+    pub(crate) fn apply_warm_capacity(&mut self, cap: u8) {
+        self.actions.push(SettingsAction::ApplyWarmCapacity(cap));
+    }
+
+    pub(crate) fn save_settings_with_feedback(&mut self) {
+        self.actions.push(SettingsAction::SaveSettingsWithFeedback);
+    }
+
+    pub(crate) fn sync_command_hotkey_slots(&mut self) {
+        self.actions.push(SettingsAction::SyncCommandHotkeySlots);
+    }
+
+    pub(crate) fn start_update_check(&mut self) {
+        self.actions.push(SettingsAction::StartUpdateCheck);
+    }
+
+    pub(crate) fn start_update_download(&mut self) {
+        self.actions.push(SettingsAction::StartUpdateDownload);
+    }
+
+    pub(crate) fn reset_usage_data(&mut self) {
+        self.actions.push(SettingsAction::ResetUsageData);
+    }
+
+    pub(crate) fn export_settings_backup(&mut self) {
+        self.actions.push(SettingsAction::ExportSettingsBackup);
+    }
+
+    pub(crate) fn import_settings_backup(&mut self, _ctx: &egui::Context) {
+        self.actions.push(SettingsAction::ImportSettingsBackup);
+    }
+
+    pub(crate) fn restore_from_backup_ring(&mut self, _ctx: &egui::Context) {
+        self.actions.push(SettingsAction::RestoreFromBackupRing);
+    }
+
+    pub(crate) fn delete_custom_command(&mut self, keyword: &str) {
+        self.actions
+            .push(SettingsAction::DeleteCustomCommand(keyword.to_string()));
+    }
+
+    pub(crate) fn open_logs_dir(&mut self, _ctx: &egui::Context) {
+        self.actions.push(SettingsAction::OpenLogsDir);
+    }
+
+    pub(crate) fn export_diagnostic(&mut self) {
+        self.actions.push(SettingsAction::ExportDiagnostic);
+    }
+
+    pub(crate) fn apply_theme_pref(
+        &mut self,
+        _ctx: &egui::Context,
+        pref: crate::settings::ThemePref,
+    ) {
+        self.actions.push(SettingsAction::ApplyThemePref(pref));
+    }
+
+    pub(crate) fn apply_backdrop(
+        &mut self,
+        _ctx: &egui::Context,
+        backdrop: crate::settings::Backdrop,
+    ) {
+        self.actions.push(SettingsAction::ApplyBackdrop(backdrop));
+    }
+
+    pub(crate) fn apply_background_path(&mut self, _ctx: &egui::Context, path: Option<String>) {
+        self.actions.push(SettingsAction::ApplyBackgroundPath(path));
+    }
+
+    pub(crate) fn apply_background_opacity(&mut self, pct: u8) {
+        self.actions
+            .push(SettingsAction::ApplyBackgroundOpacity(pct));
+    }
+
+    pub(crate) fn apply_background_fit(&mut self, fit: crate::settings::BgImageFit) {
+        self.actions.push(SettingsAction::ApplyBackgroundFit(fit));
+    }
+
+    pub(crate) fn apply_background_tint(&mut self, pct: u8) {
+        self.actions.push(SettingsAction::ApplyBackgroundTint(pct));
+    }
+
+    pub(crate) fn apply_material_opacity(&mut self, _ctx: &egui::Context, pct: u8) {
+        self.actions.push(SettingsAction::ApplyMaterialOpacity(pct));
+    }
+
+    pub(crate) fn apply_corner_pref(&mut self, pref: crate::settings::CornerPref) {
+        self.actions.push(SettingsAction::ApplyCornerPref(pref));
+    }
+
+    pub(crate) fn apply_border_mode(
+        &mut self,
+        _ctx: &egui::Context,
+        mode: crate::settings::BorderMode,
+    ) {
+        self.actions.push(SettingsAction::ApplyBorderMode(mode));
+    }
+
+    pub(crate) fn apply_colorization(
+        &mut self,
+        _ctx: &egui::Context,
+        mode: crate::settings::ColorizationMode,
+    ) {
+        self.actions.push(SettingsAction::ApplyColorization(mode));
+    }
+
+    pub(crate) fn apply_custom_tint_color(&mut self, _ctx: &egui::Context, rgb: [u8; 3]) {
+        self.actions.push(SettingsAction::ApplyCustomTintColor(rgb));
+    }
+
+    pub(crate) fn apply_custom_tint_intensity(&mut self, _ctx: &egui::Context, pct: u8) {
+        self.actions
+            .push(SettingsAction::ApplyCustomTintIntensity(pct));
+    }
+
+    pub(crate) fn apply_reset_appearance(&mut self, _ctx: &egui::Context) {
+        self.actions.push(SettingsAction::ApplyResetAppearance);
+    }
+
+    pub(crate) fn end_hotkey_capture(&mut self) {
+        self.actions.push(SettingsAction::EndHotkeyCapture);
+    }
+
+    pub(crate) fn apply_command_slot(&mut self, mods: u32, vk: u32) {
+        self.actions
+            .push(SettingsAction::ApplyCommandSlot { mods, vk });
+    }
+
+    pub(crate) fn apply_captured_hotkey(&mut self, mods: u32, vk: u32) {
+        self.actions
+            .push(SettingsAction::ApplyCapturedHotkey { mods, vk });
+    }
+
+    pub(crate) fn apply_search_apps(&mut self, _ctx: &egui::Context, on: bool) {
+        self.actions.push(SettingsAction::ApplySearchApps(on));
+    }
+
+    pub(crate) fn apply_search_steam_games(&mut self, _ctx: &egui::Context, on: bool) {
+        self.actions.push(SettingsAction::ApplySearchSteamGames(on));
+    }
+
+    pub(crate) fn apply_inline_file_search(&mut self, _ctx: &egui::Context, on: bool) {
+        self.actions.push(SettingsAction::ApplyInlineFileSearch(on));
+    }
+
+    pub(crate) fn apply_file_search_use_everything(&mut self, _ctx: &egui::Context, on: bool) {
+        self.actions
+            .push(SettingsAction::ApplyFileSearchUseEverything(on));
+    }
+
+    pub(crate) fn apply_index_scope(
+        &mut self,
+        _ctx: &egui::Context,
+        scope: crate::settings::IndexScope,
+        roots: Vec<String>,
+    ) {
+        self.actions
+            .push(SettingsAction::ApplyIndexScope { scope, roots });
+    }
+
+    pub(crate) fn clear_query_history(&mut self) {
+        self.actions.push(SettingsAction::ClearQueryHistory);
+    }
+
+    pub(crate) fn apply_esc_behavior(&mut self, b: crate::settings::EscBehavior) {
+        self.actions.push(SettingsAction::ApplyEscBehavior(b));
+    }
+
+    pub(crate) fn apply_backspace_go_back(&mut self, on: bool) {
+        self.actions.push(SettingsAction::ApplyBackspaceGoBack(on));
+    }
+
+    pub(crate) fn apply_single_click_activation(&mut self, on: bool) {
+        self.actions
+            .push(SettingsAction::ApplySingleClickActivation(on));
+    }
+
+    pub(crate) fn apply_ui_animations(&mut self, on: bool) {
+        self.actions.push(SettingsAction::ApplyUiAnimations(on));
+    }
+
+    pub(crate) fn apply_search_engines(&mut self, _ctx: &egui::Context) {
+        self.actions.push(SettingsAction::ApplySearchEngines);
+    }
+}
+
 /// 左栏栏目表（§08.1 v4.6「栏目与内容映射」）：顺序 = 栏目序（B5 验收），
 /// 图标码位与对应卡片图标一致（外观 E790 / 搜索 E721 / 扩展 E74E）。
 /// 第三元 = i18n key（v4.13 D38），绘制时经 `text::t` 按生效语言解析。
@@ -108,7 +473,7 @@ fn nav_next_index(cur: usize, delta: i32, n: usize) -> usize {
 /// row_selected 实色底 + 左缘 3×16 accent 指示条 + 图标/文字转 text，B4）。
 /// **键位提示由全局页脚统一渲染**（draw_status_footer 在 is_settings 时显示
 /// "修改主题立即生效并持久化" + Esc 返回）。
-pub(crate) fn draw_settings(app: &mut PaletteApp, ui: &mut egui::Ui) {
+pub(crate) fn draw_settings(app: &mut SettingsUi<'_>, ui: &mut egui::Ui) {
     let p = theme::Palette::of(ui.visuals().dark_mode);
     if draw_settings_header(app, ui, &p) {
         app.go_back_focused(); // 返回 + 聚焦回落后页面的搜索框
@@ -146,7 +511,7 @@ pub(crate) fn draw_settings(app: &mut PaletteApp, ui: &mut egui::Ui) {
 }
 
 /// 设置页顶行（D3 + §08.1）：返回按钮 / 标题 / 版本徽标，返回是否点击了返回。
-fn draw_settings_header(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) -> bool {
+fn draw_settings_header(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) -> bool {
     // ── 顶行（D3 + §08.1）：40px 高，与 01 / 07 顶行同构 ──
     // 在 40px 行矩形内手动锚定中心线 cy（返回按钮 28×28 子区、标题 painter
     // 直绘、版本徽标精确子区，全部居中）。
@@ -206,7 +571,7 @@ fn draw_settings_header(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Pale
 }
 
 /// A-14：只读横幅（更高版本写入的配置 → 保存被拒）。
-fn draw_readonly_banner(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Palette) {
+fn draw_readonly_banner(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     let (bar, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::hover());
     ui.painter()
@@ -222,7 +587,7 @@ fn draw_readonly_banner(app: &mut PaletteApp, ui: &mut egui::Ui, p: &theme::Pale
 
 /// 左栏：四类栏目（NavigationView pane 语义，§08.1 v4.6）。
 fn draw_settings_nav(
-    app: &mut PaletteApp,
+    app: &mut SettingsUi<'_>,
     ui: &mut egui::Ui,
     nav_rect: egui::Rect,
     p: &theme::Palette,
@@ -402,7 +767,7 @@ fn draw_settings_nav_item(
 
 /// 内容区：按栏目分发（独立 ScrollArea；卡片族规格沿用 v4.2）。
 fn draw_settings_content(
-    app: &mut PaletteApp,
+    app: &mut SettingsUi<'_>,
     ui: &mut egui::Ui,
     content_rect: egui::Rect,
     p: &theme::Palette,

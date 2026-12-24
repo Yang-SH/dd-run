@@ -45,6 +45,22 @@ pub(crate) struct PageOutcome {
     pub(crate) stub_reheat: bool,
 }
 
+/// 返回上一页并归还焦点（显式状态引用版本，供绘制层视图结构与
+/// `PaletteApp` 共用）。
+pub(crate) fn go_back_focused_in(
+    view: &mut crate::app::UiViewState,
+    window: &mut crate::app::WindowState,
+    pool: &mut crate::app::ExtPool,
+) -> Option<PageState> {
+    let popped = view.stack.go_back();
+    if popped.is_some() {
+        window.want_focus = true;
+        // 被弹出的页面若正等待内联查询归还后补发，请求已无意义。
+        pool.deferred_page = None;
+    }
+    popped
+}
+
 impl PaletteApp {
     /// `get_items` 结果：归还/取舍进程（M3 按是否桩复热）→ 更新对应页（页已退栈则作废）。
     pub(crate) fn poll_page(&mut self) {
@@ -270,13 +286,7 @@ impl PaletteApp {
     /// 的 `want_focus` 只在落地时消费一次，返回路径需重新置位）。
     /// 返回 `None` = 已在 Root（调用方决定隐藏，§4.3），不置位。
     pub(crate) fn go_back_focused(&mut self) -> Option<crate::navigation::PageState> {
-        let popped = self.view.stack.go_back();
-        if popped.is_some() {
-            self.window.want_focus = true;
-            // 被弹出的页面若正等待内联查询归还后补发，请求已无意义。
-            self.pool.deferred_page = None;
-        }
-        popped
+        go_back_focused_in(&mut self.view, &mut self.window, &mut self.pool)
     }
 
     /// 进入嵌套页（页面入栈 + loading），并按 warm/桩选择取数路径。
