@@ -194,6 +194,12 @@ pub fn has_cjk(text: &str) -> bool {
         .any(|c| matches!(c as u32, 0x3000..=0x303F | 0x4E00..=0x9FFF))
 }
 
+/// 标题类 CJK 字距（0.05em，T4）：仅对含 CJK 的标题类文字生效（[`semibold_title`]
+/// 与设置页标题 LayoutJob 两处同源）；列表行名不加字距（保持列表紧凑）。
+pub fn title_tracking(size: f32) -> f32 {
+    size * 0.05
+}
+
 /// 标题富文本：[`semibold`] + Fluent 行高；仅 CJK 额外加 0.05em 字距
 /// （T-10：拉丁标题不加 tracking）。painter 直绘不走此函数（painter.text
 /// 不支持字距，见 settings_view 页标题的 LayoutJob 用法）。
@@ -203,7 +209,7 @@ pub fn semibold_title(text: impl Into<String>, size: f32) -> eframe::egui::RichT
         .font(semibold(size))
         .line_height(Some(line_height_for(size)));
     if has_cjk(&text) {
-        rich = rich.extra_letter_spacing(size * 0.05);
+        rich = rich.extra_letter_spacing(title_tracking(size));
     }
     rich
 }
@@ -295,6 +301,10 @@ pub const LOADING_TOP: f32 = 24.0;
 pub const SETTINGS_PAD_X: f32 = 24.0;
 /// 设置卡片间距（S-10：8 → 12）。
 pub const SETTINGS_CARD_GAP: f32 = 12.0;
+/// 设置卡说明段落的中文行高（12/18，1.5×，T2）：对 Fluent 行高 ramp `12/16`
+/// 的唯一有意偏离，只用于可换行的说明段落（卡标题下的描述句、卡片内注释句）。
+/// 控件数值 / 键帽组合键 / 等宽路径 / 单行错误行保持 16，不走此常量。
+pub const DESC_LINE_H: f32 = 18.0;
 /// Spinner 直径 / 线宽 / 周期（S-11：24 / 2 / 1.5s）。
 pub const SPINNER_SIZE: f32 = 24.0;
 pub const SPINNER_STROKE: f32 = 2.0;

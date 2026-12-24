@@ -1,6 +1,5 @@
 //! 窗口定位：光标所在显示器工作区与唤起居中。
 
-use crate::app::PaletteApp;
 use eframe::egui;
 
 #[cfg(any(windows, test))]
@@ -237,49 +236,47 @@ fn cursor_target_work_area(fallback_ppp: f32) -> Option<TargetWorkArea> {
     target_work_area_at(point, fallback_ppp)
 }
 
-impl PaletteApp {
-    /// 光标所在显示器工作区的逻辑尺寸；换算使用目标屏 DPI。
-    #[cfg(windows)]
-    pub(crate) fn cursor_work_area(&self, ctx: &egui::Context) -> Option<(f32, f32)> {
-        let target = cursor_target_work_area(ctx.pixels_per_point())?;
-        Some(logical_work_size(target.work, target.ppp))
-    }
+/// 光标所在显示器工作区的逻辑尺寸；换算使用目标屏 DPI。
+#[cfg(windows)]
+pub(crate) fn cursor_work_area(ctx: &egui::Context) -> Option<(f32, f32)> {
+    let target = cursor_target_work_area(ctx.pixels_per_point())?;
+    Some(logical_work_size(target.work, target.ppp))
+}
 
-    /// 非 Windows 占位：取不到工作区，返回 `None`。
-    #[cfg(not(windows))]
-    pub(crate) fn cursor_work_area(&self, _ctx: &egui::Context) -> Option<(f32, f32)> {
-        None
-    }
+/// 非 Windows 占位：取不到工作区，返回 `None`。
+#[cfg(not(windows))]
+pub(crate) fn cursor_work_area(_ctx: &egui::Context) -> Option<(f32, f32)> {
+    None
+}
 
-    /// 以目标屏 DPI 换算窗口物理尺寸，再用当前窗口 ppp 转换 egui 逻辑位置。
-    #[cfg(windows)]
-    pub(crate) fn center_on_cursor(&self, ctx: &egui::Context, target: (f32, f32)) {
-        let window_ppp = ctx.pixels_per_point().max(0.5);
-        let Some(area) = cursor_target_work_area(window_ppp) else {
-            return;
-        };
-        // 与热键线程同一个矩形函数（方案 D5）：两处口径必须完全一致。
-        let rect = rect_at_area(area, target);
-        let (x, y) = viewport_position((rect.0 as f32, rect.1 as f32), window_ppp);
-        log::debug!(
-            "[dd-gui] 唤起居中：目标屏 ppp={:.2} 窗口 ppp={:.2} 工作区={:?} 目标={}x{} → ({}, {})",
-            area.ppp,
-            window_ppp,
-            area.work,
-            target.0,
-            target.1,
-            x,
-            y
-        );
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
-    }
+/// 以目标屏 DPI 换算窗口物理尺寸，再用当前窗口 ppp 转换 egui 逻辑位置。
+#[cfg(windows)]
+pub(crate) fn center_on_cursor(ctx: &egui::Context, target: (f32, f32)) {
+    let window_ppp = ctx.pixels_per_point().max(0.5);
+    let Some(area) = cursor_target_work_area(window_ppp) else {
+        return;
+    };
+    // 与热键线程同一个矩形函数（方案 D5）：两处口径必须完全一致。
+    let rect = rect_at_area(area, target);
+    let (x, y) = viewport_position((rect.0 as f32, rect.1 as f32), window_ppp);
+    log::debug!(
+        "[dd-gui] 唤起居中：目标屏 ppp={:.2} 窗口 ppp={:.2} 工作区={:?} 目标={}x{} → ({}, {})",
+        area.ppp,
+        window_ppp,
+        area.work,
+        target.0,
+        target.1,
+        x,
+        y
+    );
+    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
+}
 
-    /// 非 Windows 占位：退化为 egui 自带当前屏居中。
-    #[cfg(not(windows))]
-    pub(crate) fn center_on_cursor(&self, ctx: &egui::Context, _target: (f32, f32)) {
-        if let Some(cmd) = egui::ViewportCommand::center_on_screen(ctx) {
-            ctx.send_viewport_cmd(cmd);
-        }
+/// 非 Windows 占位：退化为 egui 自带当前屏居中。
+#[cfg(not(windows))]
+pub(crate) fn center_on_cursor(ctx: &egui::Context, _target: (f32, f32)) {
+    if let Some(cmd) = egui::ViewportCommand::center_on_screen(ctx) {
+        ctx.send_viewport_cmd(cmd);
     }
 }
 

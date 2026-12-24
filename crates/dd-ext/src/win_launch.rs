@@ -2,7 +2,7 @@
 //!
 //! ## 为什么需要这个模块
 //!
-//! 加固前 `builtins/apps.rs` 用 `Command::new("cmd.exe").args(["/C", "start", "", <不受信>])`
+//! 加固前 `builtins/apps.rs`（现 `builtins/apps/`）用 `Command::new("cmd.exe").args(["/C", "start", "", <不受信>])`
 //! 启动 `.lnk` / 协议 URL。该写法存在**跨层引号错配**（见
 //! [`docs/security-audit-2026-09-23.md`](../../../docs/security-audit-2026-09-23.md) §3.1）：
 //! `std::process::Command::args` 按 MSVC 规则给含空格参数加引号、并把参数内的 `"` 转义成
@@ -136,14 +136,18 @@ mod tests {
     /// 读源码断言：注入点只能经 [`shell_open`]。
     #[test]
     fn launch_path_does_not_use_cmd() {
-        let src = include_str!("builtins/apps.rs");
+        let src = concat!(
+            include_str!("builtins/apps/mod.rs"),
+            include_str!("builtins/apps/windows.rs"),
+            include_str!("builtins/apps/unix.rs"),
+        );
         assert!(
             !src.contains("Command::new(\"cmd.exe\")"),
-            "builtins/apps.rs 不得再用 cmd.exe 承载启动参数（S-01）"
+            "builtins/apps/ 不得再用 cmd.exe 承载启动参数（S-01）"
         );
         assert!(
             !src.contains("\"start\""),
-            "builtins/apps.rs 不得再用 cmd 的 start 内建（S-01）"
+            "builtins/apps/ 不得再用 cmd 的 start 内建（S-01）"
         );
         // 正向：启动两臂应经 shell_open
         assert!(

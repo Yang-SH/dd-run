@@ -19,85 +19,98 @@ pub(crate) struct FallbackFetchOutcome {
     pub(crate) result: Result<Vec<CommandItem>, String>,
 }
 
+/// 查询同步点（显式状态引用版本，供绘制层视图结构与 `PaletteApp` 共用）。
+pub(crate) fn sync_fallback_in(view: &mut crate::app::UiViewState, pool: &mut crate::app::ExtPool) {
+    let page = view.stack.current();
+    if page.page_id.is_some() || pool.aggregating || page.is_loading {
+        return; // 嵌套页有自己的过滤（get_items search）；加载中不打扰
+    }
+    let query = page.list.query().to_string();
+    if query.is_empty() || page.list.has_regular_match() {
+        view.stack.current_mut().list.clear_fallback();
+        return;
+    }
+    // 无匹配：渲染缓存模板（缓存空 → 空集，列表区回落"没有匹配项"）
+    let lang = view.lang_effective;
+    let rendered = pool.fallback_store.render(&query, lang);
+    view.stack.current_mut().list.set_fallback(rendered);
+    // 若还有扩展未拉取模板且当前无在途请求 → 链式发起（每轮 1 个）
+    start_fallback_fetch_chain_in(view, pool);
+}
+
+/// 链式拉取（显式状态引用版本）：找第一个「需要模板 且 有 warm 进程」的
+/// 扩展，take 进程后在后台线程调 `fallback_commands`；完成后
+/// [`PaletteApp::poll_fallback`] 存模板并继续下一个（每次 1 个在途）。
+pub(crate) fn start_fallback_fetch_chain_in(
+    view: &crate::app::UiViewState,
+    pool: &mut crate::app::ExtPool,
+) {
+    if pool.fallback_rx.is_some() {
+        return; // 已有在途
+    }
+    // 当前根页查询已出现常规匹配时不再预取兜底模板：模板只在「无匹配」时
+    // 使用。判据不含根页内联文件行——它们与兜底项同屏（排在兜底项之后），
+    // 兜底模板仍需要就绪。
+    let page = view.stack.current();
+    if page.page_id.is_none()
+        && !page.is_settings
+        && !page.list.query().is_empty()
+        && page.list.has_regular_match()
+    {
+        return;
+    }
+    let target = pool
+        .processes
+        .iter()
+        .find(|(id, _)| pool.fallback_store.wants(id))
+        .map(|(id, _)| id.clone());
+    let Some(ext_id) = target else {
+        return;
+    };
+    let name = pool
+        .exts
+        .iter()
+        .find(|e| e.manifest.id == ext_id)
+        .map(|e| e.manifest.name.clone())
+        .unwrap_or_default();
+    pool.fallback_store.begin_fetch(&ext_id);
+    let idx = pool
+        .processes
+        .iter()
+        .position(|(id, _)| *id == ext_id)
+        .expect("target 来自 processes，必在");
+    let (_, mut proc) = pool.processes.remove(idx);
+    pool.inflight.insert(ext_id.clone());
+    log::debug!("[dd-gui] 拉取兜底模板：ext={ext_id}");
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let result = crate::fallback::fetch_fallback_commands(&mut proc);
+        let _ = tx.send(FallbackFetchOutcome {
+            ext_id,
+            proc: Some(proc),
+            name,
+            result,
+        });
+    });
+    pool.fallback_rx = Some(rx);
+}
+
 impl PaletteApp {
     // ── M4 宿主 fallback（协议 §6.2：搜索无匹配时展示兜底命令） ──────────
 
     /// 查询同步点：Root 页且查询非空且**常规无匹配**时，用缓存的兜底模板
     /// 渲染出展示项并注入列表；有匹配/空查询/嵌套页则清空展示（模板缓存保留）。
     /// 每帧由 `draw_panel` 调用（模板渲染开销极小，且 `store` 内做过去重）。
+    #[cfg(test)]
     pub(crate) fn sync_fallback(&mut self) {
-        let page = self.view.stack.current();
-        if page.page_id.is_some() || self.pool.aggregating || page.is_loading {
-            return; // 嵌套页有自己的过滤（get_items search）；加载中不打扰
-        }
-        let query = page.list.query().to_string();
-        if query.is_empty() || page.list.has_regular_match() {
-            self.view.stack.current_mut().list.clear_fallback();
-            return;
-        }
-        // 无匹配：渲染缓存模板（缓存空 → 空集，列表区回落"没有匹配项"）
-        let lang = self.view.lang_effective;
-        let rendered = self.pool.fallback_store.render(&query, lang);
-        self.view.stack.current_mut().list.set_fallback(rendered);
-        // 若还有扩展未拉取模板且当前无在途请求 → 链式发起（每轮 1 个）
-        self.start_fallback_fetch_chain();
+        sync_fallback_in(&mut self.view, &mut self.pool);
     }
 
     /// 链式拉取：找第一个「需要模板 且 有 warm 进程」的扩展，take 进程后在
     /// 后台线程调 `fallback_commands`；完成后 [`Self::poll_fallback`] 存模板并
     /// 继续下一个（每次 1 个在途，遵守协议 §4 同进程串行化）。
     pub(crate) fn start_fallback_fetch_chain(&mut self) {
-        if self.pool.fallback_rx.is_some() {
-            return; // 已有在途
-        }
-        // 当前根页查询已出现常规匹配时不再预取兜底模板：模板只在「无匹配」时
-        // 使用。判据不含根页内联文件行——它们与兜底项同屏（排在兜底项之后），
-        // 兜底模板仍需要就绪。
-        let page = self.view.stack.current();
-        if page.page_id.is_none()
-            && !page.is_settings
-            && !page.list.query().is_empty()
-            && page.list.has_regular_match()
-        {
-            return;
-        }
-        let target = self
-            .pool
-            .processes
-            .iter()
-            .find(|(id, _)| self.pool.fallback_store.wants(id))
-            .map(|(id, _)| id.clone());
-        let Some(ext_id) = target else {
-            return;
-        };
-        let name = self
-            .pool
-            .exts
-            .iter()
-            .find(|e| e.manifest.id == ext_id)
-            .map(|e| e.manifest.name.clone())
-            .unwrap_or_default();
-        self.pool.fallback_store.begin_fetch(&ext_id);
-        let idx = self
-            .pool
-            .processes
-            .iter()
-            .position(|(id, _)| *id == ext_id)
-            .expect("target 来自 processes，必在");
-        let (_, mut proc) = self.pool.processes.remove(idx);
-        self.pool.inflight.insert(ext_id.clone());
-        log::debug!("[dd-gui] 拉取兜底模板：ext={ext_id}");
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let result = crate::fallback::fetch_fallback_commands(&mut proc);
-            let _ = tx.send(FallbackFetchOutcome {
-                ext_id,
-                proc: Some(proc),
-                name,
-                result,
-            });
-        });
-        self.pool.fallback_rx = Some(rx);
+        start_fallback_fetch_chain_in(&self.view, &mut self.pool);
     }
 
     /// 后台 `fallback_commands` 结果：存模板（非空 → Ready；空/失败 → Exhausted

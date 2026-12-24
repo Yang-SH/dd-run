@@ -58,7 +58,7 @@ impl PaletteApp {
     /// M4 P2：消费扩展的 `host/*` 请求并执行真实副作用（协议 §7.2–§7.4）。
     /// `host/show_status` → Toast；`host/set_clipboard` → 剪贴板；`host/open_url` → 浏览器。
     /// 应答由 dd-host 完成（§7.4 能力前置：未声明回 `-32601`），此处只做执行端。
-    pub(crate) fn poll_host_requests(&mut self) {
+    pub(crate) fn poll_host_requests(&mut self, ctx: &egui::Context) {
         if self.pool.processes.is_empty() {
             return;
         }
@@ -74,12 +74,17 @@ impl PaletteApp {
             })
             .collect();
         for (ext_id, msg) in requests {
-            self.execute_host_request(&ext_id, &msg);
+            self.execute_host_request(ctx, &ext_id, &msg);
         }
     }
 
     /// 单个 `host/*` 请求的执行端（M4 P2）。未知方法记日志不报错（dd-host 已应答）。
-    pub(crate) fn execute_host_request(&mut self, ext_id: &str, msg: &RawMessage) {
+    pub(crate) fn execute_host_request(
+        &mut self,
+        ctx: &egui::Context,
+        ext_id: &str,
+        msg: &RawMessage,
+    ) {
         let Some(method) = msg.method.as_deref() else {
             return;
         };
@@ -149,7 +154,7 @@ impl PaletteApp {
                     log::warn!("[dd-gui] host/open_url 参数解析失败（ext={ext_id}）");
                     return;
                 };
-                self.open_url_execute(&params.url, ext_id);
+                self.open_url_execute(ctx, &params.url, ext_id);
             }
             other => log::debug!("[dd-gui] 未知 host/* 请求：{other}（ext={ext_id}，已应答忽略）"),
         }
@@ -158,39 +163,55 @@ impl PaletteApp {
     /// 打开 URL/文件目标的统一执行端（N1 自宿主 `host/open_url` 执行体抽出，
     /// 2026-10-04——自定义直达命令复用同一函数，行为逐位一致）。
     ///
-    /// `source` 为溯源标识（扩展清单 id / `custom`）。口径：
+    /// `source` 为溯源标识（扩展清单 id / `custom` / `direct`）。口径：
     /// - S-03（2026-09-23）：scheme 白名单前置——只放行 `http` / `https` / `file`；
     ///   拒绝时**不静默**（warn + 一次性 toast）。
     /// - `file://` → ShellExecute「双击等价」（目录 → Explorer；文件 → 关联程序；
     ///   含 UNC 与候选 + 存在性优选，v3.3 P2 §9.6）。
-    /// - 其余（http/https）→ `webbrowser::open` 默认浏览器。
+    /// - 其余（http/https）→ 默认浏览器（`webbrowser::open`）。
     /// - 失败不静默（R-16 toast）。
-    pub(crate) fn open_url_execute(&mut self, url: &str, source: &str) {
+    ///
+    /// 2026-12-22：真正的系统调用移交 [`open_worker`] 常驻工作线程（文件搜索
+    /// 回车打开 txt 等与最近文件同源的同步 `ShellExecuteW` 卡顿）；本函数在 UI
+    /// 线程只做校验/分类/入队。返回值 = 是否已入队（调用方据此决定收起面板；
+    /// 被白名单拦截或工作线程不可用时为 `false`，错误反馈已同步给出）。
+    pub(crate) fn open_url_execute(
+        &mut self,
+        ctx: &egui::Context,
+        url: &str,
+        source: &str,
+    ) -> bool {
         if !crate::platform::is_allowed_open_url(url) {
             log::warn!("[dd-gui] host/open_url 已拦截（scheme 不在白名单）src={source} url={url}");
             let msg = crate::text::t(self.view.lang_effective, "toast.open_url_blocked");
             self.show_toast(msg.to_string(), Some(2_500));
-            return;
+            return false;
         }
         log::debug!("[dd-gui] host/open_url（src={source}）：{url}");
         if let Some(path) = crate::platform::resolve_file_url_to_path(url) {
             // S-03：`file://` = 「双击等价」（设计如此，文件搜索的打开动作依赖它）。
             // 记 info 落**来源 + 目标路径**——该能力无法由宿主验证"是否用户手势"，
             // 故至少保证可溯源（EDR/日志归因）。见审计文档 §4.2。
-            log::info!("[dd-gui] host/open_url file:// 打开（src={source}, path={path}）");
-            if let Err(e) = crate::platform::open_path(&path) {
-                // R-16：失败不静默——面板多已 Dismiss，无提示即「命令被吃了」。
-                log::warn!(
-                    "[dd-gui] host/open_url ShellExecute 失败（src={source}, path={path}）：{e}"
-                );
-                let msg = self.tr("toast.open_fail").replace("{e}", &e);
-                self.show_error_toast(msg);
+            log::info!("[dd-gui] host/open_url file:// 入队打开（src={source}, path={path}）");
+            let task = crate::app::open_worker::OpenTask::HostFileUrl {
+                source: source.to_string(),
+                path,
+            };
+            if self.enqueue_open(ctx, task) {
+                return true;
             }
-        } else if let Err(e) = webbrowser::open(url) {
-            // R-16：同上——无默认浏览器 / 启动失败必须可见。
-            log::warn!("[dd-gui] host/open_url 浏览器打开失败（src={source}）：{e}");
-            let msg = self.tr("toast.open_fail").replace("{e}", &e.to_string());
-            self.show_error_toast(msg);
+            self.show_open_worker_unavailable(ctx, "toast.open_fail");
+            false
+        } else {
+            let task = crate::app::open_worker::OpenTask::HostWebUrl {
+                source: source.to_string(),
+                url: url.to_string(),
+            };
+            if self.enqueue_open(ctx, task) {
+                return true;
+            }
+            self.show_open_worker_unavailable(ctx, "toast.open_fail");
+            false
         }
     }
 
@@ -200,11 +221,11 @@ impl PaletteApp {
     /// `url` 走 [`Self::open_url_execute`]（S-03 白名单天然生效）；`path` 走
     /// ShellExecute「双击等价」（与 `file://` 同一执行函数，含 UNC）。
     /// 配置中已无该关键词（删除后列表未刷新的竞态）→ 记日志忽略。
-    pub(crate) fn run_custom_command(&mut self, item_id: &str) {
+    pub(crate) fn run_custom_command(&mut self, ctx: &egui::Context, item_id: &str) {
         // N10：URL/路径直达条目（`direct:<目标>`）——执行点重分类（目标内嵌
         // id，配置无关、无删除竞态面）；URL 走 S-03 白名单，路径走「双击等价」。
         if let Some(target) = item_id.strip_prefix(crate::aggregator::DIRECT_ITEM_PREFIX) {
-            self.run_direct_item(target);
+            self.run_direct_item(ctx, target);
             return;
         }
         let Some(keyword) = item_id.strip_prefix(crate::aggregator::CUSTOM_ITEM_PREFIX) else {
@@ -224,7 +245,10 @@ impl PaletteApp {
         };
         match cmd.kind {
             crate::settings::CustomCommandKind::Url => {
-                self.open_url_execute(&cmd.target, "custom");
+                // 入队成功即收起面板（2026-12-22：后台打开 + 乐观收起，同最近文件）。
+                if self.open_url_execute(ctx, &cmd.target, "custom") {
+                    self.hide_if_visible(ctx);
+                }
             }
             crate::settings::CustomCommandKind::Path => {
                 // N19：失效检测——target 不存在 → 拒绝执行（toast 与聚合条目
@@ -243,14 +267,12 @@ impl PaletteApp {
                     cmd.keyword,
                     cmd.target
                 );
-                if let Err(e) = crate::platform::open_path(&cmd.target) {
-                    log::warn!(
-                        "[dd-gui] 自定义命令 ShellExecute 失败（keyword={}，path={}）：{e}",
-                        cmd.keyword,
-                        cmd.target
-                    );
-                    let msg = self.tr("toast.open_fail").replace("{e}", &e);
-                    self.show_error_toast(msg);
+                let task = crate::app::open_worker::OpenTask::CustomPath {
+                    keyword: cmd.keyword.clone(),
+                    path: cmd.target.clone(),
+                };
+                if !self.open_task_and_hide(ctx, task) {
+                    self.show_open_worker_unavailable(ctx, "toast.open_fail");
                 }
             }
         }
@@ -274,19 +296,20 @@ impl PaletteApp {
     /// `path_like` 重分类；URL 走 [`Self::open_url_execute`]（`info=direct`
     /// 溯源），路径走 `platform::open_path`「双击等价」（含 UNC）。形态失效
     /// （列表未刷新的陈旧条目）→ 记日志忽略。
-    fn run_direct_item(&mut self, target: &str) {
+    fn run_direct_item(&mut self, ctx: &egui::Context, target: &str) {
         if let Some(url) = crate::text::url_like(target) {
-            self.open_url_execute(&url, "direct");
+            if self.open_url_execute(ctx, &url, "direct") {
+                self.hide_if_visible(ctx);
+            }
             return;
         }
         if let Some(path) = crate::text::path_like(target) {
             // 与 file:// 腿同一「双击等价」执行函数（ShellExecute，含 UNC）
-            match crate::platform::open_path(&path) {
-                Ok(()) => log::info!("[dd-gui] 直达条目 path 打开（target={path}）"),
-                Err(e) => {
-                    let msg = self.tr("toast.open_fail").replace("{e}", &e);
-                    self.show_error_toast(msg);
-                }
+            let task = crate::app::open_worker::OpenTask::DirectPath { path: path.clone() };
+            if self.open_task_and_hide(ctx, task) {
+                log::debug!("[dd-gui] 直达条目 path 入队打开（target={path}）");
+            } else {
+                self.show_open_worker_unavailable(ctx, "toast.open_fail");
             }
             return;
         }
@@ -343,13 +366,178 @@ impl PaletteApp {
         log::debug!("[dd-gui] 置顶切换：{key} → {added}");
     }
 
+    /// 入队一条宿主「打开」任务（非阻塞，仅 UI 线程调用）：成功 → 在途计数 +1
+    /// 并请求重绘，返回 `true`；工作线程不可用（极端降级，R-05）→ 返回 `false`，
+    /// 由调用方按各自文案提示失败（不阻塞、不静默）。
+    pub(crate) fn enqueue_open(
+        &mut self,
+        ctx: &egui::Context,
+        task: crate::app::open_worker::OpenTask,
+    ) -> bool {
+        let sent = match self.view.open_worker_tx.as_ref() {
+            Some(tx) => tx.send(crate::app::open_worker::OpenRequest(task)).is_ok(),
+            None => false,
+        };
+        if !sent {
+            return false;
+        }
+        self.view.open_worker_pending += 1;
+        ctx.request_repaint();
+        true
+    }
+
+    /// 打开工作线程不可用（极端降级）的统一反馈：warn 日志 + 错误 toast。
+    /// `toast_key` 为带 `{e}` 占位符的既有错误文案键。
+    pub(crate) fn show_open_worker_unavailable(
+        &mut self,
+        ctx: &egui::Context,
+        toast_key: &'static str,
+    ) {
+        log::warn!("[dd-gui] 打开工作线程不可用，打开请求被丢弃（toast={toast_key}）");
+        // R-16：失败不静默——若面板已隐藏（如扩展已 Dismiss），重新唤起再 toast。
+        if !self.window.visible {
+            self.show(ctx);
+        }
+        let msg = self.tr(toast_key).replace("{e}", "open worker unavailable");
+        self.show_error_toast(msg);
+    }
+
+    /// 面板可见时立即收起（乐观路径：不等系统打开调用返回）。
+    pub(crate) fn hide_if_visible(&mut self, ctx: &egui::Context) {
+        if self.window.visible {
+            self.hide(ctx);
+        }
+    }
+
+    /// 入队 + 可见即收起：最近文件 / `custom:` / `direct:` 共用的乐观打开入口。
+    /// 入队失败（工作线程不可用）时不收起面板，返回 `false` 由调用方报错。
+    pub(crate) fn open_task_and_hide(
+        &mut self,
+        ctx: &egui::Context,
+        task: crate::app::open_worker::OpenTask,
+    ) -> bool {
+        if !self.enqueue_open(ctx, task) {
+            return false;
+        }
+        self.hide_if_visible(ctx);
+        true
+    }
+
     /// N11：打开最近文件条目（`recent:<路径>` → `platform::open_path` 双击
     /// 等价；失效/失败 → 既有错误 toast——方案 §4.6「失效 lnk 走既有失败
     /// toast」口径）。
-    pub(crate) fn open_recent_file(&mut self, path: &str) {
-        match crate::platform::open_path(path) {
-            Ok(()) => log::debug!("[dd-gui] 打开最近文件：{path}"),
-            Err(e) => self.show_error_toast(self.tr("toast.recent_open_fail").replace("{e}", &e)),
+    ///
+    /// 2026-12-22 真机反馈（打开 txt 卡顿）：`ShellExecuteW(open)` 在 UI 线程
+    /// 同步执行会顶住帧循环（Windows 11 `.txt` 默认关联 Store 版记事本，AppX
+    /// 冷激活实测 400–500ms+）。改为与应用激活同口径的乐观路径：请求入队到
+    /// 常驻工作线程后**立即收起面板**；结果由 [`Self::poll_open_worker`] 消费，
+    /// 失败时重新唤起面板并 toast（不静默）。线程不可用（极端降级）→ 不收起
+    /// 面板、直接报错。
+    pub(crate) fn open_recent_file(&mut self, ctx: &egui::Context, path: &str) {
+        let task = crate::app::open_worker::OpenTask::RecentFile {
+            path: path.to_string(),
+        };
+        if self.open_task_and_hide(ctx, task) {
+            log::debug!("[dd-gui] 最近文件打开入队：{path}");
+        } else {
+            log::warn!("[dd-gui] 最近文件打开失败：打开工作线程不可用");
+            self.show_open_worker_unavailable(ctx, "toast.recent_open_fail");
+        }
+    }
+
+    /// 2026-12-22：消费宿主「打开」工作线程的结果（`logic()` 每帧调用，隐藏期
+    /// 同样落地）。成功记日志；失败先确保面板可见再按任务类型弹既有错误 toast；
+    /// 仍有在途请求时预约 30ms 后重绘驱动下一次轮询（清空即停）。
+    pub(crate) fn poll_open_worker(&mut self, ctx: &egui::Context) {
+        loop {
+            match self.view.open_worker_rx.try_recv() {
+                Ok(outcome) => {
+                    self.view.open_worker_pending = self.view.open_worker_pending.saturating_sub(1);
+                    self.finish_open_outcome(ctx, outcome);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    // 工作线程意外退出：清掉在途计数，避免无限 30ms 重绘空转。
+                    self.view.open_worker_pending = 0;
+                    break;
+                }
+            }
+        }
+        if self.view.open_worker_pending > 0 {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        }
+    }
+
+    /// 单条打开结果的日志 + 失败反馈（`poll_open_worker` 逐条调用）。
+    fn finish_open_outcome(
+        &mut self,
+        ctx: &egui::Context,
+        outcome: crate::app::open_worker::OpenOutcome,
+    ) {
+        use crate::app::open_worker::OpenTask as T;
+        let target = outcome.task.target().to_string();
+        if let Err(e) = outcome.result {
+            let (log_line, toast_key) = match &outcome.task {
+                T::RecentFile { path } => (
+                    format!("[dd-gui] 打开最近文件失败（{path}）：{e}"),
+                    "toast.recent_open_fail",
+                ),
+                T::HostFileUrl { source, path } => (
+                    format!(
+                        "[dd-gui] host/open_url ShellExecute 失败（src={source}, path={path}）：{e}"
+                    ),
+                    "toast.open_fail",
+                ),
+                T::HostWebUrl { source, .. } => (
+                    format!("[dd-gui] host/open_url 浏览器打开失败（src={source}）：{e}"),
+                    "toast.open_fail",
+                ),
+                T::CustomPath { keyword, path } => (
+                    format!(
+                        "[dd-gui] 自定义命令 ShellExecute 失败（keyword={keyword}，path={path}）：{e}"
+                    ),
+                    "toast.open_fail",
+                ),
+                T::DirectPath { path } => (
+                    format!("[dd-gui] 直达条目 path 打开失败（target={path}）：{e}"),
+                    "toast.open_fail",
+                ),
+                T::LogsDir { dir } => (
+                    format!("[dd-gui] 打开日志目录失败（{dir}）：{e}"),
+                    "toast.diag_dir_open_fail",
+                ),
+                T::RunAsAdmin { path } => (
+                    format!("[dd-gui] 以管理员身份运行失败（{path}）：{e}"),
+                    "ctx.admin_fail",
+                ),
+            };
+            log::warn!("{log_line}");
+            // R-16：失败不静默——若面板已被乐观收起/扩展 Dismiss，重新唤起再 toast。
+            if !self.window.visible {
+                self.show(ctx);
+            }
+            let msg = self.tr(toast_key).replace("{e}", &e);
+            self.show_error_toast(msg);
+            return;
+        }
+        match &outcome.task {
+            T::RecentFile { path } => log::debug!("[dd-gui] 最近文件已打开：{path}"),
+            T::HostFileUrl { source, path } => {
+                log::debug!("[dd-gui] host/open_url file:// 已打开（src={source}, path={path}）")
+            }
+            T::HostWebUrl { source, .. } => {
+                log::debug!("[dd-gui] host/open_url 已交给浏览器（src={source}）：{target}")
+            }
+            T::CustomPath { .. } => {
+                log::debug!("[dd-gui] 自定义命令 path 已打开：{target}")
+            }
+            T::DirectPath { .. } => {
+                log::info!("[dd-gui] 直达条目 path 打开（target={target}）")
+            }
+            T::LogsDir { dir } => log::debug!("[dd-gui] 日志目录已打开：{dir}"),
+            T::RunAsAdmin { path } => {
+                log::debug!("[dd-gui] 以管理员身份运行请求已发起：{path}")
+            }
         }
     }
 

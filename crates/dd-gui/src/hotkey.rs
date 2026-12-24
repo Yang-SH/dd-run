@@ -388,9 +388,7 @@ fn message_loop(
     fast: std::sync::Arc<crate::fast_path::FastCtx>,
 ) {
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT,
-    };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_NOREPEAT};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, GetMessageW, TranslateMessage, MSG, WM_HOTKEY,
     };
@@ -440,154 +438,210 @@ fn message_loop(
                 break;
             }
             if msg.message == WM_HOTKEY {
-                if msg.wParam as i32 == HOTKEY_CAPTURE_ID {
-                    // 捕获期接管热键命中：不参与 slot 分派，直接回发候选
-                    // （回落捕获下 Alt+Space 不再弹系统菜单，改走这条）。
-                    if let Some((mods, vk)) = capture_sink {
-                        log::info!("[dd-gui] 捕获接管热键命中：{mods}+{vk}");
-                        let _ = tx.send(HotkeyEvent::CaptureCombo { mods, vk });
-                    }
-                } else {
-                    // N17：槽位分派——slot 0 = 面板 toggle（逐位不变）；1..3 = 命令
-                    // 热键槽（宿主按绑定表分发执行自定义命令，面板隐藏态亦生效）。
-                    let slot = (msg.wParam as i32 - HOTKEY_ID) as u32;
-                    if slot == 0 {
-                        // 快速路径（§4.1）：热键线程直接完成「定位 + cloak off +
-                        // 抢前台」，UI 线程只做状态复位；任一条准入失败则回发
-                        // Toggle 走原 show()（含 fallback 闸门）。
-                        let revealed = fast.try_reveal();
-                        let _ = tx.send(if revealed {
-                            HotkeyEvent::FastPresent
-                        } else {
-                            HotkeyEvent::Toggle
-                        });
-                        if revealed {
-                            // 揭示瞬间窗口刚从 cloak 里出来，eframe 的第一次
-                            // `request_redraw` 有可能落在「尚未恢复合成」的窗口上
-                            // 而被丢弃（真机 2026-12-07 首次唤起实测 530ms 才
-                            // 跑 fast_show）。这里 12ms 后再补一次唤醒——热键线程
-                            // 此后本就空闲，代价可忽略；只为消除「窗口已可见但
-                            // 键盘无交互」的窗口期。
-                            ctx.request_repaint();
-                            std::thread::sleep(std::time::Duration::from_millis(12));
-                        }
-                    } else {
-                        let _ = tx.send(HotkeyEvent::Trigger { slot });
-                    }
-                }
-                ctx.request_repaint();
+                handle_wm_hotkey(&msg, &tx, &ctx, &fast, capture_sink);
             } else if msg.message == HOTKEY_CMD_MSG {
-                // 重注册命令（seq 配对协议）：解旧注册新；失败自动回滚旧键并
-                // 回发失败事件。**UI 侧不再补发回滚命令**（旧实现的多余回滚
-                // 会产生一次「假成功」事件，与下一次尝试错位配对）。
-                let cmd = HotkeyCommand::unpack(msg.wParam, msg.lParam);
-                let _ = UnregisterHotKey(std::ptr::null_mut(), HOTKEY_ID);
-                if RegisterHotKey(
-                    std::ptr::null_mut(),
-                    HOTKEY_ID,
-                    cmd.mods | MOD_NOREPEAT,
-                    cmd.vk,
-                ) != 0
-                {
-                    current = (cmd.mods, cmd.vk);
-                    // 诊断日志（发行版 stderr 无控制台，开发期可见）：区分
-                    // 「注册成功但 IME 层抢占按键」与「注册失败回滚」两类
-                    // 「改绑不生效」真机反馈；seq 供与 UI 侧日志对账。
-                    log::info!(
-                        "[dd-gui] 全局热键注册成功（seq={}）：{}+{}",
-                        cmd.seq,
-                        crate::settings::hotkey_mods_label(cmd.mods),
-                        crate::settings::hotkey_vk_label(cmd.vk)
-                    );
-                    let _ = tx.send(HotkeyEvent::ReRegistered {
-                        seq: cmd.seq,
-                        ok: true,
-                        rolled_back: true, // 成功时无意义，恒 true
-                    });
-                } else {
-                    log::warn!(
-                        "[dd-gui] 新热键注册失败（seq={}，{}+{}），回滚旧键",
-                        cmd.seq,
-                        cmd.mods,
-                        cmd.vk
-                    );
-                    let re = RegisterHotKey(
-                        std::ptr::null_mut(),
-                        HOTKEY_ID,
-                        current.0 | MOD_NOREPEAT,
-                        current.1,
-                    );
-                    if re == 0 {
-                        log::warn!(
-                            "[dd-gui] 旧键回滚注册也失败——降级为无热键（rolled_back=false）"
-                        );
-                    }
-                    let _ = tx.send(HotkeyEvent::ReRegistered {
-                        seq: cmd.seq,
-                        ok: false,
-                        rolled_back: re != 0,
-                    });
-                }
-                ctx.request_repaint();
+                handle_hotkey_cmd(&msg, &tx, &ctx, &mut current);
             } else if msg.message == HOTKEY_SLOTS_MSG {
-                // N17：命令热键槽批量重注册（generation 配对；slot 0 不动）。
-                // 逐槽：解旧注册新（vk 0 = 空槽仅解注册）；失败槽位落日志，
-                // 结果 ok_mask 经事件回发（UI 按位落 danger 行）。
-                let packed = msg.wParam as u64;
-                let generation = msg.lParam as u32;
-                let mut ok_mask = 0u8;
-                for slot in 1..=3u32 {
-                    let v = (packed >> (12 * (slot as usize - 1))) & 0xFFF;
-                    let mods = (v >> 8) as u32;
-                    let vk = (v & 0xFF) as u32;
-                    let id = HOTKEY_SLOT_BASE + slot as i32 - 1;
-                    let _ = UnregisterHotKey(std::ptr::null_mut(), id);
-                    if vk != 0 {
-                        if RegisterHotKey(std::ptr::null_mut(), id, mods | MOD_NOREPEAT, vk) != 0 {
-                            ok_mask |= 1 << (slot - 1);
-                        } else {
-                            log::warn!(
-                                "[dd-gui] 命令热键槽 {slot} 注册失败（{}+{}）",
-                                crate::settings::hotkey_mods_label(mods),
-                                crate::settings::hotkey_vk_label(vk)
-                            );
-                        }
-                    }
-                }
-                let _ = tx.send(HotkeyEvent::CommandSlots {
-                    generation,
-                    ok_mask,
-                });
-                ctx.request_repaint();
+                handle_hotkey_slots(&msg, &tx, &ctx);
             } else if msg.message == HOTKEY_CAPTURE_MSG {
-                // 捕获期接管热键注册/注销（vk 0 = 注销）：先注销旧键，再按需
-                // 注册新键。失败仅记日志——回落 egui 路径仍可录普通组合键，
-                // 不应因此打断捕获对话框；slot 0..3 全程不受影响。
-                if capture_sink.take().is_some() {
-                    let _ = UnregisterHotKey(std::ptr::null_mut(), HOTKEY_CAPTURE_ID);
-                }
-                let mods = (msg.wParam as u32) & crate::settings::HOTKEY_MODS_MASK;
-                let vk = msg.lParam as u32;
-                if vk != 0
-                    && RegisterHotKey(
-                        std::ptr::null_mut(),
-                        HOTKEY_CAPTURE_ID,
-                        mods | MOD_NOREPEAT,
-                        vk,
-                    ) != 0
-                {
-                    capture_sink = Some((mods, vk));
-                    log::info!("[dd-gui] 捕获接管热键已注册：{mods}+{vk}");
-                } else if vk != 0 {
-                    log::warn!("[dd-gui] 捕获接管热键注册失败（{mods}+{vk}）——该组合可能无法录入");
-                }
-                ctx.request_repaint();
+                handle_hotkey_capture_msg(&msg, &ctx, &mut capture_sink);
             }
             let _ = TranslateMessage(&msg);
             let _ = DispatchMessageW(&msg);
         }
     }
     // 注：进程退出时线程随之终止；不主动 UnregisterHotKey（生命周期同进程）。
+}
+
+/// 处理 WM_HOTKEY：捕获接管组合回发候选，slot 0 走快速路径 / Toggle，其余走命令槽。
+#[cfg(windows)]
+fn handle_wm_hotkey(
+    msg: &windows_sys::Win32::UI::WindowsAndMessaging::MSG,
+    tx: &Sender<HotkeyEvent>,
+    ctx: &eframe::egui::Context,
+    fast: &std::sync::Arc<crate::fast_path::FastCtx>,
+    capture_sink: Option<(u32, u32)>,
+) {
+    if msg.wParam as i32 == HOTKEY_CAPTURE_ID {
+        // 捕获期接管热键命中：不参与 slot 分派，直接回发候选
+        // （回落捕获下 Alt+Space 不再弹系统菜单，改走这条）。
+        if let Some((mods, vk)) = capture_sink {
+            log::info!("[dd-gui] 捕获接管热键命中：{mods}+{vk}");
+            let _ = tx.send(HotkeyEvent::CaptureCombo { mods, vk });
+        }
+    } else {
+        // N17：槽位分派——slot 0 = 面板 toggle（逐位不变）；1..3 = 命令
+        // 热键槽（宿主按绑定表分发执行自定义命令，面板隐藏态亦生效）。
+        let slot = (msg.wParam as i32 - HOTKEY_ID) as u32;
+        if slot == 0 {
+            // 快速路径（§4.1）：热键线程直接完成「定位 + cloak off +
+            // 抢前台」，UI 线程只做状态复位；任一条准入失败则回发
+            // Toggle 走原 show()（含 fallback 闸门）。
+            let revealed = fast.try_reveal();
+            let _ = tx.send(if revealed {
+                HotkeyEvent::FastPresent
+            } else {
+                HotkeyEvent::Toggle
+            });
+            if revealed {
+                // 揭示瞬间窗口刚从 cloak 里出来，eframe 的第一次
+                // `request_redraw` 有可能落在「尚未恢复合成」的窗口上
+                // 而被丢弃（真机 2026-12-07 首次唤起实测 530ms 才
+                // 跑 fast_show）。这里 12ms 后再补一次唤醒——热键线程
+                // 此后本就空闲，代价可忽略；只为消除「窗口已可见但
+                // 键盘无交互」的窗口期。
+                ctx.request_repaint();
+                std::thread::sleep(std::time::Duration::from_millis(12));
+            }
+        } else {
+            let _ = tx.send(HotkeyEvent::Trigger { slot });
+        }
+    }
+    ctx.request_repaint();
+}
+
+/// 处理热键改绑命令：解旧注册新，失败自动回滚旧键并带原 seq 回发结果。
+#[cfg(windows)]
+fn handle_hotkey_cmd(
+    msg: &windows_sys::Win32::UI::WindowsAndMessaging::MSG,
+    tx: &Sender<HotkeyEvent>,
+    ctx: &eframe::egui::Context,
+    current: &mut (u32, u32),
+) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT,
+    };
+    unsafe {
+        // 重注册命令（seq 配对协议）：解旧注册新；失败自动回滚旧键并
+        // 回发失败事件。**UI 侧不再补发回滚命令**（旧实现的多余回滚
+        // 会产生一次「假成功」事件，与下一次尝试错位配对）。
+        let cmd = HotkeyCommand::unpack(msg.wParam, msg.lParam);
+        let _ = UnregisterHotKey(std::ptr::null_mut(), HOTKEY_ID);
+        if RegisterHotKey(
+            std::ptr::null_mut(),
+            HOTKEY_ID,
+            cmd.mods | MOD_NOREPEAT,
+            cmd.vk,
+        ) != 0
+        {
+            *current = (cmd.mods, cmd.vk);
+            // 诊断日志（发行版 stderr 无控制台，开发期可见）：区分
+            // 「注册成功但 IME 层抢占按键」与「注册失败回滚」两类
+            // 「改绑不生效」真机反馈；seq 供与 UI 侧日志对账。
+            log::info!(
+                "[dd-gui] 全局热键注册成功（seq={}）：{}+{}",
+                cmd.seq,
+                crate::settings::hotkey_mods_label(cmd.mods),
+                crate::settings::hotkey_vk_label(cmd.vk)
+            );
+            let _ = tx.send(HotkeyEvent::ReRegistered {
+                seq: cmd.seq,
+                ok: true,
+                rolled_back: true, // 成功时无意义，恒 true
+            });
+        } else {
+            log::warn!(
+                "[dd-gui] 新热键注册失败（seq={}，{}+{}），回滚旧键",
+                cmd.seq,
+                cmd.mods,
+                cmd.vk
+            );
+            let re = RegisterHotKey(
+                std::ptr::null_mut(),
+                HOTKEY_ID,
+                current.0 | MOD_NOREPEAT,
+                current.1,
+            );
+            if re == 0 {
+                log::warn!("[dd-gui] 旧键回滚注册也失败——降级为无热键（rolled_back=false）");
+            }
+            let _ = tx.send(HotkeyEvent::ReRegistered {
+                seq: cmd.seq,
+                ok: false,
+                rolled_back: re != 0,
+            });
+        }
+        ctx.request_repaint();
+    }
+}
+
+/// 处理命令热键槽批量重注册：逐槽解旧注册新并按位回发 ok_mask。
+#[cfg(windows)]
+fn handle_hotkey_slots(
+    msg: &windows_sys::Win32::UI::WindowsAndMessaging::MSG,
+    tx: &Sender<HotkeyEvent>,
+    ctx: &eframe::egui::Context,
+) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT,
+    };
+    unsafe {
+        // N17：命令热键槽批量重注册（generation 配对；slot 0 不动）。
+        // 逐槽：解旧注册新（vk 0 = 空槽仅解注册）；失败槽位落日志，
+        // 结果 ok_mask 经事件回发（UI 按位落 danger 行）。
+        let packed = msg.wParam as u64;
+        let generation = msg.lParam as u32;
+        let mut ok_mask = 0u8;
+        for slot in 1..=3u32 {
+            let v = (packed >> (12 * (slot as usize - 1))) & 0xFFF;
+            let mods = (v >> 8) as u32;
+            let vk = (v & 0xFF) as u32;
+            let id = HOTKEY_SLOT_BASE + slot as i32 - 1;
+            let _ = UnregisterHotKey(std::ptr::null_mut(), id);
+            if vk != 0 {
+                if RegisterHotKey(std::ptr::null_mut(), id, mods | MOD_NOREPEAT, vk) != 0 {
+                    ok_mask |= 1 << (slot - 1);
+                } else {
+                    log::warn!(
+                        "[dd-gui] 命令热键槽 {slot} 注册失败（{}+{}）",
+                        crate::settings::hotkey_mods_label(mods),
+                        crate::settings::hotkey_vk_label(vk)
+                    );
+                }
+            }
+        }
+        let _ = tx.send(HotkeyEvent::CommandSlots {
+            generation,
+            ok_mask,
+        });
+        ctx.request_repaint();
+    }
+}
+
+/// 处理捕获期接管热键的注册/注销命令（vk 0 = 注销）。
+#[cfg(windows)]
+fn handle_hotkey_capture_msg(
+    msg: &windows_sys::Win32::UI::WindowsAndMessaging::MSG,
+    ctx: &eframe::egui::Context,
+    capture_sink: &mut Option<(u32, u32)>,
+) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT,
+    };
+    unsafe {
+        // 捕获期接管热键注册/注销（vk 0 = 注销）：先注销旧键，再按需
+        // 注册新键。失败仅记日志——回落 egui 路径仍可录普通组合键，
+        // 不应因此打断捕获对话框；slot 0..3 全程不受影响。
+        if capture_sink.take().is_some() {
+            let _ = UnregisterHotKey(std::ptr::null_mut(), HOTKEY_CAPTURE_ID);
+        }
+        let mods = (msg.wParam as u32) & crate::settings::HOTKEY_MODS_MASK;
+        let vk = msg.lParam as u32;
+        if vk != 0
+            && RegisterHotKey(
+                std::ptr::null_mut(),
+                HOTKEY_CAPTURE_ID,
+                mods | MOD_NOREPEAT,
+                vk,
+            ) != 0
+        {
+            *capture_sink = Some((mods, vk));
+            log::info!("[dd-gui] 捕获接管热键已注册：{mods}+{vk}");
+        } else if vk != 0 {
+            log::warn!("[dd-gui] 捕获接管热键注册失败（{mods}+{vk}）——该组合可能无法录入");
+        }
+        ctx.request_repaint();
+    }
 }
 
 /// 设置位掩码 → `keyboard_types::Modifiers`（非 Windows；位值与 settings.rs
@@ -723,7 +777,7 @@ fn message_loop_unix(
     mods: u32,
     vk: u32,
 ) {
-    use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+    use global_hotkey::GlobalHotKeyManager;
     use std::time::Duration;
 
     // manager 创建：Linux 仅 X11（Wayland / 无显示 → Err）；macOS 实现可能
@@ -777,138 +831,20 @@ fn message_loop_unix(
         // 1) 重注册命令（非阻塞清空）：slot 0 重绑定走 seq 协议（失败自动
         //    回滚旧键并回发失败事件，与 Windows 侧一致）；N17 命令槽批量
         //    重注册走 generation 配对。
-        while let Ok(cmd) = cmd_rx.try_recv() {
-            match cmd {
-                UnixHotkeyCmd::Rebind(cmd) => {
-                    let old = current;
-                    // (ok, rolled_back)——match 全分支都会赋值，无需初始化
-                    //（linux 构建曾报 unused_assignments：初始值从未被读）。
-                    let result;
-                    match (&manager, to_hotkey(cmd.mods, cmd.vk)) {
-                        (Some(m), Some(hk)) => {
-                            let new_id = hk.id();
-                            if let Some(cur) = old {
-                                if let Some(old_hk) = to_hotkey(cur.0, cur.1) {
-                                    // 解注册失败仅忽略（键可能已失效）；回滚成败由
-                                    // 后续 register 判定
-                                    let _ = m.unregister(old_hk);
-                                }
-                            }
-                            match m.register(hk) {
-                                Ok(()) => {
-                                    current = Some((cmd.mods, cmd.vk));
-                                    slot0_id = new_id;
-                                    // 诊断日志：与 Windows 侧同口径（seq 供 UI 对账）
-                                    log::info!(
-                                        "[dd-gui] 全局热键注册成功（seq={}）：{}",
-                                        cmd.seq,
-                                        crate::settings::hotkey_combo_label(cmd.mods, cmd.vk)
-                                    );
-                                    result = (true, true); // 成功时 rolled_back 无意义，恒 true
-                                }
-                                Err(e) => {
-                                    log::warn!(
-                                        "[dd-gui] 新热键注册失败（seq={}，{}+{}，{e}），回滚旧键",
-                                        cmd.seq,
-                                        cmd.mods,
-                                        cmd.vk
-                                    );
-                                    let mut rolled_back = false;
-                                    if let Some(cur) = old {
-                                        if let Some(old_hk) = to_hotkey(cur.0, cur.1) {
-                                            rolled_back = m.register(old_hk).is_ok();
-                                            if !rolled_back {
-                                                current = None; // 旧键回滚也失败：无任何生效热键
-                                            }
-                                        } else {
-                                            current = None; // 旧键不可再映射：视同回滚失败
-                                        }
-                                    }
-                                    result = (false, rolled_back);
-                                }
-                            }
-                        }
-                        // manager 缺席（Wayland/无显示降级中）或新键不可映射：请求不
-                        // 执行。与 (Some, Some) 分支不同，此处**未解注册旧键**——旧键
-                        // 仍生效，rolled_back 依事件契约如实回发（旧键缺席 = 本就无
-                        // 生效热键；不变式：current 为 Some 蕴含 manager 为 Some）。
-                        _ => {
-                            log::warn!(
-                                "[dd-gui] 重注册请求无法执行（seq={}，manager 缺席或键不可映射）",
-                                cmd.seq
-                            );
-                            result = (false, old.is_some());
-                        }
-                    }
-                    let _ = tx.send(HotkeyEvent::ReRegistered {
-                        seq: cmd.seq,
-                        ok: result.0,
-                        rolled_back: result.1,
-                    });
-                    ctx.request_repaint();
-                }
-                UnixHotkeyCmd::Slots { generation, slots } => {
-                    // N17：命令热键槽批量重注册（generation 配对；vk 0 = 空槽
-                    // 仅解注册）。逐槽：解旧（失败忽略——键可能已失效）→ 注册
-                    // 新；失败槽位落日志，ok_mask 经事件回发（UI 按位落 danger
-                    // 行）。
-                    let mut ok_mask = 0u8;
-                    for (i, (mods, vk)) in slots.iter().enumerate() {
-                        let slot = i as u32 + 1;
-                        let (old_id, old_mods, old_vk) = slot_current[i];
-                        if old_id != 0 {
-                            if let (Some(m), Some(old_hk)) =
-                                (manager.as_ref(), to_hotkey(old_mods, old_vk))
-                            {
-                                let _ = m.unregister(old_hk);
-                            }
-                        }
-                        slot_current[i] = (0, 0, 0);
-                        if *vk != 0 {
-                            match (manager.as_ref(), to_hotkey(*mods, *vk)) {
-                                (Some(m), Some(hk)) => match m.register(hk) {
-                                    Ok(()) => {
-                                        ok_mask |= 1 << i;
-                                        slot_current[i] = (hk.id(), *mods, *vk);
-                                    }
-                                    Err(e) => {
-                                        log::warn!("[dd-gui] 命令热键槽 {slot} 注册失败（{e}）")
-                                    }
-                                },
-                                _ => log::warn!(
-                                    "[dd-gui] 命令热键槽 {slot} 键不可映射（{mods}+{vk}）"
-                                ),
-                            }
-                        }
-                    }
-                    let _ = tx.send(HotkeyEvent::CommandSlots {
-                        generation,
-                        ok_mask,
-                    });
-                    ctx.request_repaint();
-                }
-            }
-        }
+        drain_unix_commands(
+            &tx,
+            &ctx,
+            &cmd_rx,
+            &manager,
+            &mut current,
+            &mut slot0_id,
+            &mut slot_current,
+        );
 
         // 2) 全局热键事件：crate 按按下/释放各发一次，仅取按下；窗口隐藏时
         //    request_repaint 唤醒 egui。N17：按注册 id 分派——slot 0 = Toggle；
         //    1..3 = 命令槽触发（宿主按绑定表分发执行）。
-        while let Ok(ev) = GlobalHotKeyEvent::receiver().try_recv() {
-            if ev.state() == HotKeyState::Pressed {
-                let id = ev.id();
-                if id != 0 && id == slot0_id {
-                    let _ = tx.send(HotkeyEvent::Toggle);
-                } else if let Some(pos) = slot_current
-                    .iter()
-                    .position(|(g, _, _)| *g != 0 && *g == id)
-                {
-                    let _ = tx.send(HotkeyEvent::Trigger {
-                        slot: pos as u32 + 1,
-                    });
-                }
-                ctx.request_repaint();
-            }
-        }
+        drain_unix_hotkey_events(slot0_id, &slot_current, &tx, &ctx);
 
         // 3) 节拍兜底：命令通道 25ms 超时等待——命令/热键事件延迟上限 25ms、
         //    唤醒频率 40/s 量级（Windows 侧为事件驱动，此处为跨平台 crate 的
@@ -917,6 +853,180 @@ fn message_loop_unix(
             Ok(_) => {} // 留待下轮步骤 1) 非阻塞清空统一处理
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
+/// 处理非 Windows 槽 0 重绑定命令：注册新键，失败时回滚旧键并按 seq 回发结果。
+#[cfg(not(windows))]
+fn handle_unix_rebind(
+    cmd: HotkeyCommand,
+    manager: &Option<global_hotkey::GlobalHotKeyManager>,
+    current: &mut Option<(u32, u32)>,
+    slot0_id: &mut u32,
+    tx: &Sender<HotkeyEvent>,
+    ctx: &eframe::egui::Context,
+) {
+    let old = *current;
+    // (ok, rolled_back)——match 全分支都会赋值，无需初始化
+    //（linux 构建曾报 unused_assignments：初始值从未被读）。
+    let result;
+    match (manager, to_hotkey(cmd.mods, cmd.vk)) {
+        (Some(m), Some(hk)) => {
+            let new_id = hk.id();
+            if let Some(cur) = old {
+                if let Some(old_hk) = to_hotkey(cur.0, cur.1) {
+                    // 解注册失败仅忽略（键可能已失效）；回滚成败由
+                    // 后续 register 判定
+                    let _ = m.unregister(old_hk);
+                }
+            }
+            match m.register(hk) {
+                Ok(()) => {
+                    *current = Some((cmd.mods, cmd.vk));
+                    *slot0_id = new_id;
+                    // 诊断日志：与 Windows 侧同口径（seq 供 UI 对账）
+                    log::info!(
+                        "[dd-gui] 全局热键注册成功（seq={}）：{}",
+                        cmd.seq,
+                        crate::settings::hotkey_combo_label(cmd.mods, cmd.vk)
+                    );
+                    result = (true, true); // 成功时 rolled_back 无意义，恒 true
+                }
+                Err(e) => {
+                    log::warn!(
+                        "[dd-gui] 新热键注册失败（seq={}，{}+{}，{e}），回滚旧键",
+                        cmd.seq,
+                        cmd.mods,
+                        cmd.vk
+                    );
+                    let mut rolled_back = false;
+                    if let Some(cur) = old {
+                        if let Some(old_hk) = to_hotkey(cur.0, cur.1) {
+                            rolled_back = m.register(old_hk).is_ok();
+                            if !rolled_back {
+                                *current = None; // 旧键回滚也失败：无任何生效热键
+                            }
+                        } else {
+                            *current = None; // 旧键不可再映射：视同回滚失败
+                        }
+                    }
+                    result = (false, rolled_back);
+                }
+            }
+        }
+        // manager 缺席（Wayland/无显示降级中）或新键不可映射：请求不
+        // 执行。与 (Some, Some) 分支不同，此处**未解注册旧键**——旧键
+        // 仍生效，rolled_back 依事件契约如实回发（旧键缺席 = 本就无
+        // 生效热键；不变式：current 为 Some 蕴含 manager 为 Some）。
+        _ => {
+            log::warn!(
+                "[dd-gui] 重注册请求无法执行（seq={}，manager 缺席或键不可映射）",
+                cmd.seq
+            );
+            result = (false, old.is_some());
+        }
+    }
+    let _ = tx.send(HotkeyEvent::ReRegistered {
+        seq: cmd.seq,
+        ok: result.0,
+        rolled_back: result.1,
+    });
+    ctx.request_repaint();
+}
+
+/// 处理非 Windows 命令热键槽批量重注册（generation 配对）。
+#[cfg(not(windows))]
+fn handle_unix_slots(
+    generation: u32,
+    slots: [(u32, u32); 3],
+    manager: &Option<global_hotkey::GlobalHotKeyManager>,
+    slot_current: &mut [(u32, u32, u32)],
+    tx: &Sender<HotkeyEvent>,
+    ctx: &eframe::egui::Context,
+) {
+    // N17：命令热键槽批量重注册（generation 配对；vk 0 = 空槽
+    // 仅解注册）。逐槽：解旧（失败忽略——键可能已失效）→ 注册
+    // 新；失败槽位落日志，ok_mask 经事件回发（UI 按位落 danger
+    // 行）。
+    let mut ok_mask = 0u8;
+    for (i, (mods, vk)) in slots.iter().enumerate() {
+        let slot = i as u32 + 1;
+        let (old_id, old_mods, old_vk) = slot_current[i];
+        if old_id != 0 {
+            if let (Some(m), Some(old_hk)) = (manager.as_ref(), to_hotkey(old_mods, old_vk)) {
+                let _ = m.unregister(old_hk);
+            }
+        }
+        slot_current[i] = (0, 0, 0);
+        if *vk != 0 {
+            match (manager.as_ref(), to_hotkey(*mods, *vk)) {
+                (Some(m), Some(hk)) => match m.register(hk) {
+                    Ok(()) => {
+                        ok_mask |= 1 << i;
+                        slot_current[i] = (hk.id(), *mods, *vk);
+                    }
+                    Err(e) => {
+                        log::warn!("[dd-gui] 命令热键槽 {slot} 注册失败（{e}）")
+                    }
+                },
+                _ => log::warn!("[dd-gui] 命令热键槽 {slot} 键不可映射（{mods}+{vk}）"),
+            }
+        }
+    }
+    let _ = tx.send(HotkeyEvent::CommandSlots {
+        generation,
+        ok_mask,
+    });
+    ctx.request_repaint();
+}
+
+/// 清空并处理非 Windows 命令通道中的重注册请求。
+#[cfg(not(windows))]
+fn drain_unix_commands(
+    tx: &Sender<HotkeyEvent>,
+    ctx: &eframe::egui::Context,
+    cmd_rx: &Receiver<UnixHotkeyCmd>,
+    manager: &Option<global_hotkey::GlobalHotKeyManager>,
+    current: &mut Option<(u32, u32)>,
+    slot0_id: &mut u32,
+    slot_current: &mut [(u32, u32, u32)],
+) {
+    while let Ok(cmd) = cmd_rx.try_recv() {
+        match cmd {
+            UnixHotkeyCmd::Rebind(cmd) => {
+                handle_unix_rebind(cmd, manager, current, slot0_id, tx, ctx)
+            }
+            UnixHotkeyCmd::Slots { generation, slots } => {
+                handle_unix_slots(generation, slots, manager, slot_current, tx, ctx)
+            }
+        }
+    }
+}
+
+/// 消费非 Windows 全局热键事件：按下态 slot 0 发 Toggle，命令槽按 id 反查后发 Trigger。
+#[cfg(not(windows))]
+fn drain_unix_hotkey_events(
+    slot0_id: u32,
+    slot_current: &[(u32, u32, u32)],
+    tx: &Sender<HotkeyEvent>,
+    ctx: &eframe::egui::Context,
+) {
+    use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
+    while let Ok(ev) = GlobalHotKeyEvent::receiver().try_recv() {
+        if ev.state() == HotKeyState::Pressed {
+            let id = ev.id();
+            if id != 0 && id == slot0_id {
+                let _ = tx.send(HotkeyEvent::Toggle);
+            } else if let Some(pos) = slot_current
+                .iter()
+                .position(|(g, _, _)| *g != 0 && *g == id)
+            {
+                let _ = tx.send(HotkeyEvent::Trigger {
+                    slot: pos as u32 + 1,
+                });
+            }
+            ctx.request_repaint();
         }
     }
 }

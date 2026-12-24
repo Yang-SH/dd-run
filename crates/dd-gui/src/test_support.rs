@@ -145,7 +145,7 @@ pub(crate) fn make_app() -> PaletteApp {
 /// 让计数只取决于用例自己塞的项；需要验证条目形状的用例直接调
 /// [`crate::aggregator::recent_file_item`] / `enumerate_recent`。
 fn isolate_real_recents(app: &mut PaletteApp) {
-    app.pool.recent_cache = Some((std::time::Instant::now(), Vec::new()));
+    app.pool_mut().recent_cache = Some((std::time::Instant::now(), Vec::new()));
 }
 
 /// 指定 Settings 的 PaletteApp（N4：验证 warm 保活容量等配置在构造点被消费；

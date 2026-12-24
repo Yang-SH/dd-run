@@ -4,13 +4,18 @@
 //! `websearch.rs` / `shell.rs`；N3 起新增 `bookmarks.rs`——该扩展仅 in-process、
 //! 无独立 bin 薄壳）；各 `bin/*.rs` 退化为 `dd_ext::run(&spec())` 薄壳。
 //! 宿主（dd-gui）将经 [`builtin_specs`] 拿到规格做 in-process 调用（B2）。
+//! 2026-11-29 起 `bookmarks` / `system` 产品停用：0-D 将二者置于
+//! `retired-builtins` feature 门控下，默认构建不编译（测试请加
+//! `--features retired-builtins`）。
 
 use crate::ExtensionSpec;
 
 pub mod apps;
+#[cfg(feature = "retired-builtins")]
 pub mod bookmarks;
 pub mod calc;
 pub mod shell;
+#[cfg(feature = "retired-builtins")]
 pub mod system;
 pub mod websearch;
 /// N16（2026-11-22）：窗口切换器（仅 in-process、无独立 bin 薄壳——bookmarks
@@ -46,6 +51,13 @@ mod tests {
                 "com.ddrun.windows",
             ]
         );
+    }
+
+    /// 停用扩展默认不编译（`retired-builtins` feature 门控）；打开 feature 后
+    /// 其规格与回归测试照常可用。
+    #[cfg(feature = "retired-builtins")]
+    #[test]
+    fn retired_builtin_specs_keep_expected_ids() {
         assert_eq!(bookmarks::spec().id, "com.ddrun.bookmarks");
         assert_eq!(system::spec().id, "com.ddrun.system");
     }

@@ -34,7 +34,145 @@ fn set_apps_blocklist(
     }
 }
 
+/// 当前屏蔽名单片段（`ext_settings["com.ddrun.apps"]["blocklist"]` 逗号
+/// 分隔解析；trim、去空）。
+pub(crate) fn blocklist_fragments_of(draft: &crate::app::SettingsDraft) -> Vec<String> {
+    draft
+        .settings
+        .ext_settings
+        .get("com.ddrun.apps")
+        .and_then(|m| m.get("blocklist"))
+        .map(|s| {
+            s.split(',')
+                .map(|f| f.trim().to_string())
+                .filter(|f| !f.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 打开设置页（显式状态引用版本，供绘制层视图结构与 `PaletteApp` 共用）。
+pub(crate) fn open_settings_in(
+    draft: &mut crate::app::SettingsDraft,
+    view: &mut crate::app::UiViewState,
+    window: &mut crate::app::WindowState,
+) {
+    if view.stack.current().is_settings {
+        return;
+    }
+    log::debug!("[dd-gui] 打开设置页（PageStack 推页）");
+    draft.settings_category = SettingsCategory::default();
+    view.stack.push(PageState::settings());
+    // A-5（A-02）：进入设置页首帧聚焦当前栏目导航项。
+    window.settings_focus_pending = true;
+}
+
+/// 重算扩展信任判定（纯逻辑，供设置页就地切换栏目与 `PaletteApp` 共用）。
+pub(crate) fn refresh_extension_trust_in_pool(pool: &mut crate::app::ExtPool) {
+    if pool.exts.is_empty() {
+        return;
+    }
+    let (trust, ledger_state) = crate::aggregator::reassess_trust(&pool.exts, &pool.trust);
+    if trust == pool.trust && ledger_state == pool.ledger_state {
+        return;
+    }
+    let pending = crate::aggregator::pending_count(&trust);
+    log::debug!(
+        "[dd-gui] 扩展信任判定已刷新：{} 项（待批准 {pending}）",
+        trust.len()
+    );
+    pool.trust = trust;
+    pool.ledger_state = ledger_state;
+}
+
 impl PaletteApp {
+    /// 按序执行设置页绘制层收集的动作。
+    pub(crate) fn apply_settings_actions(
+        &mut self,
+        ctx: &egui::Context,
+        actions: Vec<SettingsAction>,
+    ) {
+        for action in actions {
+            match action {
+                SettingsAction::GoBack => {
+                    self.go_back_focused();
+                }
+                SettingsAction::SetExtensionTrust { id, decision } => {
+                    self.set_extension_trust(&id, decision);
+                }
+                SettingsAction::ApplyExtensionEnabled { id, enabled } => {
+                    self.apply_extension_enabled(&id, enabled);
+                }
+                SettingsAction::AppsBlocklistAdd => self.apps_blocklist_add(),
+                SettingsAction::AppsBlocklistRemove(frag) => self.apps_blocklist_remove(&frag),
+                SettingsAction::ResetCrash(id) => self.reset_crash(&id),
+                SettingsAction::RestartAggregation => self.restart_aggregation(),
+                SettingsAction::ShowToast {
+                    message,
+                    duration_ms,
+                } => self.show_toast(message, duration_ms),
+                SettingsAction::ApplyOpenView(show_all) => self.apply_open_view(ctx, show_all),
+                SettingsAction::StartHotkeyCapture => self.start_hotkey_capture(),
+                SettingsAction::ApplyHotkeyDefault => self.apply_hotkey_default(),
+                SettingsAction::ApplyAutostart(on) => self.apply_autostart(on),
+                SettingsAction::ApplyLang(lang) => self.apply_lang(lang),
+                SettingsAction::ApplyWarmCapacity(cap) => self.apply_warm_capacity(cap),
+                SettingsAction::SaveSettingsWithFeedback => self.save_settings_with_feedback(),
+                SettingsAction::SyncCommandHotkeySlots => self.sync_command_hotkey_slots(),
+                SettingsAction::StartCommandHotkeyCapture => self.start_command_hotkey_capture(),
+                SettingsAction::StartUpdateCheck => self.start_update_check(),
+                SettingsAction::StartUpdateDownload => self.start_update_download(),
+                SettingsAction::ResetUsageData => self.reset_usage_data(),
+                SettingsAction::ExportSettingsBackup => self.export_settings_backup(),
+                SettingsAction::ImportSettingsBackup => self.import_settings_backup(ctx),
+                SettingsAction::RestoreFromBackupRing => self.restore_from_backup_ring(ctx),
+                SettingsAction::DeleteCustomCommand(keyword) => {
+                    self.delete_custom_command(&keyword);
+                }
+                SettingsAction::OpenLogsDir => self.open_logs_dir(ctx),
+                SettingsAction::ExportDiagnostic => self.export_diagnostic(),
+                SettingsAction::ApplyThemePref(pref) => self.apply_theme_pref(ctx, pref),
+                SettingsAction::ApplyBackdrop(backdrop) => self.apply_backdrop(ctx, backdrop),
+                SettingsAction::ApplyMaterialOpacity(pct) => self.apply_material_opacity(ctx, pct),
+                SettingsAction::ApplyColorization(mode) => self.apply_colorization(ctx, mode),
+                SettingsAction::ApplyCustomTintColor(rgb) => self.apply_custom_tint_color(ctx, rgb),
+                SettingsAction::ApplyCustomTintIntensity(pct) => {
+                    self.apply_custom_tint_intensity(ctx, pct);
+                }
+                SettingsAction::ApplyCornerPref(pref) => self.apply_corner_pref(pref),
+                SettingsAction::ApplyBorderMode(mode) => self.apply_border_mode(ctx, mode),
+                SettingsAction::ApplyBackgroundPath(path) => self.apply_background_path(ctx, path),
+                SettingsAction::ApplyBackgroundFit(fit) => self.apply_background_fit(fit),
+                SettingsAction::ApplyBackgroundOpacity(pct) => self.apply_background_opacity(pct),
+                SettingsAction::ApplyBackgroundTint(pct) => self.apply_background_tint(pct),
+                SettingsAction::ApplyResetAppearance => self.apply_reset_appearance(ctx),
+                SettingsAction::EndHotkeyCapture => self.end_hotkey_capture(),
+                SettingsAction::ApplyCommandSlot { mods, vk } => self.apply_command_slot(mods, vk),
+                SettingsAction::ApplyCapturedHotkey { mods, vk } => {
+                    self.apply_captured_hotkey(mods, vk);
+                }
+                SettingsAction::ApplySearchApps(on) => self.apply_search_apps(ctx, on),
+                SettingsAction::ApplySearchSteamGames(on) => {
+                    self.apply_search_steam_games(ctx, on);
+                }
+                SettingsAction::ApplyInlineFileSearch(on) => self.apply_inline_file_search(ctx, on),
+                SettingsAction::ApplyFileSearchUseEverything(on) => {
+                    self.apply_file_search_use_everything(ctx, on);
+                }
+                SettingsAction::ApplyIndexScope { scope, roots } => {
+                    self.apply_index_scope(ctx, scope, roots);
+                }
+                SettingsAction::ClearQueryHistory => self.clear_query_history(),
+                SettingsAction::ApplyEscBehavior(b) => self.apply_esc_behavior(b),
+                SettingsAction::ApplyBackspaceGoBack(on) => self.apply_backspace_go_back(on),
+                SettingsAction::ApplySingleClickActivation(on) => {
+                    self.apply_single_click_activation(on);
+                }
+                SettingsAction::ApplyUiAnimations(on) => self.apply_ui_animations(on),
+                SettingsAction::ApplySearchEngines => self.apply_search_engines(ctx),
+            }
+        }
+    }
     /// 设置页开机自启开关（M6 批次 6.3）：注册表先落，成功才持久化；
     /// 失败 Toast 错误并保持原状态。
     pub(crate) fn apply_autostart(&mut self, on: bool) {
@@ -85,18 +223,7 @@ impl PaletteApp {
     /// 当前屏蔽名单片段（`ext_settings["com.ddrun.apps"]["blocklist"]` 逗号
     /// 分隔解析；trim、去空）。
     pub(crate) fn apps_blocklist_fragments(&self) -> Vec<String> {
-        self.draft
-            .settings
-            .ext_settings
-            .get("com.ddrun.apps")
-            .and_then(|m| m.get("blocklist"))
-            .map(|s| {
-                s.split(',')
-                    .map(|f| f.trim().to_string())
-                    .filter(|f| !f.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default()
+        blocklist_fragments_of(&self.draft)
     }
 
     /// 名单变更统一落盘：写 `ext_settings` + 持久化 + 重聚合脏标记
@@ -370,25 +497,13 @@ impl PaletteApp {
     /// 阻止」，用户只能重启宿主才能批准。进入「扩展」栏时重判一次即可。
     ///
     /// 只重算判定表：不重扫扩展目录、不重聚合、不动命令列表。
+    #[cfg(test)]
     pub(crate) fn refresh_extension_trust(&mut self) {
-        if self.pool.exts.is_empty() {
-            return;
-        }
-        let (trust, ledger_state) =
-            crate::aggregator::reassess_trust(&self.pool.exts, &self.pool.trust);
-        if trust == self.pool.trust && ledger_state == self.pool.ledger_state {
-            return;
-        }
-        let pending = crate::aggregator::pending_count(&trust);
-        log::debug!(
-            "[dd-gui] 扩展信任判定已刷新：{} 项（待批准 {pending}）",
-            trust.len()
-        );
-        self.pool.trust = trust;
-        self.pool.ledger_state = ledger_state;
+        refresh_extension_trust_in_pool(&mut self.pool);
     }
 
     /// 设置页切换栏目：切入「扩展」栏时刷新信任判定，其余栏目零副作用。
+    #[cfg(test)]
     pub(crate) fn set_settings_category(&mut self, cat: SettingsCategory) {
         if self.draft.settings_category == cat {
             return;
@@ -403,14 +518,7 @@ impl PaletteApp {
     /// 已在设置页时幂等（不重复推栈）。每次进入重置左栏栏目到首栏「外观」
     /// （§08 v4.6 B5：栏目为纯视图状态，与 go_home 复位语义一致）。
     pub(crate) fn open_settings(&mut self) {
-        if self.view.stack.current().is_settings {
-            return;
-        }
-        log::debug!("[dd-gui] 打开设置页（PageStack 推页）");
-        self.draft.settings_category = SettingsCategory::default();
-        self.view.stack.push(PageState::settings());
-        // A-5（A-02）：进入设置页首帧聚焦当前栏目导航项。
-        self.window.settings_focus_pending = true;
+        open_settings_in(&mut self.draft, &mut self.view, &mut self.window);
     }
 
     /// 设置页改选主题（批次 4.0）：立即生效 + 持久化（best-effort）。
@@ -429,10 +537,9 @@ impl PaletteApp {
         if self.window.backdrop_active {
             if let Some(hwnd) = self.window.hwnd {
                 let dark = ctx.theme() == egui::Theme::Dark;
-                crate::platform::set_immersive_dark(hwnd, dark);
                 // M2 + P4：描边色随主题切换——与 refresh_backdrop 同一单点收口
                 // `border_color`（中性档随明暗、强调色档跨主题恒色）。
-                crate::platform::set_window_border(hwnd, self.border_color(dark));
+                self.apply_dwm_theme(hwnd, dark);
             }
         }
         self.save_settings_with_feedback();
@@ -549,26 +656,60 @@ impl PaletteApp {
         if self.window.backdrop_active {
             if let Some(hwnd) = self.window.hwnd {
                 let dark = ctx.theme() == egui::Theme::Dark;
-                crate::platform::set_window_border(hwnd, self.border_color(dark));
+                self.apply_dwm_theme(hwnd, dark);
             }
         }
     }
 
     /// P4 描边色单点收口（`refresh_backdrop` / `apply_theme_pref` /
-    /// `apply_border_mode` 同源）：中性 = `border_strong`（随主题明暗）；
-    /// 强调色 = 系统强调色（`DwmGetColorizationColor`，取不到回落
-    /// `Palette::accent`——跨主题恒色）；关 = `None` 停画。材质未生效时调用方
-    /// 本就不画描边，本函数不判 `backdrop_active`。
+    /// `apply_border_mode` / `sync_backdrop_theme` 同源）：中性 = `window_border`
+    /// （外框专用，暗 `#333333` 弱描边 / 亮 `#d1d1d1`——暗色不再用 `border_strong`
+    /// 的 `#666666`，那在近黑底上仍像白框，2026-12-22 二轮真机反馈）；强调色 =
+    /// 系统强调色（`DwmGetColorizationColor`，取不到回落 `Palette::accent`——
+    /// 跨主题恒色）；关 = `None` 停画。材质未生效时调用方本就不画描边，本函数
+    /// 不判 `backdrop_active`。
     fn border_color(&self, dark: bool) -> Option<egui::Color32> {
         use crate::settings::BorderMode;
         match self.draft.settings.border_mode {
-            BorderMode::Neutral => Some(theme::Palette::of(dark).border_strong),
+            BorderMode::Neutral => Some(theme::Palette::of(dark).window_border),
             BorderMode::Accent => Some(
                 crate::platform::system_accent_color()
                     .unwrap_or_else(|| theme::Palette::of(dark).accent),
             ),
             BorderMode::None => None,
         }
+    }
+
+    /// 主题明暗 → DWM 窗口属性的唯一写点（沉浸式暗色染色 + 1px 描边），
+    /// 并记下最近应用值（`window.dwm_dark`）供 `sync_backdrop_theme` 判变。
+    fn apply_dwm_theme(&mut self, hwnd: isize, dark: bool) {
+        crate::platform::set_immersive_dark(hwnd, dark);
+        crate::platform::set_window_border(hwnd, self.border_color(dark));
+        self.window.dwm_dark = Some(dark);
+    }
+
+    /// 运行期主题明暗变化 → 同步 DWM 窗口着色与描边（2026-12-22 真机反馈：
+    /// 「暗色模式，面板有一圈白色的框」）。
+    ///
+    /// 成因：主题 = 跟随系统时，Windows 运行中切到暗色，egui 依新的
+    /// `system_theme` 自动换暗色 Style（面板内容变暗），但
+    /// `DWMWA_USE_IMMERSIVE_DARK_MODE` 与 `DWMWA_BORDER_COLOR` 是 DWM 窗口属性，
+    /// 此前只在首帧 `refresh_backdrop` / 设置页手动切换（`apply_theme_pref`）
+    /// 时写一次 → 描边色停留在旧主题：亮色 `#D1D1D1` 留在暗面板四周即那圈白框。
+    /// 每帧比对 `ctx.theme()` 与上次应用值，变了才重写（幂等；未变零调用）。
+    pub(crate) fn sync_backdrop_theme(&mut self, ctx: &egui::Context) {
+        let dark = ctx.theme() == egui::Theme::Dark;
+        if !backdrop_theme_needs_sync(self.window.backdrop_active, self.window.dwm_dark, dark) {
+            return;
+        }
+        let Some(hwnd) = self.window.hwnd else {
+            return;
+        };
+        log::info!(
+            "[dd-gui] 主题明暗随系统切换：{} → 同步 DWM 着色与描边",
+            if dark { "暗色" } else { "亮色" }
+        );
+        self.apply_dwm_theme(hwnd, dark);
     }
 
     /// 按当前设置应用 DWM 材质（v4.7 D31 + M1–M4 2026-09-13）。成功 → 面板底
@@ -608,6 +749,7 @@ impl PaletteApp {
                 // M1：面板底回实色；M2：材质场景结束 → 停画描边。
                 theme::apply_panel_tint(ctx, None, self.colorization());
                 crate::platform::set_window_border(hwnd, None);
+                self.window.dwm_dark = None;
                 // 倒计时 3 帧：点击帧（旧透明视觉）→ 第 1 个不透明帧绘制并呈现
                 // → 第 2 个不透明帧呈现后清 DWM 材质。全程无透明帧暴露窗口。
                 self.window.backdrop_clear_countdown = 3;
@@ -622,11 +764,10 @@ impl PaletteApp {
         let active = ok;
         if active {
             let dark = ctx.theme() == egui::Theme::Dark;
-            crate::platform::set_immersive_dark(hwnd, dark);
             // M2 + P4：材质生效 → 1px 描边，颜色按边框模式单点收口（中性随
-            // 主题 / 强调色恒色 / 关 = 停画）；主题切换的同步点在 apply_theme_pref
-            // ——材质切换不经该路径。
-            crate::platform::set_window_border(hwnd, self.border_color(dark));
+            // 主题 / 强调色恒色 / 关 = 停画）；同时记下本次明暗，运行期系统主题
+            // 切换由 `sync_backdrop_theme` 按该记录检测并重写（2026-12-22）。
+            self.apply_dwm_theme(hwnd, dark);
             // M1 + P2：面板底浓淡层随主题、材质与不透明度设置（云母/亚克力互
             // 切、不透明度拖动都要刷新面板底——原实现两档同为全透明无需刷新，
             // M1 起语义不同）。
@@ -647,6 +788,7 @@ impl PaletteApp {
                 // 面板底 + 停描边，视觉与 v4.6 一致。
                 theme::apply_panel_tint(ctx, None, self.colorization());
                 crate::platform::set_window_border(hwnd, None);
+                self.window.dwm_dark = None;
             }
         }
     }
@@ -974,6 +1116,61 @@ impl PaletteApp {
         // 重建列表（否则屏幕上会先只剩最早完成的那一个扩展的条目、选中跟着
         // 跳到它，再被整表替换回原位）；Done 时一次性换新（见 finish_aggregation）。
         self.pool.refresh_coalesce = !self.view.stack.root().list.items().is_empty();
+    }
+}
+
+/// 运行期主题明暗同步判定（纯函数，`sync_backdrop_theme` 的决策核）：
+/// 仅当材质生效（有描边/染色可改）且当前明暗与上次写入 DWM 的值不一致时需要重写。
+/// 材质未生效时由 `refresh_backdrop` 全量应用，本路径不介入。
+fn backdrop_theme_needs_sync(backdrop_active: bool, dwm_dark: Option<bool>, dark: bool) -> bool {
+    backdrop_active && dwm_dark != Some(dark)
+}
+
+#[cfg(test)]
+mod backdrop_theme_tests {
+    use super::backdrop_theme_needs_sync;
+    use crate::settings::BorderMode;
+    use eframe::egui;
+
+    /// 2026-12-22 真机反馈「暗色模式，面板有一圈白色的框」回归：
+    /// 材质生效时，实际明暗与最近一次写入 DWM 的明暗不一致就必须重写属性；
+    /// 一致则零调用；材质未生效时不由本路径介入。
+    #[test]
+    fn sync_only_when_active_theme_differs_from_applied() {
+        // 系统亮 → 暗：上次写的是亮色描边 #D1D1D1，必须按暗色重写（否则白框）。
+        assert!(backdrop_theme_needs_sync(true, Some(false), true));
+        // 暗 → 亮：同样要跟随。
+        assert!(backdrop_theme_needs_sync(true, Some(true), false));
+        // 明暗未变：不重复发 DWM 调用（每帧调用零开销）。
+        assert!(!backdrop_theme_needs_sync(true, Some(true), true));
+        assert!(!backdrop_theme_needs_sync(true, Some(false), false));
+        // 材质未生效：无描边/染色可改，交 refresh_backdrop 全量应用。
+        assert!(!backdrop_theme_needs_sync(false, Some(true), false));
+        assert!(!backdrop_theme_needs_sync(false, None, true));
+        // 异常兜底：材质生效但尚无记录 → 补写一次。
+        assert!(backdrop_theme_needs_sync(true, None, true));
+    }
+
+    /// 中性描边色必须随明暗切换：暗色取外框专用 `window_border` #333333（近黑
+    /// 面板上不再像白框——亮色 #D1D1D1 与暗底 border_strong #666666 都曾被真机
+    /// 反馈为「白框」）；边框模式「关」时恒停画，不随主题变化。
+    #[test]
+    fn neutral_border_color_follows_theme_and_off_stops_drawing() {
+        let mut app = crate::test_support::make_app();
+        app.draft.settings.border_mode = BorderMode::Neutral;
+        assert_eq!(
+            app.border_color(true),
+            Some(egui::Color32::from_rgb(0x33, 0x33, 0x33)),
+            "暗色主题中性描边 = window_border 深灰弱描边"
+        );
+        assert_eq!(
+            app.border_color(false),
+            Some(egui::Color32::from_rgb(0xD1, 0xD1, 0xD1)),
+            "亮色主题中性描边 = window_border（= 亮调 border_strong）"
+        );
+        app.draft.settings.border_mode = BorderMode::None;
+        assert_eq!(app.border_color(true), None);
+        assert_eq!(app.border_color(false), None);
     }
 }
 

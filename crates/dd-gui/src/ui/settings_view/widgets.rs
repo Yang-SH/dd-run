@@ -1037,44 +1037,7 @@ pub(super) fn draw_fluent_dropdown(
             let item_w = width - 8.0;
             for (i, label) in labels.iter().enumerate() {
                 let is_sel = i == selected;
-                let (item_rect, item_resp) =
-                    ui.allocate_exact_size(egui::vec2(item_w, POPUP_ITEM_H), egui::Sense::click());
-                // A-08：选项 → Button + 选中态。
-                crate::ui::focus::a11y_selected(
-                    &item_resp,
-                    egui::WidgetType::Button,
-                    is_sel,
-                    label,
-                );
-                // S-04：选中 = row_hover 底；hover = control_hover；行圆角 4。
-                let hovered = ui.rect_contains_pointer(item_rect);
-                let item_fill = if is_sel {
-                    p.row_hover
-                } else if hovered {
-                    p.control_hover
-                } else {
-                    egui::Color32::TRANSPARENT
-                };
-                ui.painter()
-                    .rect_filled(item_rect, egui::CornerRadius::same(4), item_fill);
-                ui.painter().text(
-                    egui::pos2(item_rect.left() + 8.0, item_rect.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    *label,
-                    font.clone(),
-                    p.text,
-                );
-                // 选中勾：右侧预留 24px 勾选区（长标签不压勾）。
-                if is_sel {
-                    ui.painter().text(
-                        egui::pos2(item_rect.right() - 8.0, item_rect.center().y),
-                        egui::Align2::RIGHT_CENTER,
-                        '\u{E73E}',
-                        egui::FontId::proportional(16.0),
-                        p.text,
-                    );
-                }
-                if item_resp.clicked() {
+                if draw_fluent_dropdown_item(ui, p, label, is_sel, item_w, &font) {
                     picked = Some(i);
                     // CloseOnClickOutside 不响应选项内点击 → 显式 close
                     Popup::close_id(&ctx, popup_id);
@@ -1082,6 +1045,50 @@ pub(super) fn draw_fluent_dropdown(
             }
         });
     picked
+}
+
+/// 绘制下拉弹层中的单个选项行；返回是否点击。
+fn draw_fluent_dropdown_item(
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    label: &str,
+    is_sel: bool,
+    item_w: f32,
+    font: &egui::FontId,
+) -> bool {
+    let (item_rect, item_resp) =
+        ui.allocate_exact_size(egui::vec2(item_w, POPUP_ITEM_H), egui::Sense::click());
+    // A-08：选项 → Button + 选中态。
+    crate::ui::focus::a11y_selected(&item_resp, egui::WidgetType::Button, is_sel, label);
+    // S-04：选中 = row_hover 底；hover = control_hover；行圆角 4。
+    let hovered = ui.rect_contains_pointer(item_rect);
+    let item_fill = if is_sel {
+        p.row_hover
+    } else if hovered {
+        p.control_hover
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    ui.painter()
+        .rect_filled(item_rect, egui::CornerRadius::same(4), item_fill);
+    ui.painter().text(
+        egui::pos2(item_rect.left() + 8.0, item_rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        (*font).clone(),
+        p.text,
+    );
+    // 选中勾：右侧预留 24px 勾选区（长标签不压勾）。
+    if is_sel {
+        ui.painter().text(
+            egui::pos2(item_rect.right() - 8.0, item_rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            '\u{E73E}',
+            egui::FontId::proportional(16.0),
+            p.text,
+        );
+    }
+    item_resp.clicked()
 }
 
 #[cfg(test)]

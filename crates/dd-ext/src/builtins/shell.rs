@@ -69,7 +69,7 @@ fn fallback_commands() -> Vec<CommandItem> {
             kind: IconKind::Glyph,
             value: "\u{E756}".to_string(), // CommandPrompt
         }),
-        section: Some(tr("Shell", "Shell").to_string()),
+        section: Some(tr("终端", "Shell").to_string()),
         // 协议 §6.2 机读标签：宿主只在查询「看起来像命令」时才展示本兜底项
         // （中文/普通文字输入不再出现「运行 测试」）。
         tags: Some(vec!["fallback:cmd".to_string()]),
@@ -111,7 +111,7 @@ mod sys {
                 kind: IconKind::Glyph,
                 value: "\u{E756}".to_string(),
             }),
-            section: Some(tr("Shell", "Shell").to_string()),
+            section: Some(tr("终端", "Shell").to_string()),
             tags: Some(vec!["shell".to_string(), "terminal".to_string()]),
             details: None,
             text_to_suggest: None,
@@ -814,7 +814,7 @@ mod sys {
                 kind: IconKind::Glyph,
                 value: "\u{E756}".to_string(),
             }),
-            section: Some(tr("Shell", "Shell").to_string()),
+            section: Some(tr("终端", "Shell").to_string()),
             tags: Some(vec!["shell".to_string(), "terminal".to_string()]),
             details: None,
             text_to_suggest: None,

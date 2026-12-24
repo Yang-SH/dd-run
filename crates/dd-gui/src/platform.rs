@@ -12,6 +12,7 @@ mod fonts;
 mod lang;
 mod paths;
 mod shell;
+mod single_instance;
 mod window;
 
 mod animation;
@@ -31,6 +32,8 @@ pub use dwm::{
 pub(crate) use fonts::install_test_fonts;
 pub use fonts::{setup_cjk_fonts, trim_working_set};
 pub use lang::system_ui_lang;
+pub use single_instance::enforce_single_instance;
+pub(crate) use window::{center_on_cursor, cursor_work_area};
 /// 快速路径（热键线程）共用的窗口定位/移动。
 pub use window::{cursor_point, place_window, place_window_verified, target_rect, window_rect};
 
@@ -56,33 +59,13 @@ mod tests {
     };
     use std::time::{Duration, Instant};
 
-    /// F11/P6.2 跨 crate 契约：search 扩展（`dd-ext/src/bin/search.rs`
-    /// `percent_encode_path`）编码的 file URL 必须可由本侧 `file_url_candidates`
-    /// 无损还原原路径。测试内复制其编码器（保留集 = unreserved + `/` + `:`），
-    /// 两侧改动须互相同步（注释互指）。
+    /// 1-B 跨 crate 契约：共享 `dd_ext::file_url::path_to_file_url` 编码的
+    /// file URL 必须可由本侧 `file_url_candidates` 无损还原原路径。
     #[test]
     fn file_url_candidates_restore_percent_encoded_from_search_ext() {
-        fn encode_like_search_ext(s: &str) -> String {
-            let mut out = String::with_capacity(s.len());
-            for &b in s.as_bytes() {
-                match b {
-                    b'A'..=b'Z'
-                    | b'a'..=b'z'
-                    | b'0'..=b'9'
-                    | b'-'
-                    | b'.'
-                    | b'_'
-                    | b'~'
-                    | b'/'
-                    | b':' => out.push(b as char),
-                    _ => out.push_str(&format!("%{b:02X}")),
-                }
-            }
-            out
-        }
         // 含空格/中文/`%`/`#` 的路径：字面候选不存在 → decode 候选命中
         for p in [r"C:\my files\报告 final.txt", r"C:\a%b#c.txt"] {
-            let url = format!("file:///{}", encode_like_search_ext(&p.replace('\\', "/")));
+            let url = dd_ext::file_url::path_to_file_url(p);
             let restored = file_url_candidates(&url);
             assert!(
                 restored

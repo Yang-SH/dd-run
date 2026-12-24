@@ -42,6 +42,11 @@
           "args": ["tools/test-suite.mjs", "docs", "--check"]
         },
         {
+          "id": "arch-guard",
+          "program": "node",
+          "args": ["tools/arch-guard.mjs"]
+        },
+        {
           "id": "docscan",
           "program": "node",
           "args": ["tools/docscan.mjs"],

@@ -1,0 +1,1132 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>dd-run · UI/UX 优化效果预览（方案 v1.1）</title>
+<style>
+/* ============================================================
+   dd-run UI/UX 优化效果预览（单文件自包含）
+   所有颜色 / 字号 / 行高 / 圆角 / 尺寸 / 时长 逐项对照：
+   - crates/dd-gui/src/theme/palette.rs   （亮 / 暗 Palette）
+   - crates/dd-gui/src/theme/tokens.rs    （几何 / 排印 / 时长）
+   - crates/dd-gui/src/ui/panel.rs·row.rs·widgets.rs
+   - crates/dd-gui/src/ui/settings_view*.rs
+   面板尺寸固定 650×440（与快照夹具一致）
+   ============================================================ */
+html[data-theme="light"] {
+  --panel: #ffffff; --panel2: #fafafa; --border-strong: #d1d1d1; --border: #e0e0e0;
+  --text: #242424; --text2: #424242; --text3: #616161; --text4: #707070;
+  --stroke-accessible: #616161; --card: #fafafa; --card-hover: #f5f5f5;
+  --accent: #0f6cbd; --accent-hover: #115ea3; --accent-stroke: #0f6cbd; --accent-compound: #0078d4;
+  --accent-soft: rgba(15, 108, 189, 0.08);
+  --row-hover: #f5f5f5; --row-pressed: #e0e0e0; --row-selected: #ebebeb;
+  --control-hover: #f0f0f0; --input-fill: #f5f5f5; --chip: #f5f5f5; --danger-text: #c50f1f;
+  --page-bg: #f2f2f2; --page-text: #242424; --page-text2: #5b5b5b; --page-card: #ffffff;
+  --page-border: rgba(0, 0, 0, 0.08);
+  --page-shadow: 0 10px 30px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.04);
+  --panel-shadow: 0 14px 40px rgba(0, 0, 0, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --glow-a: rgba(15, 108, 189, 0.10); --glow-b: rgba(120, 90, 255, 0.08);
+}
+html[data-theme="dark"] {
+  --panel: #292929; --panel2: #1f1f1f; --border-strong: #666666; --border: #525252;
+  --text: #ffffff; --text2: #d6d6d6; --text3: #adadad; --text4: #999999;
+  --stroke-accessible: #adadad; --card: #333333; --card-hover: #3d3d3d;
+  --accent: #115ea3; --accent-hover: #2886de; --accent-stroke: #479ef5; --accent-compound: #2899f5;
+  --accent-soft: rgba(17, 94, 163, 0.28);
+  --row-hover: #3d3d3d; --row-pressed: #1f1f1f; --row-selected: #383838;
+  --control-hover: #3d3d3d; --input-fill: #141414; --chip: #333333; --danger-text: #ff99a4;
+  --page-bg: #1a1a1a; --page-text: #f2f2f2; --page-text2: #b8b8b8; --page-card: #252525;
+  --page-border: rgba(255, 255, 255, 0.09);
+  --page-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --panel-shadow: 0 14px 44px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --glow-a: rgba(71, 158, 245, 0.14); --glow-b: rgba(140, 110, 255, 0.10);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  color: var(--page-text);
+  background: radial-gradient(1100px 560px at 12% -8%, var(--glow-a), transparent 62%),
+              radial-gradient(900px 480px at 100% 0%, var(--glow-b), transparent 58%),
+              var(--page-bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  /* 过渡口径：FASTER 0.10s / ULTRA_FAST 0.05s / NORMAL 0.20s（tokens.rs） */
+  --t: 100ms;
+  --t-fast: 50ms;
+  --t-sel: 200ms;
+  --t-slide: 200ms;
+}
+body.no-anim { --t: 0ms; --t-fast: 0ms; --t-sel: 0ms; --t-slide: 0ms; }
+@media (prefers-reduced-motion: reduce) { body { --t: 0ms; --t-fast: 0ms; --t-sel: 0ms; --t-slide: 0ms; } }
+button { font-family: inherit; }
+:focus-visible { outline: 2px solid var(--accent-stroke); outline-offset: 1px; }
+
+/* ===================== 页面外壳 ===================== */
+.page { max-width: 1400px; margin: 0 auto; padding: 40px 24px 64px; }
+.page-head { max-width: 980px; }
+.eyebrow { font-size: 12px; letter-spacing: 0.8px; color: var(--accent-stroke); font-weight: 600; margin-bottom: 10px; }
+.page-head h1 { margin: 0 0 14px; font-size: 36px; line-height: 46px; letter-spacing: 0.6px; font-weight: 600; color: var(--page-text); }
+.page-head h1 em { font-style: normal; color: var(--accent-stroke); }
+.lede { margin: 0 0 18px; font-size: 14px; line-height: 24px; color: var(--page-text2); }
+.lede b { color: var(--page-text); font-weight: 600; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-bottom: 16px; }
+.seg { display: inline-flex; background: var(--page-card); border: 1px solid var(--page-border); border-radius: 6px; padding: 2px; gap: 2px; box-shadow: var(--page-shadow); }
+.seg button { border: 0; background: transparent; padding: 6px 12px; border-radius: 4px; font-size: 12px; line-height: 18px; color: var(--page-text2); cursor: pointer; transition: background-color var(--t) linear, color var(--t) linear; }
+.seg button:hover { background: var(--control-hover); }
+.seg button.on { background: var(--row-selected); color: var(--page-text); }
+.switch-inline { display: inline-flex; align-items: center; gap: 10px; font-size: 12px; color: var(--page-text2); background: var(--page-card); border: 1px solid var(--page-border); border-radius: 6px; padding: 5px 12px; box-shadow: var(--page-shadow); }
+.chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { font-size: 12px; line-height: 18px; padding: 4px 10px; border-radius: 999px; background: var(--page-card); border: 1px solid var(--page-border); color: var(--page-text2); }
+.chip b { color: var(--accent-stroke); font-weight: 600; margin-right: 4px; }
+
+.block { margin-top: 48px; }
+.sec-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 16px; }
+.sec-head h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: 0.8px; color: var(--page-text); }
+.sec-head p { margin: 0; font-size: 13px; line-height: 20px; color: var(--page-text2); }
+
+/* ===================== 应用面板通用 ===================== */
+.app-panel {
+  width: 650px; max-width: 100%; height: 440px;
+  background: var(--panel); color: var(--text);
+  border-radius: 8px; box-shadow: var(--panel-shadow);
+  display: flex; flex-direction: column; overflow: hidden;
+  position: relative; text-align: left;
+}
+.panel-before { --t: 0ms; --t-fast: 0ms; --t-sel: 0ms; --t-slide: 0ms; }
+.latin-semi { font-weight: 600; }
+
+/* 图标按钮：32×32 热区（齿轮 shrink 0 → 32 底；返回 shrink 2 → 28 底；清除 24 热区 / 20 底） */
+.icon-btn { width: 32px; height: 32px; border: 0; background: transparent; padding: 0; margin: 0; display: grid; place-items: center; cursor: pointer; flex: none; border-radius: 4px; color: var(--text2); transition: color var(--t) linear; }
+.icon-btn .face { display: grid; place-items: center; border-radius: 4px; background: transparent; transition: background-color var(--t) linear; }
+.icon-btn.h32 .face { width: 32px; height: 32px; }
+.icon-btn.back .face { width: 28px; height: 28px; }
+.icon-btn.clear { width: 24px; height: 24px; }
+.icon-btn.clear .face { width: 20px; height: 20px; }
+.icon-btn:hover { color: var(--text); }
+.icon-btn:hover .face { background: var(--control-hover); }
+.icon-btn:active { color: var(--text); }
+.icon-btn:active .face { background: var(--row-pressed); }
+
+/* 页脚：8+20+8=36；padding x16；左齿轮 → 16 → 动作文本 text2；右「说明 + 键帽」组间 16 / 组内 6 */
+.footer { height: 36px; flex: none; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-top: 1px solid var(--border); background: var(--panel2); }
+.ctx-label { flex: 1; min-width: 0; font-size: 12px; line-height: 16px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.keyhint { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
+.keylabel { font-size: 12px; line-height: 16px; color: var(--text2); }
+.keycap { display: inline-flex; align-items: center; height: 20px; padding: 0 5px; border-radius: 4px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--text2); font-size: 12px; line-height: 16px; }
+
+/* Toast（演示执行反馈）：底边距 44（页脚 36 + 8） */
+.toast { position: absolute; left: 50%; bottom: 44px; transform: translate(-50%, 8px); background: var(--card); color: var(--text); border: 1px solid var(--border); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22); border-radius: 6px; padding: 8px 14px; font-size: 12px; line-height: 16px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity var(--t-slide) linear, transform var(--t-slide) linear; max-width: 90%; overflow: hidden; text-overflow: ellipsis; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ===================== 1 · 主面板 ===================== */
+.panel-center { flex: 1; min-height: 0; padding: 8px 12px; display: flex; flex-direction: column; }
+.searchbar { height: 40px; flex: none; border-radius: 4px; background: var(--input-fill); display: flex; align-items: center; gap: 8px; padding: 0 12px; position: relative; }
+.searchbar input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-family: inherit; font-size: 14px; line-height: 20px; color: var(--text); padding: 0; }
+.searchbar input::placeholder { color: var(--text4); opacity: 1; }
+.searchbar input[readonly] { cursor: default; }
+.search-ico { width: 20px; height: 20px; display: grid; place-items: center; color: var(--text2); flex: none; }
+.live .searchbar::after { /* M3：悬停底边 1px border-strong，FASTER 100ms */
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--border-strong); border-radius: 0 0 4px 4px; opacity: 0; transition: opacity var(--t) linear; pointer-events: none;
+}
+.live .searchbar:hover:not(:focus-within)::after { opacity: 1; }
+.focus-line { /* 既有 F-07：聚焦底边 2px accent-stroke，ULTRA_FAST 50ms */
+  position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent-stroke); border-radius: 0 0 4px 4px; opacity: 0; pointer-events: none; transition: opacity var(--t-fast) linear;
+}
+.searchbar:focus-within .focus-line { opacity: 1; }
+.icon-btn.clear { opacity: 0; pointer-events: none; transition: opacity var(--t) linear, color var(--t) linear; }
+.icon-btn.clear.show { opacity: 1; pointer-events: auto; }
+
+.results { flex: 1; min-height: 0; overflow-y: auto; margin-top: 4px; padding: 6px 6px 8px; }
+.results::-webkit-scrollbar, .settings-content::-webkit-scrollbar { width: 8px; }
+.results::-webkit-scrollbar-thumb, .settings-content::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; border: 2px solid transparent; background-clip: content-box; }
+.section-label { margin: 12px 0 4px 10px; font-size: 12px; line-height: 16px; color: var(--text3); letter-spacing: 0.6px; font-weight: 400; }
+.section-label.latin { letter-spacing: 0; font-weight: 600; }
+.flat-gap { height: 4px; }
+
+.row { height: 40px; border-radius: 4px; padding: 8px 10px 8px 8px; gap: 12px; display: flex; align-items: center; position: relative; user-select: none; background: transparent; cursor: default; transition: background-color var(--t) linear; }
+.row:hover:not(.selected) { background: var(--row-hover); }
+.row.selected { background: var(--row-selected); }
+.row::before { /* 选中指示条：3px accent-stroke，left 0 / 上下 8 / 圆角 2 */
+  content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--accent-stroke); opacity: 0; transition: opacity var(--t) linear; pointer-events: none;
+}
+.row.selected::before { opacity: 1; }
+.live .row { cursor: pointer; }
+.icon-cell { width: 24px; height: 24px; flex: none; display: grid; place-items: center; color: var(--text2); }
+.row-title { flex: 1; min-width: 0; font-size: 14px; line-height: 20px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-title .match { color: var(--accent-stroke); }
+.row-trail { flex: none; max-width: 45%; font-size: 12px; line-height: 16px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 空态：距顶 32 / 图标 48 text3 / 标题 16/22 semibold_title / 提示 12/16 */
+.empty { padding-top: 32px; text-align: center; }
+.empty-ico { color: var(--text3); display: flex; justify-content: center; }
+.empty-title { margin-top: 10px; font-size: 16px; line-height: 22px; letter-spacing: 0.8px; font-weight: 400; color: var(--text); }
+.empty-desc { margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--text3); }
+
+.compare { display: grid; grid-template-columns: repeat(2, 650px); gap: 28px; justify-content: center; align-items: start; }
+.compare-col { min-width: 0; }
+.col-tag { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; line-height: 20px; color: var(--page-text2); margin-bottom: 10px; }
+.col-tag b { color: var(--page-text); font-weight: 600; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.dot.before { background: #9a9a9a; }
+.dot.after { background: var(--accent-stroke); box-shadow: 0 0 0 3px var(--accent-soft); }
+.notes { margin: 12px 0 0; padding: 0 0 0 18px; }
+.notes li { font-size: 12px; line-height: 20px; color: var(--page-text2); margin-bottom: 2px; }
+.notes li b { color: var(--page-text); font-weight: 600; }
+.notes code, .inline-code, .type-sub code, .side-card code { font-family: "Cascadia Mono", Consolas, "Courier New", monospace; font-size: 11px; padding: 1px 5px; border-radius: 3px; background: var(--page-card); border: 1px solid var(--page-border); color: var(--page-text2); }
+.type-sub code, .side-card code { background: var(--input-fill); border-color: transparent; }
+
+/* ===================== 2 · 设置页 ===================== */
+.settings-layout { display: grid; grid-template-columns: 650px minmax(0, 1fr); gap: 28px; align-items: start; justify-content: center; }
+.settings-main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 8px 12px; }
+.settings-top { height: 40px; flex: none; display: flex; align-items: center; }
+.settings-title { font-size: 20px; line-height: 28px; letter-spacing: 1px; font-weight: 400; color: var(--text); margin-left: 8px; }
+.ver-chip { margin-left: auto; height: 16px; padding: 0 8px; border-radius: 8px; display: inline-flex; align-items: center; font-size: 10px; line-height: 16px; font-weight: 600; color: var(--text3); background: var(--chip); }
+.settings-split { flex: 1; min-height: 0; display: flex; margin-top: 8px; padding-bottom: 12px; }
+.nav { width: 168px; flex: none; display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }
+.nav-item { position: relative; height: 40px; flex: none; display: flex; align-items: center; gap: 16px; padding: 0 12px; border: 0; border-radius: 4px; background-color: transparent; color: var(--text2); cursor: pointer; text-align: left; font-size: 14px; line-height: 20px; transition: background-color var(--t) linear, color var(--t) linear; }
+.nav-item:hover:not(.selected) { background-color: var(--control-hover); color: var(--text); }
+.nav-item:active:not(.selected) { background-color: var(--row-pressed); color: var(--text); transition: none; }
+.nav-item.selected { background-color: var(--row-selected); color: var(--text); cursor: default; }
+.nav-item::before { content: ""; position: absolute; left: 0; top: 10px; width: 4px; height: 20px; border-radius: 2px; background: var(--accent-stroke); opacity: 0; transition: opacity var(--t) linear; }
+.nav-item.selected::before { opacity: 1; }
+.nav-ico { width: 20px; height: 20px; display: grid; place-items: center; flex: none; }
+.nav-label { flex: 1; white-space: nowrap; }
+.settings-content { flex: 1; min-width: 0; margin: 4px 24px 0 24px; overflow-y: auto; }
+.card { background: var(--card); box-shadow: inset 0 0 0 1px var(--border-strong); border-radius: 4px; padding: 12px; margin-bottom: 12px; }
+.card-head { display: flex; align-items: flex-start; }
+.card-head.with-right { align-items: center; }
+.card-ico { width: 20px; height: 20px; display: grid; place-items: center; color: var(--text2); flex: none; margin-right: 12px; }
+.card-text { flex: 1; min-width: 0; }
+.card-title { font-size: 14px; line-height: 20px; color: var(--text); }
+.card-desc { margin-top: 0; font-size: 12px; line-height: 18px; color: var(--text3); } /* T2：12/18 */
+.card-head .btn { flex: none; margin-left: 16px; }
+.gap8 { height: 8px; } .gap4 { height: 4px; } .gap12 { height: 12px; }
+.indent32 { padding-left: 32px; }
+
+/* 主题单选卡：h96 / r8 / padding 10·12 / 未选 input_fill+1px border_strong / 选中 accent_soft+2px accent_stroke */
+.radio-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.radio-card { position: relative; height: 96px; border: 0; border-radius: 8px; padding: 0; background: var(--input-fill); box-shadow: inset 0 0 0 1px var(--border-strong); cursor: pointer; text-align: left; overflow: hidden; }
+.radio-card::before { content: ""; position: absolute; inset: 0; border-radius: 7px; background: var(--control-hover); opacity: 0; transition: opacity var(--t) linear; pointer-events: none; } /* F-08：未选 hover 100ms */
+.radio-card:hover::before { opacity: 1; }
+.radio-card.selected { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-stroke); }
+.radio-card.selected::before { display: none; }
+.radio-dot { position: absolute; left: 9px; top: 9px; width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--border-strong); }
+.radio-card.selected .radio-dot { box-shadow: inset 0 0 0 1.5px var(--accent-stroke); }
+.radio-card.selected .radio-dot::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--accent-stroke); }
+.radio-name { position: absolute; left: 31px; top: 11px; font-size: 14px; line-height: 20px; color: var(--text); white-space: nowrap; }
+.radio-sub { position: absolute; left: 31px; top: 31px; font-size: 12px; line-height: 16px; color: var(--text3); white-space: nowrap; }
+.thumb { position: absolute; left: 11px; right: 11px; bottom: 9px; height: 34px; border-radius: 4px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--border); }
+.th-half { position: absolute; top: 0; bottom: 0; left: 0; right: 0; }
+.thumb-system .th-half:first-child { right: auto; width: calc(50% - 2px); }
+.thumb-system .th-half:last-child { left: calc(50% + 2px); }
+.th-light { --tp-panel: #ffffff; --tp-input: #f5f5f5; --tp-border: #e0e0e0; --tp-accent: #0f6cbd; --tp-sel: #ebebeb; background: var(--tp-panel); }
+.th-dark { --tp-panel: #292929; --tp-input: #141414; --tp-border: #525252; --tp-accent: #479ef5; --tp-sel: #383838; background: var(--tp-panel); }
+.th-half i { position: absolute; display: block; border-radius: 2px; }
+.th-half .sb { left: 4px; right: 4px; top: 5px; height: 6px; background: var(--tp-input); box-shadow: inset 0 0 0 1px var(--tp-border); }
+.th-half .sel { left: 4px; top: 15px; height: 4px; width: 62%; background: var(--tp-accent); }
+.th-half .row { left: 4px; top: 22px; height: 4px; width: 45%; background: var(--tp-sel); }
+
+/* 密度 pill：h32 / r6 / 选中 2px accent_stroke + accent_soft（NORMAL 0.20s）/ 未选 input_fill + 1px border_strong */
+.pill-row { display: flex; gap: 8px; }
+.pill { position: relative; flex: 1; height: 32px; border: 0; border-radius: 6px; padding: 0; background: var(--input-fill); box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--text2); font-size: 12px; line-height: 16px; cursor: pointer; overflow: hidden; transition: background-color var(--t-sel) linear, color var(--t) linear; }
+.pill::before { content: ""; position: absolute; inset: 0; border-radius: 5px; background: var(--control-hover); opacity: 0; transition: opacity var(--t) linear; pointer-events: none; }
+.pill:hover::before { opacity: 1; }
+.pill span { position: relative; }
+.pill.selected { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-stroke); color: var(--text); }
+.pill.selected::before { display: none; }
+
+/* 控件：开关 40×20 / 复选框 16 / 下拉 32 高 r4 / 按钮 32 高 r4 min96 / 文本框 32 高 r4 */
+.switch { position: relative; width: 40px; height: 20px; border: 0; border-radius: 10px; padding: 0; flex: none; cursor: pointer; background: var(--input-fill); box-shadow: inset 0 0 0 1px var(--stroke-accessible); transition: background-color var(--t) linear, box-shadow var(--t) linear; }
+.switch:hover { background: var(--control-hover); }
+.switch .knob { position: absolute; top: 1px; left: 1px; width: 18px; height: 18px; border-radius: 50%; background: var(--stroke-accessible); transition: transform var(--t) linear, background-color var(--t) linear; }
+.switch.on { background: var(--accent-compound); box-shadow: inset 0 0 0 1px transparent; }
+.switch.on:hover { background: var(--accent-hover); }
+.switch.on .knob { transform: translateX(20px); background: #ffffff; }
+
+.checkbox { display: inline-flex; align-items: center; gap: 8px; height: 24px; border: 0; background: transparent; padding: 0; cursor: pointer; color: var(--text); font-size: 14px; line-height: 20px; }
+.checkbox .box { width: 16px; height: 16px; border-radius: 2px; box-shadow: inset 0 0 0 1px var(--stroke-accessible); display: grid; place-items: center; color: transparent; flex: none; }
+.checkbox:hover .box { box-shadow: inset 0 0 0 1px var(--accent-stroke); }
+.checkbox.checked .box { background: var(--accent-compound); box-shadow: none; color: #ffffff; }
+
+.dropdown { position: relative; height: 32px; border: 0; border-radius: 4px; background: var(--card); box-shadow: inset 0 0 0 1px var(--border-strong); display: inline-flex; align-items: center; padding: 0 36px 0 12px; font-size: 14px; line-height: 20px; color: var(--text); cursor: pointer; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+.dropdown:hover { background: var(--control-hover); }
+.dropdown:active { background: var(--row-pressed); }
+.dropdown.disabled { color: var(--text3); cursor: default; }
+.dropdown.disabled:hover { background: var(--card); }
+.dropdown .chev { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--text2); pointer-events: none; display: grid; place-items: center; }
+.dropdown.disabled .chev { color: var(--text3); }
+
+.btn { height: 32px; min-width: 96px; padding: 0 12px; border: 0; border-radius: 4px; background: var(--card); box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--text); font-size: 14px; line-height: 20px; cursor: pointer; white-space: nowrap; flex: none; transition: background-color var(--t) linear; }
+.btn:hover { background: var(--control-hover); }
+.btn:active { background: color-mix(in srgb, var(--card) 80%, #000); }
+.btn.small { height: 24px; min-width: 32px; padding: 0 8px; font-size: 12px; line-height: 16px; }
+
+.row-like { display: flex; align-items: center; min-height: 40px; }
+.row-like.min36 { min-height: 36px; }
+.row-main { flex: 1; min-width: 0; display: flex; align-items: center; white-space: nowrap; overflow: hidden; }
+.row-main.col { flex-direction: column; align-items: flex-start; white-space: normal; overflow: visible; padding-right: 16px; }
+.row-title { font-size: 14px; line-height: 20px; color: var(--text); }
+.row-sub { margin-top: 2px; font-size: 12px; line-height: 18px; color: var(--text3); }
+.row-current { font-size: 14px; line-height: 20px; color: var(--text2); margin-right: 12px; flex: none; }
+.kc-set { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.plus { font-size: 12px; color: var(--text3); }
+.row-actions { flex: none; display: flex; gap: 8px; margin-left: 8px; }
+
+.textbox { position: relative; height: 32px; border-radius: 4px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--border-strong); display: flex; align-items: center; padding: 0 12px; }
+.textbox:hover { background: var(--row-hover); }
+.textbox:focus-within { background: var(--panel); }
+.textbox input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-family: inherit; font-size: 14px; line-height: 20px; color: var(--text); padding: 0; }
+.textbox input::placeholder { color: var(--text4); opacity: 1; }
+.tb-line { position: absolute; left: 1px; right: 1px; bottom: 1px; height: 2px; border-radius: 1px; background: var(--accent-stroke); opacity: 0; pointer-events: none; }
+.textbox:focus-within .tb-line { opacity: 1; }
+
+.engine-list { display: flex; flex-direction: column; }
+.engine-row { height: 32px; display: flex; align-items: center; border-radius: 4px; padding-left: 32px; padding-right: 4px; transition: background-color var(--t) linear; }
+.engine-row:hover { background: var(--control-hover); }
+.engine-name { font-size: 14px; line-height: 20px; color: var(--text); flex: none; margin-right: 12px; }
+.engine-tpl { flex: 1; min-width: 0; font-family: "Cascadia Mono", Consolas, "Courier New", monospace; font-size: 12px; line-height: 16px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-right: 12px; }
+.line-row { display: flex; align-items: center; gap: 8px; }
+.field-label { font-size: 14px; line-height: 20px; color: var(--text2); flex: none; margin-right: 4px; }
+.err-line { font-size: 12px; line-height: 16px; color: var(--danger-text); margin-top: 4px; }
+.omitted { margin: 2px 0 4px; padding: 8px 12px; border: 1px dashed var(--border); border-radius: 4px; font-size: 12px; line-height: 18px; color: var(--text3); }
+.demo-placeholder { font-size: 12px; line-height: 20px; color: var(--text3); padding: 40px 12px; text-align: center; border: 1px dashed var(--border); border-radius: 4px; }
+.settings-hint { flex: 1; min-width: 0; font-size: 12px; line-height: 16px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.side-notes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.side-card { background: var(--page-card); border: 1px solid var(--page-border); border-radius: 10px; padding: 14px 16px; box-shadow: var(--page-shadow); min-width: 0; }
+.side-card h3 { margin: 0 0 6px; font-size: 13px; line-height: 20px; color: var(--page-text); font-weight: 600; letter-spacing: 0.3px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.side-card p { margin: 0; font-size: 12px; line-height: 20px; color: var(--page-text2); }
+.tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px; font-size: 11px; line-height: 18px; font-weight: 600; color: var(--accent-stroke); background: var(--accent-soft); letter-spacing: 0.3px; flex: none; }
+
+/* ===================== 3 · 中文排版细节 ===================== */
+.type-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.type-card { background: var(--page-card); border: 1px solid var(--page-border); border-radius: 10px; padding: 16px 18px; box-shadow: var(--page-shadow); min-width: 0; }
+.type-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.type-head h3 { margin: 0; font-size: 14px; line-height: 20px; color: var(--page-text); font-weight: 600; letter-spacing: 0.3px; }
+.type-sub { margin: 0 0 12px; font-size: 12px; line-height: 20px; color: var(--page-text2); }
+.mini-panel { background: var(--panel); color: var(--text); border-radius: 6px; box-shadow: var(--panel-shadow); padding: 8px 6px; }
+.mini-panel .row { height: 40px; }
+.mini-tag { flex: none; font-size: 11px; line-height: 18px; padding: 0 6px; border-radius: 4px; border: 1px dashed var(--border-strong); color: var(--text3); white-space: nowrap; }
+.desc-demo { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.desc-box { background: var(--panel); color: var(--text); border-radius: 6px; box-shadow: var(--panel-shadow); padding: 12px; min-width: 0; }
+.demo-label { font-size: 11px; line-height: 16px; color: var(--accent-stroke); margin-bottom: 8px; font-weight: 600; letter-spacing: 0.2px; }
+.demo-label.mt { margin-top: 12px; }
+.demo-desc { margin: 0; font-size: 12px; color: var(--text3); }
+.mini-search { height: 40px; border-radius: 4px; background: var(--input-fill); display: flex; align-items: center; gap: 8px; padding: 0 12px; }
+.mini-search .ph { font-size: 14px; line-height: 20px; color: var(--text4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-search .search-ico { color: var(--text2); }
+.title-demo { display: flex; align-items: center; gap: 14px; background: var(--panel); color: var(--text); border-radius: 6px; box-shadow: var(--panel-shadow); padding: 16px; }
+.title-demo .t { font-size: 20px; line-height: 28px; font-weight: 400; letter-spacing: 1px; color: var(--text); white-space: nowrap; }
+.title-demo .t.latin { letter-spacing: 0; font-weight: 600; }
+.title-demo .track-line { flex: 1; min-width: 0; font-size: 11px; line-height: 18px; color: var(--text3); }
+
+/* ===================== 4 · 范围 ===================== */
+.scope-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.scope-item { background: var(--page-card); border: 1px solid var(--page-border); border-radius: 10px; padding: 12px 14px; box-shadow: var(--page-shadow); }
+.scope-item .st { font-size: 13px; line-height: 20px; color: var(--page-text); font-weight: 600; margin-bottom: 4px; }
+.scope-item .sd { font-size: 12px; line-height: 20px; color: var(--page-text2); }
+
+.page-foot { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--page-border); font-size: 12px; line-height: 20px; color: var(--page-text2); }
+.page-foot code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px; }
+
+@media (max-width: 1360px) {
+  .compare { grid-template-columns: minmax(0, 650px); }
+  .settings-layout { grid-template-columns: minmax(0, 650px); }
+  .side-notes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 860px) {
+  .type-grid, .side-notes { grid-template-columns: minmax(0, 1fr); }
+  .scope-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .page-head h1 { font-size: 28px; line-height: 38px; }
+}
+@media (max-width: 560px) {
+  .page { padding: 24px 12px 48px; }
+  .desc-demo { grid-template-columns: 1fr; }
+  .scope-grid { grid-template-columns: 1fr; }
+  .app-panel { height: auto; min-height: 440px; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="page-head">
+    <div class="eyebrow">DD-RUN · UI/UX 打磨方案 v1.1 · 效果预览</div>
+    <h1>把「简洁清爽」落到<em>每一帧</em></h1>
+    <p class="lede">这是方案 9 个改动项的<b>可交互效果演示</b>——面板按真实 650×440 尺寸与真实 token 还原，颜色、字号、行高、圆角、间距与过渡时长逐项对照 dd-run 源码。左边是现状，右边是优化后：<b>把鼠标移到齿轮、页脚、设置页左栏和按钮上</b>，<b>在搜索框里打字</b>，<b>点点主题卡片与各个下拉</b>。</p>
+    <div class="controls">
+      <div class="seg" id="themeSeg" role="group" aria-label="主题">
+        <button type="button" data-opt="system" class="on">跟随系统</button>
+        <button type="button" data-opt="light">亮色</button>
+        <button type="button" data-opt="dark">暗色</button>
+      </div>
+      <label class="switch-inline">
+        <span>界面动效</span>
+        <button type="button" class="switch on" id="animSwitch" role="switch" aria-checked="true" aria-label="界面动效"><span class="knob"></span></button>
+      </label>
+      <span class="chip"><b>时长</b>hover / 选中 100ms · 聚焦下划线 50ms · 密度 pill 选中 200ms · 浮层入场 200ms</span>
+    </div>
+    <div class="chip-row">
+      <span class="chip"><b>U1</b>分组态去重复徽标</span>
+      <span class="chip"><b>U2</b>「Shell」→「终端」</span>
+      <span class="chip"><b>T1</b>拉丁行名统一 600</span>
+      <span class="chip"><b>M1 / M2</b>行与按钮 100ms 过渡</span>
+      <span class="chip"><b>M3</b>悬停底边 + 清除按钮</span>
+      <span class="chip"><b>T2</b>描述行高 12/18</span>
+      <span class="chip"><b>T3</b>新占位文案</span>
+      <span class="chip"><b>T4</b>标题字距收口</span>
+    </div>
+  </header>
+
+  <!-- ===================== 1 · 主面板对比 ===================== -->
+  <section class="block" aria-labelledby="h-panel">
+    <div class="sec-head">
+      <h2 id="h-panel">1 · 主面板：优化前 / 优化后（650×440）</h2>
+      <p>空查询首屏 + 分组结果；右侧面板是活的：点行、打字、↑↓、清除都能操作。</p>
+    </div>
+    <div class="compare">
+      <div class="compare-col">
+        <div class="col-tag"><span class="dot before"></span><b>优化前 · 现状</b>（行 / 图标按钮 0ms 硬切）</div>
+        <div class="app-panel panel-before" aria-label="优化前面板">
+          <div class="panel-center">
+            <div class="searchbar">
+              <span class="search-ico" id="beforeSearchIco"></span>
+              <input type="text" readonly placeholder="搜索命令…（Ctrl+F 搜文件）" aria-label="优化前搜索框">
+            </div>
+            <div class="results" id="beforeList"></div>
+          </div>
+          <div class="footer">
+            <button type="button" class="icon-btn h32" title="设置（Ctrl+,）" aria-label="设置（Ctrl+,）"><span class="face" id="beforeGear"></span></button>
+            <span class="ctx-label">运行命令</span>
+            <span class="keyhint"><span class="keylabel">执行</span><span class="keycap">Enter</span></span>
+            <span class="keyhint"><span class="keylabel">返回·隐藏</span><span class="keycap">Esc</span></span>
+          </div>
+        </div>
+        <ul class="notes">
+          <li><b>U2</b> 首屏分组头出现英文 <code>Shell</code>，其余分组（计算 / 网络搜索 / 窗口）都是中文。</li>
+          <li><b>U1</b> 行右侧的「命令 / 网页」与组标题语义重复，每行多一处灰字噪声；窗口行右列是进程名（本就有信息量，保留）。</li>
+          <li><b>T1</b> 拉丁行名 <code>Calculator</code>、<code>note.txt - Notepad</code> 空查询是 400，输入后（高亮分支）才跳到 600。</li>
+          <li><b>M1 / M2</b> 行 hover、选中块、指示条、齿轮 hover 全部 0ms 硬切（本栏刻意保留 0ms 供对比）。</li>
+          <li><b>M3</b> 搜索框未聚焦时无任何 hover 反馈，有文字也没有清除按钮；<b>T3</b> 占位里「…（」两标点相邻。</li>
+        </ul>
+      </div>
+
+      <div class="compare-col">
+        <div class="col-tag"><span class="dot after"></span><b>优化后 · 可交互</b>（输入 <span class="inline-code">cal</span> / <span class="inline-code">搜</span> / <span class="inline-code">note</span> 试试）</div>
+        <div class="app-panel live" aria-label="优化后面板">
+          <div class="panel-center">
+            <div class="searchbar">
+              <span class="search-ico" id="afterSearchIco"></span>
+              <input type="text" id="afterInput" autocomplete="off" spellcheck="false" placeholder="搜索命令，或按 Ctrl+F 搜文件" aria-label="搜索命令，或按 Ctrl+F 搜文件">
+              <button type="button" class="icon-btn clear" id="clearBtn" title="清除搜索内容" aria-label="清除搜索内容"><span class="face" id="clearIco"></span></button>
+              <span class="focus-line"></span>
+            </div>
+            <div class="results" id="afterList" role="listbox" aria-label="搜索结果"></div>
+          </div>
+          <div class="footer">
+            <button type="button" class="icon-btn h32" title="设置（Ctrl+,）" aria-label="设置（Ctrl+,）"><span class="face" id="afterGear"></span></button>
+            <span class="ctx-label" id="afterCtx">运行命令</span>
+            <span class="keyhint"><span class="keylabel">执行</span><span class="keycap">Enter</span></span>
+            <span class="keyhint"><span class="keylabel">返回·隐藏</span><span class="keycap">Esc</span></span>
+          </div>
+          <div class="toast" id="toast" role="status" aria-live="polite"></div>
+        </div>
+        <ul class="notes">
+          <li><b>U2 / U1</b> 分组头「终端 / 计算 / 网络搜索 / 窗口」；分组态不再显示类别徽标，窗口行仍保留进程名 <code>notepad.exe</code> / <code>explorer.exe</code>。</li>
+          <li><b>T1</b> 拉丁行名统一 600（中文行名仍 400，不变粗）；输入命中时回到扁平列表并恢复右侧类别徽标（窗口行在任何状态下都显示进程名）。</li>
+          <li><b>M1</b> 点行 / ↑↓ 切换选中：底色与左侧 3px 指示条 100ms 淡入淡出；鼠标扫过 100ms 过渡；过滤后新出现的行首帧直出终态（egui 新 id 首次调用直接返回目标值）。</li>
+          <li><b>M3</b> 搜索框悬停出现 1px <code>border_strong</code> 底边（100ms）；输入后右侧出现 24×24 清除按钮，点一下清空并保持焦点（busy 时让位给 16px spinner）。</li>
+          <li><b>动效开关</b>：右上角关掉「界面动效」，所有过渡直出终态（等价 <code>ui_animations=false</code>）。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== 2 · 设置页演示 ===================== -->
+  <section class="block" aria-labelledby="h-settings">
+    <div class="sec-head">
+      <h2 id="h-settings">2 · 设置页：中文排版与过渡（650×440）</h2>
+      <p>四栏都可切；点主题卡片真的切亮暗，下拉可以点着循环，控件都是活的。</p>
+    </div>
+    <div class="settings-layout">
+      <div class="app-panel live settings-panel" aria-label="设置页演示">
+        <div class="settings-main">
+          <div class="settings-top">
+            <button type="button" class="icon-btn back" id="backBtn" title="返回（Esc）" aria-label="返回（Esc）"><span class="face" id="backIco"></span></button>
+            <span class="settings-title">设置</span>
+            <span class="ver-chip">v0.4.5</span>
+          </div>
+          <div class="settings-split">
+            <div class="nav" id="settingsNav" role="tablist" aria-label="设置栏目"></div>
+            <div class="settings-content" id="settingsContent"></div>
+          </div>
+        </div>
+        <div class="footer settings-footer">
+          <span class="settings-hint">设置修改自动保存；搜索引擎更改返回首屏后生效</span>
+          <span class="keyhint"><span class="keylabel">返回</span><span class="keycap">Esc</span></span>
+        </div>
+        <div class="toast" id="settingsToast" role="status" aria-live="polite"></div>
+      </div>
+      <div class="side-notes">
+        <div class="side-card">
+          <h3><span class="tag">T2</span>中文段落行高 12/16 → 12/18</h3>
+          <p>设置卡说明段落使用新常量 <code>DESC_LINE_H = 18.0</code>（12/18，1.5× 行高；对 Fluent 行高 ramp 12/16 的唯一有意偏离）。只替换可换行的说明段落；滑块百分比、键帽、「+」、等宽路径、单行错误行保持 16 不动。</p>
+        </div>
+        <div class="side-card">
+          <h3><span class="tag">M2</span>图标按钮与导航选中 100ms 过渡</h3>
+          <p>左栏未选项 hover 现状已有 100ms 过渡（F-08）；本项补上<b>选中填充</b> <code>row_selected</code> 与 <b>4×20 指示条</b>随 <code>st</code> 淡入淡出。齿轮 / 返回 / 清除按钮的 hover 底与 glyph 提亮同样走 <code>FASTER</code>；按下态仍直出。</p>
+        </div>
+        <div class="side-card">
+          <h3><span class="tag">M3</span>清除按钮（共用 <code>draw_icon_button</code>）</h3>
+          <p>复用 24×24 热区 + <code>\u{E711}</code> 字形（与 Toast 关闭同码位，字体覆盖已有先例）；点击后 <code>query.clear()</code> 并显式回焦输入框。嵌套页过滤词同样适用。</p>
+        </div>
+        <div class="side-card">
+          <h3><span class="tag">T4</span>标题字距常量化 + 演示口径</h3>
+          <p>「设置」页标题 20/28 + 0.05em 字距（仅 CJK，拉丁标题 0 tracking），两处手写统一为 <code>title_tracking(size)</code>，无视觉变化。演示按源码几何还原：导航项 40 高 / 间距 4 / 4×20 指示条，卡片 1px <code>border_strong</code> + 圆角 4 + 间距 12，单选卡 96 高 / 圆角 8 / 选中 2px 边，下拉 / 按钮 / 文本框 32 高。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== 3 · 中文排版细节 ===================== -->
+  <section class="block" aria-labelledby="h-type">
+    <div class="sec-head">
+      <h2 id="h-type">3 · 中文排版细节（T1 / T2 / T3 / T4）</h2>
+      <p>把字号、字重、行高、标点的差异放大来看。</p>
+    </div>
+    <div class="type-grid">
+      <div class="type-card">
+        <div class="type-head"><span class="tag">T1</span><h3>拉丁行名统一 semibold 族</h3></div>
+        <p class="type-sub">空查询（无高亮）分支此前走默认 proportional 400，输入后却走 600——同一行字重随输入状态跳变。现在两分支都走 <code>theme::semibold</code>；小字号 CJK 仍回落 regular。</p>
+        <div class="mini-panel">
+          <div class="row"><span class="icon-cell" data-ico="calc"></span><span class="row-title">Calculator</span><span class="mini-tag">优化前 · 400</span></div>
+          <div class="row selected"><span class="icon-cell" data-ico="calc"></span><span class="row-title"><span class="latin-semi">Calculator</span></span><span class="mini-tag">优化后 · 600</span></div>
+          <div class="row"><span class="icon-cell" data-ico="terminal"></span><span class="row-title">打开终端</span><span class="mini-tag">中文始终 400</span></div>
+        </div>
+      </div>
+
+      <div class="type-card">
+        <div class="type-head"><span class="tag">T2</span><h3>多行中文描述行高 16 → 18</h3></div>
+        <p class="type-sub">同样是「语言」卡的说明文字，1.5× 行高让两行中文有段落感；每条描述盒高 +2px，卡片高度自适应。</p>
+        <div class="desc-demo">
+          <div class="desc-box">
+            <div class="demo-label">优化前 · 12/16</div>
+            <p class="demo-desc" style="line-height:16px">界面与内置扩展的显示语言；「跟随系统」按 Windows UI 语言自动选择，切换即时生效</p>
+          </div>
+          <div class="desc-box">
+            <div class="demo-label">优化后 · 12/18</div>
+            <p class="demo-desc" style="line-height:18px">界面与内置扩展的显示语言；「跟随系统」按 Windows UI 语言自动选择，切换即时生效</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="type-card">
+        <div class="type-head"><span class="tag">T3</span><h3>占位文案与标点规范化</h3></div>
+        <p class="type-sub">消除「…（」相邻标点，改成一句可读的完整提示；同时新增文案守卫单测（中英相邻 / ASCII 省略号 / 双空格 / 括号成对）。</p>
+        <div class="demo-label">优化前</div>
+        <div class="mini-search"><span class="search-ico" data-ico="search"></span><span class="ph">搜索命令…（Ctrl+F 搜文件）</span></div>
+        <div class="demo-label mt">优化后</div>
+        <div class="mini-search"><span class="search-ico" data-ico="search"></span><span class="ph">搜索命令，或按 Ctrl+F 搜文件</span></div>
+        <p class="type-sub" style="margin:12px 0 0">英文列同步：<code>Search commands, or press Ctrl+F for files</code>。</p>
+      </div>
+
+      <div class="type-card">
+        <div class="type-head"><span class="tag">T4 · 无视觉变化</span><h3>标题 CJK 字距 0.05em 收口</h3></div>
+        <p class="type-sub">20px 页标题的 0.05em（1px）字距只对 CJK 生效；与 <code>semibold_title</code> 里的 <code>size * 0.05</code> 合并为 <code>theme::title_tracking(size)</code>。列表行名不加字距。</p>
+        <div class="title-demo">
+          <span class="t">设置</span>
+          <span class="track-line">字号 20px · 行高 28px · 字距 1px（0.05em）<br>字重 400（低于 21pt 的 CJK 走 regular）</span>
+        </div>
+        <div class="title-demo" style="margin-top:10px">
+          <span class="t latin">Settings</span>
+          <span class="track-line">拉丁标题：600 · 0 tracking（对比参照）</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== 4 · 范围 ===================== -->
+  <section class="block" aria-labelledby="h-scope">
+    <div class="sec-head">
+      <h2 id="h-scope">4 · 本轮不做（已评估）</h2>
+      <p>保证「最小改动、无冲突」——以下能力登记为不做，不在本轮引入。</p>
+    </div>
+    <div class="scope-grid">
+      <div class="scope-item"><div class="st">预览面板（Wox Ctrl+P / Flow F1）</div><div class="sd">涉及分栏布局、预览渲染与协议扩展，超出 UI 打磨范围。</div></div>
+      <div class="scope-item"><div class="st">行内快捷键徽标（Alt+1…N）</div><div class="sd">与右列路径 / 进程名争抢宽度；<code>Ctrl+1..9</code> 经 <code>?</code> 速查页可发现。</div></div>
+      <div class="scope-item"><div class="st">主题编辑器 / 主题市场</div><div class="sd">现有 token 主题 + 材质 + 背景图 + 密度 + 透明度已参数化，不新增设置项。</div></div>
+      <div class="scope-item"><div class="st">超级面板 / 选中文本取词</div><div class="sd">新能力，不属本轮。</div></div>
+      <div class="scope-item"><div class="st">窗口 OS 级出入场动画</div><div class="sd">受 cloak / 材质 / DWM 限制，收益低、风险高。</div></div>
+      <div class="scope-item"><div class="st">图标底板容器 · 自建避头尾</div><div class="sd">前者留待样张评估；epaint 已内置行首禁则 <code>is_cjk_break_allowed</code>。</div></div>
+    </div>
+  </section>
+
+  <footer class="page-foot">
+    本页是方案 v1.1 的效果演示（非真实应用截图，面板内条目为示例数据）。色值、字号 ramp、圆角、控件几何与动效时长对应
+    <code>crates/dd-gui/src/theme/palette.rs</code>、<code>tokens.rs</code> 与 <code>ui/</code> 绘制层；
+    过渡口径与 <code>theme::anim_bool</code> 一致：动效关闭时直出终态。
+  </footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ===================== 图标（内联 SVG） ===================== */
+  var ICONS = {
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+    terminal: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M7 9.5l3.2 2.5L7 14.5M12.5 15h4.5"/>',
+    calc: '<rect x="5" y="3.5" width="14" height="17" rx="2"/><rect x="8" y="7" width="8" height="3" rx="0.8"/><path d="M8.5 13h.01M12 13h.01M15.5 13h.01M8.5 16.5h.01M12 16.5h.01M15.5 16.5h.01" stroke-width="2.2"/>',
+    globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.6 3.8 5.5 3.8 8.5s-1.2 5.9-3.8 8.5c-2.6-2.6-3.8-5.5-3.8-8.5S9.4 6.1 12 3.5z"/>',
+    window: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 9.5h16"/>',
+    gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+    back: '<path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    palette: '<path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 2-.8 2-1.8 0-.6-.3-1-.3-1.5 0-1 .8-1.7 1.8-1.7h1.4c2 0 3.6-1.6 3.6-3.6 0-4.6-3.8-8.4-8.5-8.4z"/><circle cx="7.8" cy="11.5" r="1" fill="currentColor" stroke="none"/><circle cx="10.5" cy="7.8" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="8.2" r="1" fill="currentColor" stroke="none"/>',
+    sliders: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+    puzzle: '<path d="M9.5 4.5h5v2.2a1.8 1.8 0 1 0 3.6 0V4.5H20v5h-2.2a1.8 1.8 0 1 0 0 3.6H20v5.4h-5.4v-2.2a1.8 1.8 0 1 0-3.6 0v2.2H5.5v-5.4h2.2a1.8 1.8 0 1 0 0-3.6H5.5V4.5h4z"/>',
+    list: '<path d="M8 6.5h12M8 12h12M8 17.5h12"/><circle cx="4.5" cy="6.5" r="1" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4.5" cy="17.5" r="1" fill="currentColor" stroke="none"/>',
+    bolt: '<path d="M13 3L5 13.5h5.5L10 21l8-10.5h-5.5L13 3z"/>',
+    reset: '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4.5V9h4.5"/>',
+    power: '<path d="M12 3.5v8"/><path d="M7.2 6.4a7.5 7.5 0 1 0 9.6 0"/>',
+    keyboard: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M10.5 10h.01M14 10h.01M17.5 10h.01M8 14h8"/>',
+    chev: '<path d="M6 9l6 6 6-6"/>',
+    check: '<path d="M3.2 8.3l3 2.9l5.3-6.4"/>'
+  };
+  function svg(name, size) {
+    var s = size || 18;
+    return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + ICONS[name] + "</svg>";
+  }
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c];
+    });
+  }
+  /* semibold 族：拉丁 600 / CJK 400（theme::semibold < 21pt 的分族口径） */
+  function semiHtml(text) {
+    var parts = String(text).split(/([A-Za-z0-9][A-Za-z0-9 .+_\-]*)/g);
+    var out = "";
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (!p) continue;
+      out += /^[A-Za-z0-9]/.test(p) ? '<span class="latin-semi">' + esc(p) + "</span>" : esc(p);
+    }
+    return out;
+  }
+
+  /* ===================== 主面板数据（示例条目，行为按当前代码） ===================== */
+  var ITEMS = [
+    { id: "term", title: "打开终端", section: "终端", beforeSection: "Shell", cat: "命令", action: "运行命令", icon: "terminal" },
+    { id: "calc", title: "Calculator", section: "计算", beforeSection: "计算", cat: "命令", action: "计算", icon: "calc" },
+    { id: "web", title: "使用 Google 搜索", section: "网络搜索", beforeSection: "网络搜索", cat: "网页", action: "打开网页", icon: "globe" },
+    { id: "win1", title: "note.txt - Notepad", section: "窗口", beforeSection: "窗口", cat: "窗口", trail: "notepad.exe", keepTrail: true, action: "执行", icon: "window" },
+    { id: "win2", title: "Projects - File Explorer", section: "窗口", beforeSection: "窗口", cat: "窗口", trail: "explorer.exe", keepTrail: true, action: "执行", icon: "window" }
+  ];
+
+  /* 标题渲染：T1（拉丁 600 / CJK 400）+ 命中高亮（accent_stroke） */
+  function hlToken(tok, q) {
+    if (!q) return esc(tok);
+    var lower = tok.toLowerCase(), lq = q.toLowerCase(), out = "", i = 0;
+    while (true) {
+      var idx = lower.indexOf(lq, i);
+      if (idx < 0) { out += esc(tok.slice(i)); break; }
+      out += esc(tok.slice(i, idx)) + '<span class="match">' + esc(tok.slice(idx, idx + q.length)) + "</span>";
+      i = idx + q.length;
+    }
+    return out;
+  }
+  function titleHtml(title, q, semi) {
+    var parts = title.split(/([A-Za-z0-9][A-Za-z0-9 .+_\-]*)/g);
+    var html = "";
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (!p) continue;
+      var isLatin = /^[A-Za-z0-9]/.test(p);
+      var body = hlToken(p, q);
+      html += (isLatin && semi) ? '<span class="latin-semi">' + body + "</span>" : body;
+    }
+    return html;
+  }
+  function rowHtml(it, opt) {
+    var trail = opt.trail ? '<span class="row-trail">' + esc(opt.trail) + "</span>" : "";
+    return '<div class="row' + (opt.selected ? " selected" : "") + '" data-id="' + it.id + '" role="option" aria-selected="' + (opt.selected ? "true" : "false") + '">' +
+      '<span class="icon-cell">' + svg(it.icon, 20) + "</span>" +
+      '<span class="row-title">' + titleHtml(it.title, opt.q || "", opt.semi) + "</span>" + trail + "</div>";
+  }
+
+  function renderBefore() {
+    var html = "", cur = null, first = true;
+    ITEMS.forEach(function (it) {
+      if (it.beforeSection !== cur) {
+        cur = it.beforeSection;
+        var latin = /^[\x00-\x7F]+$/.test(cur);
+        html += '<div class="section-label' + (latin ? " latin" : "") + '">' + esc(cur) + "</div>";
+      }
+      html += rowHtml(it, { selected: first, semi: false, trail: it.keepTrail ? it.trail : it.cat, q: "" });
+      first = false;
+    });
+    $("#beforeList").innerHTML = html;
+  }
+
+  var after = { query: "", selectedId: "term" };
+  var toastTimer = null;
+  function showToast(msg) {
+    var t = $("#toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove("show"); }, 1500);
+  }
+  function visibleAfter() {
+    var q = after.query.trim().toLowerCase();
+    if (!q) return ITEMS.slice();
+    return ITEMS.filter(function (it) {
+      return (it.title + " " + it.section + " " + it.beforeSection + " " + it.cat).toLowerCase().indexOf(q) >= 0;
+    });
+  }
+  function updateAfterCtx() {
+    var sel = null;
+    for (var i = 0; i < ITEMS.length; i++) if (ITEMS[i].id === after.selectedId) sel = ITEMS[i];
+    $("#afterCtx").textContent = sel ? sel.action : "";
+  }
+  function renderAfter() {
+    var list = visibleAfter();
+    var q = after.query.trim();
+    var grouped = q === "";
+    var exists = list.some(function (it) { return it.id === after.selectedId; });
+    if (list.length && !exists) after.selectedId = list[0].id;
+    if (!list.length) after.selectedId = null;
+    var html = "";
+    if (!list.length) {
+      html = '<div class="empty"><div class="empty-ico">' + svg("search", 48) + '</div><div class="empty-title">未找到匹配的命令</div><div class="empty-desc">试试其他关键词。</div></div>';
+    } else if (grouped) {
+      var cur = null;
+      list.forEach(function (it) {
+        if (it.section !== cur) {
+          cur = it.section;
+          var latin = /^[\x00-\x7F]+$/.test(cur);
+          html += '<div class="section-label' + (latin ? " latin" : "") + '">' + esc(cur) + "</div>";
+        }
+        html += rowHtml(it, { selected: it.id === after.selectedId, semi: true, trail: it.keepTrail ? it.trail : null, q: "" });
+      });
+    } else {
+      html += '<div class="flat-gap"></div>';
+      list.forEach(function (it) {
+        html += rowHtml(it, { selected: it.id === after.selectedId, semi: true, trail: it.trail || it.cat, q: q });
+      });
+    }
+    $("#afterList").innerHTML = html;
+    $("#clearBtn").classList.toggle("show", after.query.length > 0);
+    updateAfterCtx();
+  }
+  function setSelected(id) {
+    if (after.selectedId === id) return;
+    after.selectedId = id;
+    $all("#afterList .row").forEach(function (el) {
+      var on = el.getAttribute("data-id") === id;
+      el.classList.toggle("selected", on);
+      el.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    updateAfterCtx();
+  }
+  function initMainPanel() {
+    $("#beforeSearchIco").innerHTML = svg("search", 20);
+    $("#afterSearchIco").innerHTML = svg("search", 20);
+    $("#beforeGear").innerHTML = svg("gear", 20);
+    $("#afterGear").innerHTML = svg("gear", 20);
+    $("#clearIco").innerHTML = svg("x", 16);
+    renderBefore();
+    renderAfter();
+
+    var input = $("#afterInput");
+    input.addEventListener("input", function () {
+      after.query = input.value;
+      renderAfter();
+    });
+    input.addEventListener("keydown", function (e) {
+      var rows = $all("#afterList .row");
+      if (!rows.length) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        var idx = -1;
+        for (var i = 0; i < rows.length; i++) if (rows[i].getAttribute("data-id") === after.selectedId) idx = i;
+        idx = e.key === "ArrowDown" ? Math.min(rows.length - 1, idx + 1) : Math.max(0, idx - 1);
+        if (idx >= 0) {
+          setSelected(rows[idx].getAttribute("data-id"));
+          rows[idx].scrollIntoView({ block: "nearest" });
+        }
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        var sel = ITEMS.filter(function (it) { return it.id === after.selectedId; })[0];
+        if (sel) showToast("执行：" + sel.title + "（演示）");
+      } else if (e.key === "Escape") {
+        input.blur();
+      }
+    });
+    $("#afterList").addEventListener("click", function (e) {
+      var row = e.target.closest ? e.target.closest(".row") : null;
+      if (!row) return;
+      var id = row.getAttribute("data-id");
+      setSelected(id);
+      var sel = ITEMS.filter(function (it) { return it.id === id; })[0];
+      if (sel) showToast("执行：" + sel.title + "（演示）");
+    });
+    $("#clearBtn").addEventListener("click", function () {
+      input.value = "";
+      after.query = "";
+      renderAfter();
+      input.focus();
+    });
+  }
+
+  /* ===================== 主题 / 动效（全局） ===================== */
+  var prefs = { theme: "system", anim: true, nav: "appearance", density: "standard" };
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : { matches: false };
+  function resolvedTheme() { return prefs.theme === "system" ? (mq.matches ? "dark" : "light") : prefs.theme; }
+  function applyTheme() {
+    document.documentElement.setAttribute("data-theme", resolvedTheme());
+    $all("#themeSeg button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-opt") === prefs.theme); });
+    $all(".radio-card[data-theme-opt]").forEach(function (c) {
+      var on = c.getAttribute("data-theme-opt") === prefs.theme;
+      c.classList.toggle("selected", on);
+      c.setAttribute("aria-checked", on ? "true" : "false");
+    });
+  }
+
+  /* ===================== 设置页：真实文案 / 默认值（text.rs / settings.rs） ===================== */
+  var NAVS = [
+    { id: "appearance", label: "外观", icon: "palette" },
+    { id: "general", label: "常规", icon: "sliders" },
+    { id: "search", label: "搜索", icon: "search" },
+    { id: "extensions", label: "扩展", icon: "puzzle" }
+  ];
+  var LANG_LABELS = ["跟随系统", "简体中文", "English"];
+  var ESC_LABELS = ["返回上一级（默认）", "先清除搜索内容，然后返回", "始终隐藏面板"];
+  var PRESETS = [
+    { name: "Google", template: "https://www.google.com/search?q={q}" },
+    { name: "Bing", template: "https://www.bing.com/search?q={q}" },
+    { name: "Baidu", template: "https://www.baidu.com/s?wd={q}" },
+    { name: "DuckDuckGo", template: "https://duckduckgo.com/?q={q}" },
+    { name: "GitHub", template: "https://github.com/search?q={q}" }
+  ];
+  /* 默认值对齐 Settings::default()：主题跟随系统、密度标准、界面动效开、
+     单击激活开、退格返回关、开机自启关、语言跟随系统、Esc 返回上一级、预热 8、仅启用 Google */
+  var st = {
+    openviewAll: false, autostart: false, langIdx: 0, warm: 8,
+    escIdx: 0, backspace: false, clickAct: true,
+    engines: [{ name: "Google", template: "https://www.google.com/search?q={q}" }],
+    pickIdx: -1, engineUrl: "", engineErr: null,
+    resetArmed: false, resetTimer: null
+  };
+
+  var sToastTimer = null;
+  function showSToast(msg) {
+    var t = $("#settingsToast");
+    t.textContent = msg;
+    t.classList.add("show");
+    if (sToastTimer) clearTimeout(sToastTimer);
+    sToastTimer = setTimeout(function () { t.classList.remove("show"); }, 1500);
+  }
+
+  function cardHead(icon, title, desc, rightHtml, cls) {
+    return '<div class="card-head' + (cls ? " " + cls : "") + '"><span class="card-ico">' + svg(icon, 20) + '</span>' +
+      '<div class="card-text"><div class="card-title">' + semiHtml(title) + '</div><div class="card-desc">' + esc(desc) + "</div></div>" +
+      (rightHtml || "") + "</div>";
+  }
+  function switchHtml(key, on, label) {
+    return '<button type="button" class="switch' + (on ? " on" : "") + '" data-toggle="' + key + '" role="switch" aria-checked="' + (on ? "true" : "false") + '" aria-label="' + esc(label) + '"><span class="knob"></span></button>';
+  }
+  function dropdownHtml(type, label, width, disabled, title) {
+    return '<button type="button" class="dropdown' + (disabled ? " disabled" : "") + '" data-dd="' + type + '" style="width:' + width + 'px" aria-haspopup="listbox" aria-label="' + esc(title || label) + '"' + (disabled ? ' aria-disabled="true"' : "") + '><span>' + esc(label) + '</span><span class="chev">' + svg("chev", 16) + "</span></button>";
+  }
+  function radioCard(val, name, sub) {
+    var on = prefs.theme === val;
+    var firstHalf = val === "dark" ? "th-dark" : "th-light";
+    var strips = '<i class="sb"></i><i class="sel"></i><i class="row"></i>';
+    return '<button type="button" class="radio-card' + (on ? " selected" : "") + '" data-theme-opt="' + val + '" role="radio" aria-checked="' + (on ? "true" : "false") + '">' +
+      '<span class="radio-dot"></span><span class="radio-name">' + esc(name) + '</span><span class="radio-sub">' + esc(sub) + "</span>" +
+      '<span class="thumb thumb-' + val + '"><span class="th-half ' + firstHalf + '">' + strips + "</span>" +
+      (val === "system" ? '<span class="th-half th-dark">' + strips + "</span>" : "") + "</span></button>";
+  }
+  function pill(group, val, label) {
+    var on = prefs[group] === val;
+    return '<button type="button" class="pill' + (on ? " selected" : "") + '" data-group="' + group + '" data-val="' + val + '" role="radio" aria-checked="' + (on ? "true" : "false") + '"><span>' + esc(label) + "</span></button>";
+  }
+
+  /* ---------- 外观 ---------- */
+  function appearanceHtml() {
+    var html = "";
+    html += '<div class="card">' + cardHead("palette", "主题外观", "选择亮暗主题；「跟随系统」随 Windows 主题实时切换") +
+      '<div class="gap8"></div><div class="radio-row" role="radiogroup" aria-label="主题">' +
+      radioCard("system", "跟随系统", "System") + radioCard("light", "亮色", "Light") + radioCard("dark", "暗色", "Dark") + "</div></div>";
+    html += '<div class="card">' + cardHead("list", "列表密度", "行高与图标、字号一档联动；面板默认高度在下次唤起时生效") +
+      '<div class="gap8"></div><div class="pill-row" role="radiogroup" aria-label="列表密度">' +
+      pill("density", "compact", "紧凑") + pill("density", "standard", "标准") + pill("density", "relaxed", "宽松") + "</div></div>";
+    html += '<div class="card">' + cardHead("reset", "恢复默认外观", "将主题、材质、浓淡、圆角、边框与密度恢复为默认值（不含热键、语言与扩展）",
+      '<button type="button" class="btn" id="resetBtn">' + (st.resetArmed ? "确认重置" : "恢复默认") + "</button>", "with-right") + "</div>";
+    html += '<div class="omitted">演示省略本栏的「窗口材质与边框」「背景图」卡片</div>';
+    return html;
+  }
+
+  /* ---------- 常规 ---------- */
+  function generalHtml() {
+    var html = "";
+    html += '<div class="card">' + cardHead("sliders", "打开面板时显示", "「默认功能」只显示计算、网页搜索等入口；输入查询时应用仍会参与匹配") +
+      '<div class="gap8"></div><div class="indent32"><button type="button" class="checkbox' + (st.openviewAll ? " checked" : "") + '" data-toggle="openviewAll" role="checkbox" aria-checked="' + (st.openviewAll ? "true" : "false") + '">' +
+      '<span class="box">' + svg("check", 12) + "</span><span>显示所有应用</span></button></div></div>";
+    html += '<div class="card">' + cardHead("bolt", "全局热键", "自定义唤起/隐藏面板的组合键") +
+      '<div class="gap4"></div><div class="indent32 row-like min36"><div class="row-main"><span class="row-current">当前组合</span>' +
+      '<span class="kc-set"><span class="keycap">Alt</span><span class="plus">+</span><span class="keycap">Space</span></span></div>' +
+      '<div class="row-actions"><button type="button" class="btn" data-demo="hotkey-reset">恢复默认</button><button type="button" class="btn" data-demo="hotkey-change">更改</button></div></div></div>';
+    html += '<div class="card">' + cardHead("power", "开机自启", "登录 Windows 后自动后台运行（当前用户注册表）", switchHtml("autostart", st.autostart, "开机自启"), "with-right") + "</div>";
+    html += '<div class="card">' + cardHead("globe", "语言 Language", "界面与内置扩展的显示语言；「跟随系统」按 Windows UI 语言自动选择，切换即时生效",
+      dropdownHtml("lang", LANG_LABELS[st.langIdx], 180, false, "语言 Language"), "with-right") + "</div>";
+    html += '<div class="card">' + cardHead("bolt", "预热容量", "扩展进程保活池容量（1–16）：超出后最久未用的扩展被关闭释放，再次使用时重新拉起；默认 8",
+      dropdownHtml("warm", String(st.warm), 180, false, "预热容量"), "with-right") + "</div>";
+    html += '<div class="card">' + cardHead("keyboard", "按键与交互", "Esc、退格、单击与动效的行为，即时生效并保存") +
+      '<div class="gap12"></div><div class="row-like"><div class="row-main col"><div class="row-title">' + semiHtml("Esc 键行为") + '</div><div class="row-sub">选择 Esc 键的行为</div></div>' +
+      dropdownHtml("esc", ESC_LABELS[st.escIdx], 180, false, "Esc 键行为") + "</div>" +
+      '<div class="gap12"></div><div class="row-like"><div class="row-main col"><div class="row-title">退格键返回</div><div class="row-sub">搜索框为空时按 Backspace 返回上一级</div></div>' + switchHtml("backspace", st.backspace, "退格键返回") + "</div>" +
+      '<div class="gap12"></div><div class="row-like"><div class="row-main col"><div class="row-title">单击激活</div><div class="row-sub">关闭后：单击仅选中，双击才执行</div></div>' + switchHtml("clickAct", st.clickAct, "单击激活") + "</div>" +
+      '<div class="gap12"></div><div class="row-like"><div class="row-main col"><div class="row-title">界面动效</div><div class="row-sub">关闭后界面过渡（如聚焦下划线）直出终态</div></div>' + switchHtml("uiAnim", prefs.anim, "界面动效") + "</div>" +
+      "</div>";
+    html += '<div class="omitted">演示省略本栏的「导入 / 导出设置」「诊断」卡片</div>';
+    return html;
+  }
+
+  /* ---------- 搜索 ---------- */
+  function searchHtml() {
+    var addable = PRESETS.filter(function (p) { return !st.engines.some(function (e) { return e.name === p.name; }); });
+    var pickLabel, pickDisabled = addable.length === 0;
+    if (pickDisabled) pickLabel = "预设引擎已全部启用";
+    else if (st.pickIdx >= 0 && st.pickIdx < addable.length) pickLabel = addable[st.pickIdx].name;
+    else pickLabel = "选择预设引擎…";
+    var rows = st.engines.map(function (e) {
+      return '<div class="engine-row"><span class="engine-name">' + esc(e.name) + '</span><span class="engine-tpl">' + esc(e.template) + '</span>' +
+        '<button type="button" class="btn small" data-remove-engine="' + esc(e.name) + '">删除</button></div>';
+    }).join("");
+    var html = '<div class="card">' + cardHead("search", "搜索引擎", "配置「网络搜索」分组展示的引擎；更改将在返回首屏后生效") +
+      '<div class="gap8"></div><div class="engine-list">' + rows + "</div>" +
+      '<div class="gap8"></div><div class="indent32 line-row"><span class="field-label">添加引擎</span>' + dropdownHtml("enginePick", pickLabel, 260, pickDisabled, "添加引擎") + "</div>" +
+      '<div class="gap8"></div><div class="indent32 line-row"><div class="textbox" style="flex:1;min-width:160px"><input id="engineUrl" type="text" autocomplete="off" spellcheck="false" aria-label="自定义引擎 URL" placeholder="自定义引擎 URL（名称自动取域名）https://example.com/search?q={q}" value="' + esc(st.engineUrl) + '"><span class="tb-line"></span></div>' +
+      '<button type="button" class="btn" data-demo="engine-add">添加</button></div>' +
+      (st.engineErr ? '<div class="indent32 err-line">' + esc(st.engineErr) + "</div>" : "") + "</div>";
+    html += '<div class="omitted">演示省略本栏的「搜索栏行为」「索引范围」「搜索历史」卡片</div>';
+    return html;
+  }
+
+  function extensionsHtml() {
+    return '<div class="demo-placeholder">演示页省略「扩展」栏的扩展管理列表——布局与其余栏目同构（卡片标题 + 说明段落 + 控件）。</div>';
+  }
+
+  function renderSettingsContent() {
+    var html = prefs.nav === "appearance" ? appearanceHtml() : prefs.nav === "general" ? generalHtml() : prefs.nav === "search" ? searchHtml() : extensionsHtml();
+    $("#settingsContent").innerHTML = html;
+    $("#settingsContent").scrollTop = 0;
+  }
+  function renderNav() {
+    var html = "";
+    NAVS.forEach(function (n) {
+      var on = prefs.nav === n.id;
+      html += '<button type="button" class="nav-item' + (on ? " selected" : "") + '" data-nav="' + n.id + '" role="tab" aria-selected="' + (on ? "true" : "false") + '">' +
+        '<span class="nav-ico">' + svg(n.icon, 20) + '</span><span class="nav-label">' + n.label + "</span></button>";
+    });
+    $("#settingsNav").innerHTML = html;
+  }
+
+  /* ---------- 控件同步 ---------- */
+  function syncSwitches() {
+    $all(".switch[data-toggle]").forEach(function (sw) {
+      var key = sw.getAttribute("data-toggle");
+      var on = key === "uiAnim" ? prefs.anim : !!st[key];
+      sw.classList.toggle("on", on);
+      sw.setAttribute("aria-checked", on ? "true" : "false");
+    });
+    var cb = $('.checkbox[data-toggle="openviewAll"]');
+    if (cb) {
+      cb.classList.toggle("checked", st.openviewAll);
+      cb.setAttribute("aria-checked", st.openviewAll ? "true" : "false");
+    }
+  }
+  function applyAnim() {
+    document.body.classList.toggle("no-anim", !prefs.anim);
+    var h = $("#animSwitch");
+    h.classList.toggle("on", prefs.anim);
+    h.setAttribute("aria-checked", prefs.anim ? "true" : "false");
+    syncSwitches();
+  }
+  function armReset() {
+    if (st.resetArmed) {
+      if (st.resetTimer) clearTimeout(st.resetTimer);
+      st.resetTimer = null;
+      st.resetArmed = false;
+      prefs.theme = "system";
+      prefs.density = "standard";
+      applyTheme();
+      renderSettingsContent();
+      showSToast("外观已恢复默认（演示）");
+      return;
+    }
+    st.resetArmed = true;
+    renderSettingsContent();
+    showSToast("再点一次「确认重置」生效（演示）");
+    st.resetTimer = setTimeout(function () {
+      st.resetTimer = null;
+      if (st.resetArmed) {
+        st.resetArmed = false;
+        if (prefs.nav === "appearance") renderSettingsContent();
+      }
+    }, 5000);
+  }
+  function addCustomEngine() {
+    var url = st.engineUrl.trim();
+    st.engineErr = null;
+    if (!/^https?:\/\//i.test(url) || url.indexOf("{q}") < 0) {
+      st.engineErr = "URL 须以 http(s):// 开头且包含 {q} 占位符";
+      renderSettingsContent();
+      return;
+    }
+    var host = url.replace(/^https?:\/\//i, "").split(/[\/?#]/)[0];
+    if (!host) {
+      st.engineErr = "URL 须以 http(s):// 开头且包含 {q} 占位符";
+      renderSettingsContent();
+      return;
+    }
+    if (st.engines.some(function (e) { return e.name === host; })) {
+      st.engineErr = "已存在同名引擎「" + host + "」";
+      renderSettingsContent();
+      return;
+    }
+    st.engines.push({ name: host, template: url });
+    st.engineUrl = "";
+    renderSettingsContent();
+    showSToast("已添加引擎：" + host + "（演示）");
+  }
+
+  function initSettings() {
+    $("#backIco").innerHTML = svg("back", 20);
+    renderNav();
+    renderSettingsContent();
+
+    $("#settingsNav").addEventListener("click", function (e) {
+      var btn = e.target.closest ? e.target.closest(".nav-item") : null;
+      if (!btn) return;
+      var id = btn.getAttribute("data-nav");
+      if (id === prefs.nav) return;
+      prefs.nav = id;
+      $all("#settingsNav .nav-item").forEach(function (el) {
+        var on = el.getAttribute("data-nav") === id;
+        el.classList.toggle("selected", on);
+        el.setAttribute("aria-selected", on ? "true" : "false");
+      });
+      renderSettingsContent();
+    });
+
+    $("#settingsContent").addEventListener("click", function (e) {
+      var t = e.target;
+      var closest = function (sel) { return t.closest ? t.closest(sel) : null; };
+      var rc = closest(".radio-card[data-theme-opt]");
+      if (rc) { prefs.theme = rc.getAttribute("data-theme-opt"); applyTheme(); return; }
+      var pl = closest(".pill[data-group]");
+      if (pl) {
+        var g = pl.getAttribute("data-group");
+        prefs[g] = pl.getAttribute("data-val");
+        $all(".pill", pl.parentElement).forEach(function (el) {
+          var on = el.getAttribute("data-val") === prefs[g];
+          el.classList.toggle("selected", on);
+          el.setAttribute("aria-checked", on ? "true" : "false");
+        });
+        return;
+      }
+      var sw = closest(".switch[data-toggle]");
+      if (sw) {
+        var key = sw.getAttribute("data-toggle");
+        if (key === "uiAnim") { prefs.anim = !prefs.anim; applyAnim(); showSToast(prefs.anim ? "界面动效：开（演示）" : "界面动效：关（演示）"); }
+        else { st[key] = !st[key]; syncSwitches(); }
+        return;
+      }
+      var cb = closest(".checkbox[data-toggle]");
+      if (cb) {
+        st.openviewAll = !st.openviewAll;
+        syncSwitches();
+        showSToast(st.openviewAll ? "打开面板时显示：显示所有应用（演示）" : "打开面板时显示：默认功能（演示）");
+        return;
+      }
+      var dd = closest(".dropdown[data-dd]");
+      if (dd) {
+        if (dd.classList.contains("disabled")) return;
+        var type = dd.getAttribute("data-dd");
+        if (type === "lang") { st.langIdx = (st.langIdx + 1) % LANG_LABELS.length; renderSettingsContent(); showSToast("界面语言：" + LANG_LABELS[st.langIdx] + "（演示）"); }
+        else if (type === "esc") { st.escIdx = (st.escIdx + 1) % ESC_LABELS.length; renderSettingsContent(); }
+        else if (type === "warm") { st.warm = st.warm >= 16 ? 1 : st.warm + 1; renderSettingsContent(); }
+        else if (type === "enginePick") {
+          var addable = PRESETS.filter(function (p) { return !st.engines.some(function (x) { return x.name === p.name; }); });
+          if (!addable.length) return;
+          if (st.pickIdx < 0) { st.pickIdx = 0; renderSettingsContent(); }
+          else {
+            var picked = addable[Math.min(st.pickIdx, addable.length - 1)];
+            st.engines.push({ name: picked.name, template: picked.template });
+            st.pickIdx = -1;
+            renderSettingsContent();
+            showSToast("已添加引擎：" + picked.name + "（演示）");
+          }
+        }
+        return;
+      }
+      if (closest("#resetBtn")) { armReset(); return; }
+      var rm = closest("[data-remove-engine]");
+      if (rm) {
+        var name = rm.getAttribute("data-remove-engine");
+        st.engines = st.engines.filter(function (x) { return x.name !== name; });
+        st.pickIdx = -1;
+        renderSettingsContent();
+        showSToast("已删除引擎：" + name + "（演示）");
+        return;
+      }
+      var demo = closest("[data-demo]");
+      if (demo) {
+        var kind = demo.getAttribute("data-demo");
+        if (kind === "engine-add") addCustomEngine();
+        else if (kind === "hotkey-reset") showSToast("已恢复默认组合 Alt + Space（演示）");
+        else if (kind === "hotkey-change") showSToast("热键捕获对话框不在本演示范围");
+        return;
+      }
+    });
+
+    $("#settingsContent").addEventListener("input", function (e) {
+      if (e.target && e.target.id === "engineUrl") st.engineUrl = e.target.value;
+    });
+
+    $("#backBtn").addEventListener("click", function () { showSToast("返回首屏（演示）"); });
+  }
+
+  function initControls() {
+    $("#themeSeg").addEventListener("click", function (e) {
+      var btn = e.target.closest ? e.target.closest("button[data-opt]") : null;
+      if (!btn) return;
+      prefs.theme = btn.getAttribute("data-opt");
+      applyTheme();
+    });
+    $("#animSwitch").addEventListener("click", function () {
+      prefs.anim = !prefs.anim;
+      applyAnim();
+    });
+    if (mq.addEventListener) {
+      mq.addEventListener("change", function () { if (prefs.theme === "system") applyTheme(); });
+    }
+  }
+
+  /* ===================== 启动 ===================== */
+  initMainPanel();
+  initSettings();
+  initControls();
+  $all("[data-ico]").forEach(function (el) { el.innerHTML = svg(el.getAttribute("data-ico"), 20); });
+  applyTheme();
+  applyAnim();
+})();
+</script>
+</body>
+</html>

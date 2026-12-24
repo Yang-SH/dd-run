@@ -8,6 +8,7 @@
 
 pub(crate) use crate::aggregator::{SourceStatus, SourceSummary};
 pub(crate) use crate::app::PaletteApp;
+pub(crate) use crate::app::{ExtPool, HotkeyState, SettingsDraft, UiViewState, WindowState};
 pub(crate) use crate::theme;
 pub(crate) use crate::ui::widgets::draw_back_btn;
 pub(crate) use crate::ui::widgets::text_width;
@@ -23,7 +24,7 @@ mod hotkey_dialog;
 mod search;
 mod widgets;
 
-// 卡片族方法经 inherent impl 直呼，无需路径重导出；widgets 供兄弟模块
+// 卡片族为子模块自由函数，由本文件显式路径调用；widgets 供兄弟模块
 // （states.rs 取 accent_soft、panel.rs 取 draw_ext_chip）与单测取用
 pub(crate) use widgets::*;
 
@@ -60,6 +61,370 @@ pub(crate) enum SettingsCategory {
     Search,
     /// 扩展：扩展管理占位（后续扩展配置的预留归组位）。
     Extensions,
+}
+
+/// 设置页绘制层显式状态视图：替代 `&mut SettingsUi<'_>`，不直接持有应用整体。
+///
+/// 1-C 第 1 步：绘制函数只拿到本页需要的子状态引用；需要跨子状态/宿主副作用
+/// 的写入统一收集到 [`SettingsAction`]，由 `PaletteApp::apply_settings_actions`
+/// 在绘制返回后按序执行（保持原调用顺序与状态语义）。
+pub(crate) struct SettingsUi<'a> {
+    pub(crate) draft: &'a mut SettingsDraft,
+    pub(crate) view: &'a mut UiViewState,
+    pub(crate) window: &'a mut WindowState,
+    pub(crate) hotkeys: &'a mut HotkeyState,
+    pub(crate) pool: &'a mut ExtPool,
+    pub(crate) actions: Vec<SettingsAction>,
+}
+
+/// 设置页交互动作（绘制层 → app 层）。
+#[derive(Debug)]
+pub(crate) enum SettingsAction {
+    GoBack,
+    SetExtensionTrust {
+        id: String,
+        decision: Decision,
+    },
+    ApplyExtensionEnabled {
+        id: String,
+        enabled: bool,
+    },
+    AppsBlocklistAdd,
+    AppsBlocklistRemove(String),
+    ResetCrash(String),
+    RestartAggregation,
+    ShowToast {
+        message: String,
+        duration_ms: Option<u64>,
+    },
+    ApplyOpenView(bool),
+    StartHotkeyCapture,
+    ApplyHotkeyDefault,
+    ApplyAutostart(bool),
+    ApplyLang(crate::settings::Lang),
+    ApplyWarmCapacity(u8),
+    SaveSettingsWithFeedback,
+    SyncCommandHotkeySlots,
+    StartCommandHotkeyCapture,
+    StartUpdateCheck,
+    StartUpdateDownload,
+    ResetUsageData,
+    ExportSettingsBackup,
+    ImportSettingsBackup,
+    RestoreFromBackupRing,
+    DeleteCustomCommand(String),
+    OpenLogsDir,
+    ExportDiagnostic,
+    ApplyThemePref(crate::settings::ThemePref),
+    ApplyBackdrop(crate::settings::Backdrop),
+    ApplyMaterialOpacity(u8),
+    ApplyColorization(crate::settings::ColorizationMode),
+    ApplyCustomTintColor([u8; 3]),
+    ApplyCustomTintIntensity(u8),
+    ApplyCornerPref(crate::settings::CornerPref),
+    ApplyBorderMode(crate::settings::BorderMode),
+    ApplyBackgroundPath(Option<String>),
+    ApplyBackgroundFit(crate::settings::BgImageFit),
+    ApplyBackgroundOpacity(u8),
+    ApplyBackgroundTint(u8),
+    ApplyResetAppearance,
+    EndHotkeyCapture,
+    ApplyCommandSlot {
+        mods: u32,
+        vk: u32,
+    },
+    ApplyCapturedHotkey {
+        mods: u32,
+        vk: u32,
+    },
+    ApplySearchApps(bool),
+    ApplySearchSteamGames(bool),
+    ApplyInlineFileSearch(bool),
+    ApplyFileSearchUseEverything(bool),
+    ApplyIndexScope {
+        scope: crate::settings::IndexScope,
+        roots: Vec<String>,
+    },
+    ClearQueryHistory,
+    ApplyEscBehavior(crate::settings::EscBehavior),
+    ApplyBackspaceGoBack(bool),
+    ApplySingleClickActivation(bool),
+    ApplyUiAnimations(bool),
+    ApplySearchEngines,
+}
+
+impl SettingsUi<'_> {
+    pub(crate) fn tr(&self, key: &'static str) -> &'static str {
+        crate::text::t(self.view.lang_effective, key)
+    }
+
+    pub(crate) fn apps_blocklist_fragments(&self) -> Vec<String> {
+        crate::app::keys::blocklist_fragments_of(self.draft)
+    }
+
+    /// 设置页切换栏目：状态就地更新（内容区同帧读到新栏目）；切入「扩展」栏
+    /// 时刷新信任判定（仅依赖 `pool`，同样就地完成）。
+    pub(crate) fn set_settings_category(&mut self, cat: SettingsCategory) {
+        if self.draft.settings_category == cat {
+            return;
+        }
+        self.draft.settings_category = cat;
+        if cat == SettingsCategory::Extensions {
+            crate::app::keys::refresh_extension_trust_in_pool(self.pool);
+        }
+    }
+
+    pub(crate) fn go_back_focused(&mut self) {
+        self.actions.push(SettingsAction::GoBack);
+    }
+
+    pub(crate) fn apply_extension_enabled(&mut self, id: &str, enabled: bool) {
+        self.actions.push(SettingsAction::ApplyExtensionEnabled {
+            id: id.to_string(),
+            enabled,
+        });
+    }
+
+    pub(crate) fn apps_blocklist_remove(&mut self, frag: &str) {
+        self.actions
+            .push(SettingsAction::AppsBlocklistRemove(frag.to_string()));
+    }
+
+    pub(crate) fn apps_blocklist_add(&mut self) {
+        self.actions.push(SettingsAction::AppsBlocklistAdd);
+    }
+
+    pub(crate) fn set_extension_trust(&mut self, id: &str, decision: Decision) {
+        self.actions.push(SettingsAction::SetExtensionTrust {
+            id: id.to_string(),
+            decision,
+        });
+    }
+
+    pub(crate) fn reset_crash(&mut self, id: &str) {
+        self.actions
+            .push(SettingsAction::ResetCrash(id.to_string()));
+    }
+
+    pub(crate) fn restart_aggregation(&mut self) {
+        self.actions.push(SettingsAction::RestartAggregation);
+    }
+
+    pub(crate) fn show_toast(&mut self, message: impl Into<String>, duration_ms: Option<u64>) {
+        self.actions.push(SettingsAction::ShowToast {
+            message: message.into(),
+            duration_ms,
+        });
+    }
+
+    pub(crate) fn apply_open_view(&mut self, _ctx: &egui::Context, show_all: bool) {
+        self.actions.push(SettingsAction::ApplyOpenView(show_all));
+    }
+
+    pub(crate) fn start_hotkey_capture(&mut self) {
+        self.actions.push(SettingsAction::StartHotkeyCapture);
+    }
+
+    pub(crate) fn start_command_hotkey_capture(&mut self) {
+        self.actions.push(SettingsAction::StartCommandHotkeyCapture);
+    }
+
+    pub(crate) fn apply_hotkey_default(&mut self) {
+        self.actions.push(SettingsAction::ApplyHotkeyDefault);
+    }
+
+    pub(crate) fn apply_autostart(&mut self, on: bool) {
+        self.actions.push(SettingsAction::ApplyAutostart(on));
+    }
+
+    pub(crate) fn apply_lang(&mut self, lang: crate::settings::Lang) {
+        self.actions.push(SettingsAction::ApplyLang(lang));
+    }
+
+    pub(crate) fn apply_warm_capacity(&mut self, cap: u8) {
+        self.actions.push(SettingsAction::ApplyWarmCapacity(cap));
+    }
+
+    pub(crate) fn save_settings_with_feedback(&mut self) {
+        self.actions.push(SettingsAction::SaveSettingsWithFeedback);
+    }
+
+    pub(crate) fn sync_command_hotkey_slots(&mut self) {
+        self.actions.push(SettingsAction::SyncCommandHotkeySlots);
+    }
+
+    pub(crate) fn start_update_check(&mut self) {
+        self.actions.push(SettingsAction::StartUpdateCheck);
+    }
+
+    pub(crate) fn start_update_download(&mut self) {
+        self.actions.push(SettingsAction::StartUpdateDownload);
+    }
+
+    pub(crate) fn reset_usage_data(&mut self) {
+        self.actions.push(SettingsAction::ResetUsageData);
+    }
+
+    pub(crate) fn export_settings_backup(&mut self) {
+        self.actions.push(SettingsAction::ExportSettingsBackup);
+    }
+
+    pub(crate) fn import_settings_backup(&mut self, _ctx: &egui::Context) {
+        self.actions.push(SettingsAction::ImportSettingsBackup);
+    }
+
+    pub(crate) fn restore_from_backup_ring(&mut self, _ctx: &egui::Context) {
+        self.actions.push(SettingsAction::RestoreFromBackupRing);
+    }
+
+    pub(crate) fn delete_custom_command(&mut self, keyword: &str) {
+        self.actions
+            .push(SettingsAction::DeleteCustomCommand(keyword.to_string()));
+    }
+
+    pub(crate) fn open_logs_dir(&mut self, _ctx: &egui::Context) {
+        self.actions.push(SettingsAction::OpenLogsDir);
+    }
+
+    pub(crate) fn export_diagnostic(&mut self) {
+        self.actions.push(SettingsAction::ExportDiagnostic);
+    }
+
+    pub(crate) fn apply_theme_pref(
+        &mut self,
+        _ctx: &egui::Context,
+        pref: crate::settings::ThemePref,
+    ) {
+        self.actions.push(SettingsAction::ApplyThemePref(pref));
+    }
+
+    pub(crate) fn apply_backdrop(
+        &mut self,
+        _ctx: &egui::Context,
+        backdrop: crate::settings::Backdrop,
+    ) {
+        self.actions.push(SettingsAction::ApplyBackdrop(backdrop));
+    }
+
+    pub(crate) fn apply_background_path(&mut self, _ctx: &egui::Context, path: Option<String>) {
+        self.actions.push(SettingsAction::ApplyBackgroundPath(path));
+    }
+
+    pub(crate) fn apply_background_opacity(&mut self, pct: u8) {
+        self.actions
+            .push(SettingsAction::ApplyBackgroundOpacity(pct));
+    }
+
+    pub(crate) fn apply_background_fit(&mut self, fit: crate::settings::BgImageFit) {
+        self.actions.push(SettingsAction::ApplyBackgroundFit(fit));
+    }
+
+    pub(crate) fn apply_background_tint(&mut self, pct: u8) {
+        self.actions.push(SettingsAction::ApplyBackgroundTint(pct));
+    }
+
+    pub(crate) fn apply_material_opacity(&mut self, _ctx: &egui::Context, pct: u8) {
+        self.actions.push(SettingsAction::ApplyMaterialOpacity(pct));
+    }
+
+    pub(crate) fn apply_corner_pref(&mut self, pref: crate::settings::CornerPref) {
+        self.actions.push(SettingsAction::ApplyCornerPref(pref));
+    }
+
+    pub(crate) fn apply_border_mode(
+        &mut self,
+        _ctx: &egui::Context,
+        mode: crate::settings::BorderMode,
+    ) {
+        self.actions.push(SettingsAction::ApplyBorderMode(mode));
+    }
+
+    pub(crate) fn apply_colorization(
+        &mut self,
+        _ctx: &egui::Context,
+        mode: crate::settings::ColorizationMode,
+    ) {
+        self.actions.push(SettingsAction::ApplyColorization(mode));
+    }
+
+    pub(crate) fn apply_custom_tint_color(&mut self, _ctx: &egui::Context, rgb: [u8; 3]) {
+        self.actions.push(SettingsAction::ApplyCustomTintColor(rgb));
+    }
+
+    pub(crate) fn apply_custom_tint_intensity(&mut self, _ctx: &egui::Context, pct: u8) {
+        self.actions
+            .push(SettingsAction::ApplyCustomTintIntensity(pct));
+    }
+
+    pub(crate) fn apply_reset_appearance(&mut self, _ctx: &egui::Context) {
+        self.actions.push(SettingsAction::ApplyResetAppearance);
+    }
+
+    pub(crate) fn end_hotkey_capture(&mut self) {
+        self.actions.push(SettingsAction::EndHotkeyCapture);
+    }
+
+    pub(crate) fn apply_command_slot(&mut self, mods: u32, vk: u32) {
+        self.actions
+            .push(SettingsAction::ApplyCommandSlot { mods, vk });
+    }
+
+    pub(crate) fn apply_captured_hotkey(&mut self, mods: u32, vk: u32) {
+        self.actions
+            .push(SettingsAction::ApplyCapturedHotkey { mods, vk });
+    }
+
+    pub(crate) fn apply_search_apps(&mut self, _ctx: &egui::Context, on: bool) {
+        self.actions.push(SettingsAction::ApplySearchApps(on));
+    }
+
+    pub(crate) fn apply_search_steam_games(&mut self, _ctx: &egui::Context, on: bool) {
+        self.actions.push(SettingsAction::ApplySearchSteamGames(on));
+    }
+
+    pub(crate) fn apply_inline_file_search(&mut self, _ctx: &egui::Context, on: bool) {
+        self.actions.push(SettingsAction::ApplyInlineFileSearch(on));
+    }
+
+    pub(crate) fn apply_file_search_use_everything(&mut self, _ctx: &egui::Context, on: bool) {
+        self.actions
+            .push(SettingsAction::ApplyFileSearchUseEverything(on));
+    }
+
+    pub(crate) fn apply_index_scope(
+        &mut self,
+        _ctx: &egui::Context,
+        scope: crate::settings::IndexScope,
+        roots: Vec<String>,
+    ) {
+        self.actions
+            .push(SettingsAction::ApplyIndexScope { scope, roots });
+    }
+
+    pub(crate) fn clear_query_history(&mut self) {
+        self.actions.push(SettingsAction::ClearQueryHistory);
+    }
+
+    pub(crate) fn apply_esc_behavior(&mut self, b: crate::settings::EscBehavior) {
+        self.actions.push(SettingsAction::ApplyEscBehavior(b));
+    }
+
+    pub(crate) fn apply_backspace_go_back(&mut self, on: bool) {
+        self.actions.push(SettingsAction::ApplyBackspaceGoBack(on));
+    }
+
+    pub(crate) fn apply_single_click_activation(&mut self, on: bool) {
+        self.actions
+            .push(SettingsAction::ApplySingleClickActivation(on));
+    }
+
+    pub(crate) fn apply_ui_animations(&mut self, on: bool) {
+        self.actions.push(SettingsAction::ApplyUiAnimations(on));
+    }
+
+    pub(crate) fn apply_search_engines(&mut self, _ctx: &egui::Context) {
+        self.actions.push(SettingsAction::ApplySearchEngines);
+    }
 }
 
 /// 左栏栏目表（§08.1 v4.6「栏目与内容映射」）：顺序 = 栏目序（B5 验收），
@@ -102,323 +467,361 @@ fn nav_next_index(cur: usize, delta: i32, n: usize) -> usize {
     (((cur as i32 + delta) % n_i + n_i) % n_i) as usize
 }
 
-impl PaletteApp {
-    /// 设置页（§08 v4.6 左右布局，D27/D28）：顶行三段式（返回 + 标题 + 版本徽标，
-    /// 不变）+ `[左栏 168px][间距 8][内容区 flex 1]` 水平两栏。顶行与左栏固定、
-    /// 内容区独立滚动（B6）；左栏四类栏目（NavigationView pane 语义：选中 =
-    /// row_selected 实色底 + 左缘 3×16 accent 指示条 + 图标/文字转 text，B4）。
-    /// **键位提示由全局页脚统一渲染**（draw_status_footer 在 is_settings 时显示
-    /// "修改主题立即生效并持久化" + Esc 返回）。
-    pub(crate) fn draw_settings(&mut self, ui: &mut egui::Ui) {
-        let p = theme::Palette::of(ui.visuals().dark_mode);
-
-        // ── 顶行（D3 + §08.1）：40px 高，与 01 / 07 顶行同构 ──
-        // 真机 2026-09-04 修复"标题上面空了很多"：旧实现先 allocate 40px 再另起
-        // horizontal 行——40px 成了死空间。改为在 40px 行矩形内手动锚定中心线 cy
-        // （返回按钮 28×28 子区、标题 painter 直绘、版本徽标精确子区，全部居中）。
-        let total_w = ui.available_width();
-        let (row_rect, _) = ui.allocate_exact_size(
-            egui::vec2(total_w, theme::SEARCHBAR_H),
-            egui::Sense::hover(),
-        );
-        let cy = row_rect.center().y;
-
-        // 返回按钮：32×32 子区恰好填满（G-11，中心 = cy）
-        let back_rect = egui::Rect::from_min_size(
-            egui::pos2(row_rect.min.x, cy - theme::BACK_SIZE / 2.0),
-            egui::vec2(theme::BACK_SIZE, theme::BACK_SIZE),
-        );
-        let mut back_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(back_rect)
-                .layout(egui::Layout::left_to_right(egui::Align::Min)),
-        );
-        let back_clicked = draw_back_btn(&mut back_ui, &p, self.tr("ui.tooltip.back"));
-
-        // 页标题：painter 直绘锚定 cy。T-02：Fluent subtitle1 20/28·600，
-        // 0.05em 字距仅对 CJK 生效（拉丁标题保持 0 tracking）。
-        // painter.text 不支持字距/行高，故经 LayoutJob 排版后 galley 直绘。
-        let title_text = self.tr("page.settings").to_owned();
-        let mut title_job = egui::text::LayoutJob::single_section(
-            title_text.clone(),
-            egui::TextFormat::simple(crate::theme::semibold(20.0), p.text),
-        );
-        title_job.sections[0].format.line_height = Some(28.0);
-        if crate::theme::has_cjk(&title_text) {
-            title_job.sections[0].format.extra_letter_spacing = 20.0 * 0.05;
-        }
-        let title_galley = ui.ctx().fonts_mut(|f| f.layout_job(title_job));
-        ui.painter().galley(
-            egui::pos2(back_rect.right() + 8.0, cy - title_galley.size().y / 2.0),
-            title_galley,
-            p.text,
-        );
-
-        // 版本徽标：精确尺寸子区贴右缘垂直居中（draw_version_chip 恰好填满）
-        let ver_text = format!("v{}", ui_version());
-        // 宽度估算必须与 draw_ext_chip 的渲染字体一致（T-11：semibold 10）。
-        let chip_w = text_width(ui, &ver_text, crate::theme::semibold(10.0)) + 16.0;
-        let chip_rect = egui::Rect::from_min_size(
-            egui::pos2(row_rect.right() - chip_w, cy - 8.0),
-            egui::vec2(chip_w, 16.0),
-        );
-        let mut chip_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(chip_rect)
-                .layout(egui::Layout::left_to_right(egui::Align::Min)),
-        );
-        draw_version_chip(&mut chip_ui, ui_version(), &p);
-
-        if back_clicked {
-            self.go_back_focused(); // 返回 + 聚焦回落后页面的搜索框
-        }
-        ui.add_space(8.0); // 顶行 padding-bottom
-
-        // ── A-14：只读横幅（更高版本写入的配置 → 保存被拒）──
-        // 放在 ScrollArea 之外、顶行下方：四栏常显，滚动内容不带走这条前提。
-        if self.draft.settings.read_only {
-            let (bar, _) = ui
-                .allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::hover());
-            ui.painter()
-                .rect_filled(bar, egui::CornerRadius::same(4), p.danger_bg);
-            ui.painter().text(
-                egui::pos2(bar.left() + 12.0, bar.center().y),
-                egui::Align2::LEFT_CENTER,
-                self.tr("set.readonly.banner"),
-                egui::FontId::proportional(12.0),
-                p.danger_text,
-            );
-            ui.add_space(8.0);
-        }
-
-        // ── 左右分栏（§08 v4.6 D27）：[左栏 168][24 内容边距][内容区 flex 1] ──
-        // 顶行与左栏固定、内容区独立滚动（B6）；底部留 12px。横向不再另加 8/12 的
-        // 壳层留白：内容边距只由 SETTINGS_PAD_X 计一次，两侧净边距才相等
-        // （旧口径左 32 = 8+24 / 右 36 = 12+24，卡片左紧右松、宽少 20）。
-        // ctx 句柄预克隆：引擎卡片的 |card| 闭包内不能再用外层 `ui`（已被
-        // draw_settings_card_frame 的 &mut 借用），改用克隆的 Context 句柄
-        // （廉价，egui::Context 内部 Arc），避免 ui 借用冲突。
-        let ctx = ui.ctx().clone();
-        let split = ui.available_rect_before_wrap();
-        let split_rect =
-            egui::Rect::from_min_max(split.min, egui::pos2(split.right(), split.bottom() - 12.0));
-        let nav_rect = egui::Rect::from_min_size(split.min, egui::vec2(NAV_W, split_rect.height()));
-        let content_rect = egui::Rect::from_min_max(
-            egui::pos2(
-                split.min.x + NAV_W + theme::SETTINGS_PAD_X,
-                split.min.y + 4.0,
-            ),
-            egui::pos2(split.right() - theme::SETTINGS_PAD_X, split_rect.max.y),
-        );
-
-        // ── 左栏：四类栏目（NavigationView pane 语义，§08.1 v4.6）──
-        // 项高 36、圆角 4、图标 16 + 文字 14/20（B4）；点击切换栏目，A-5 起
-        // 支持键盘：进入设置页聚焦当前栏目，↑↓/Home/End 在左栏内循环并即时
-        // 切页（焦点锁在垂直方向，不进入右侧内容区）。
-        let mut nav_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(nav_rect)
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-        );
-        nav_ui.spacing_mut().item_spacing.y = NAV_GAP;
-        // A-5（A-02）：进入设置页首帧把焦点交给当前栏目（open_settings 置位）。
-        if std::mem::take(&mut self.window.settings_focus_pending) {
-            nav_ui
-                .ctx()
-                .memory_mut(|m| m.request_focus(nav_id(self.draft.settings_category)));
-        }
-        // 键盘导航结果在绘制后统一应用，避免中途改选中导致同一帧两栏同时高亮。
-        let mut nav_focus_request: Option<SettingsCategory> = None;
-        for (idx, (cat, icon, label_key)) in NAV_CATS.iter().enumerate() {
-            let cat = *cat;
-            let icon = *icon;
-            let label_key = *label_key;
-            let selected = self.draft.settings_category == cat;
-            let label = crate::text::t(self.view.lang_effective, label_key);
-            // A-4：稳定 id 的焦点停靠点（Tab 顺序 = 栏目声明序；id 不随语言
-            // 切换漂移）。占位用 hover sense，点击/焦点由下方 interact 承担。
-            let (item_rect, _) =
-                nav_ui.allocate_exact_size(egui::vec2(NAV_W, NAV_ITEM_H), egui::Sense::hover());
-            let resp = nav_ui.interact(item_rect, nav_id(cat), egui::Sense::click());
-            // A-08：导航项 → Button + 栏目名 + 选中态。
-            crate::ui::focus::a11y_selected(&resp, egui::WidgetType::Button, selected, label);
-            // B7 真机修订（2026-09-12）：`Response::hovered()` 在本应用不生效，
-            // 悬停/光标改用与列表行同款的几何判定（rect_contains_pointer）；
-            // A-4：模态/禁用时统一由 `hover_ok` 阻断。
-            let hovered_now = crate::ui::focus::hover_ok(&nav_ui, item_rect);
-            if hovered_now && !selected {
-                nav_ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            let pressed_now = hovered_now && resp.is_pointer_button_down_on();
-            let radius = egui::CornerRadius::same(4);
-            // B7 悬停语言：选中项不铺 hover（避免盖过选中语义，沿用原分支）；
-            // 未选项 hover = row_hover、按下 = row_pressed。
-            // F-08：未选 hover 填充 0.10s 插值（透明 → control_hover）。
-            let ht = theme::anim_bool(
-                nav_ui.ctx(),
-                nav_id(cat).with("hover"),
-                hovered_now && !selected,
-                theme::FASTER,
-            );
-            if selected {
-                nav_ui
-                    .painter()
-                    .rect_filled(item_rect, radius, p.row_selected);
-            } else if pressed_now {
-                nav_ui
-                    .painter()
-                    .rect_filled(item_rect, radius, p.row_pressed);
-            } else if ht > 0.001 {
-                nav_ui.painter().rect_filled(
-                    item_rect,
-                    radius,
-                    theme::mix(egui::Color32::TRANSPARENT, p.control_hover, ht),
-                );
-            }
-            if selected {
-                // 左缘 4×20 accent 指示条（radius 2，垂直居中）——S-08 与
-                // 导航图标/文字档位同步加粗加长。
-                let indicator = egui::Rect::from_min_size(
-                    egui::pos2(item_rect.left(), item_rect.center().y - NAV_BAR_H / 2.0),
-                    egui::vec2(NAV_BAR_W, NAV_BAR_H),
-                );
-                nav_ui.painter().rect_filled(
-                    indicator,
-                    egui::CornerRadius::same(2),
-                    p.accent_stroke,
-                );
-            }
-            // S-08：图标 20（内边距 12 + 槽位 20 居中）；文字距 16（左+48）；
-            // 选中项走语义 600，未选中 400。
-            // B7：未选项 hover 时图标/文字 text2→text 提亮。
-            let fg = if selected || hovered_now {
-                p.text
-            } else {
-                p.text2
-            };
-            let cy = item_rect.center().y;
-            nav_ui.painter().text(
-                egui::pos2(item_rect.left() + 12.0 + NAV_ICON / 2.0, cy),
-                egui::Align2::CENTER_CENTER,
-                icon,
-                egui::FontId::proportional(NAV_ICON),
-                fg,
-            );
-            let label_font = if selected {
-                crate::theme::semibold(14.0)
-            } else {
-                egui::FontId::proportional(14.0)
-            };
-            nav_ui.painter().text(
-                egui::pos2(item_rect.left() + 12.0 + NAV_ICON + NAV_ICON_GAP, cy),
-                egui::Align2::LEFT_CENTER,
-                label,
-                label_font,
-                fg,
-            );
-            // A-4/A-01：焦点环（Tab 停靠点可见）+ Space/Enter 切换栏目。
-            if resp.has_focus() {
-                crate::ui::focus::paint_focus_ring(nav_ui.painter(), item_rect, radius, &p);
-                // A-5/A-02：焦点锁在垂直箭头——↑↓ 只在左栏内循环，不进入
-                // 右侧内容区（Tab 仍可离开导航栏）。
-                nav_ui.ctx().memory_mut(|m| {
-                    m.set_focus_lock_filter(
-                        resp.id,
-                        egui::EventFilter {
-                            vertical_arrows: true,
-                            ..Default::default()
-                        },
-                    );
-                });
-                let (mut delta, mut jump) = (0_i32, None::<usize>);
-                nav_ui.input_mut(|i| {
-                    if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
-                        delta = 1;
-                    } else if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
-                        delta = -1;
-                    }
-                    if i.consume_key(egui::Modifiers::NONE, egui::Key::Home) {
-                        jump = Some(0);
-                    } else if i.consume_key(egui::Modifiers::NONE, egui::Key::End) {
-                        jump = Some(NAV_CATS.len() - 1);
-                    }
-                });
-                let next = match jump {
-                    Some(j) => Some(j),
-                    None if delta != 0 => Some(nav_next_index(idx, delta, NAV_CATS.len())),
-                    None => None,
-                };
-                if let Some(next) = next {
-                    nav_focus_request = Some(NAV_CATS[next].0);
-                }
-            }
-            if resp.clicked() || crate::ui::focus::keyboard_activated(&mut nav_ui, &resp) {
-                self.set_settings_category(cat);
-            }
-        }
-        // A-5/A-02：统一应用键盘导航——切页 + 焦点跟随（同一帧请求，下一帧
-        // 呈现），保持「选中」与「焦点」同步移动。
-        if let Some(cat) = nav_focus_request {
-            self.set_settings_category(cat);
-            nav_ui.ctx().memory_mut(|m| m.request_focus(nav_id(cat)));
-            nav_ui.ctx().request_repaint();
-        }
-
-        // ── 内容区：按栏目分发（独立 ScrollArea；卡片族规格沿用 v4.2）──
-        let mut content_ui = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(content_rect)
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-        );
-        // v4.9（真机反馈"整体文字偏小"）：设置页内**未显式指定字号**的控件文本
-        // （checkbox / ComboBox / TextEdit / 弹出菜单项等 egui 默认 12.5）统一提到
-        // 14（Fluent body 档）；显式 `.size()` 的标题/描述不受影响。
-        {
-            let styles = content_ui.style_mut();
-            styles
-                .text_styles
-                .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
-            styles
-                .text_styles
-                .insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
-        }
-        egui::ScrollArea::vertical().show(&mut content_ui, |ui| {
-            match self.draft.settings_category {
-                SettingsCategory::Appearance => {
-                    self.draw_appearance_card(ui, &p);
-                    self.draw_material_card(ui, &p, &ctx);
-                    self.draw_background_image_card(ui, &p, &ctx);
-                    self.draw_density_card(ui, &p);
-                    ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
-                    self.draw_reset_appearance_card(ui, &p);
-                }
-                SettingsCategory::General => {
-                    self.draw_general_cards(ui, &p);
-                    ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
-                    self.draw_keys_behavior_card(ui, &p);
-                    // P2-5.3②③：诊断卡（打开日志目录 / 导出诊断报告）。
-                    ui.add_space(8.0);
-                    self.draw_diagnostics_card(ui, &p);
-                }
-                SettingsCategory::Search => {
-                    self.draw_search_behavior_card(ui, &p);
-                    ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
-                                                            // 2026-12-08：索引范围（独立卡，避免行为卡继续膨胀）。
-                    self.draw_index_scope_card(ui, &p);
-                    ui.add_space(theme::SETTINGS_CARD_GAP);
-                    self.draw_search_engine_card(ui, &p, &ctx);
-                    // N20：搜索历史卡（记录开关 + 清空）。
-                    ui.add_space(8.0);
-                    self.draw_history_card(ui, &p);
-                }
-                SettingsCategory::Extensions => self.draw_extensions_card(ui, &p),
-            }
-        });
-
-        // ── PowerToys 式热键捕获对话框（2026-09-30 seq 确认流配套）：ctx 层
-        // Area/Window，滚动内容之后绘制保证置顶；遮罩吞下层交互（模态语义）。
-        self.draw_hotkey_capture_dialog(ui.ctx(), &p);
+/// 设置页（§08 v4.6 左右布局，D27/D28）：顶行三段式（返回 + 标题 + 版本徽标，
+/// 不变）+ `[左栏 168px][间距 8][内容区 flex 1]` 水平两栏。顶行与左栏固定、
+/// 内容区独立滚动（B6）；左栏四类栏目（NavigationView pane 语义：选中 =
+/// row_selected 实色底 + 左缘 3×16 accent 指示条 + 图标/文字转 text，B4）。
+/// **键位提示由全局页脚统一渲染**（draw_status_footer 在 is_settings 时显示
+/// "修改主题立即生效并持久化" + Esc 返回）。
+pub(crate) fn draw_settings(app: &mut SettingsUi<'_>, ui: &mut egui::Ui) {
+    let p = theme::Palette::of(ui.visuals().dark_mode);
+    if draw_settings_header(app, ui, &p) {
+        app.go_back_focused(); // 返回 + 聚焦回落后页面的搜索框
     }
+    ui.add_space(8.0); // 顶行 padding-bottom
+
+    // ── A-14：只读横幅（更高版本写入的配置 → 保存被拒）──
+    // 放在 ScrollArea 之外、顶行下方：四栏常显，滚动内容不带走这条前提。
+    if app.draft.settings.read_only {
+        draw_readonly_banner(app, ui, &p);
+        ui.add_space(8.0);
+    }
+
+    // ── 左右分栏（§08 v4.6 D27）：[左栏 168][24 内容边距][内容区 flex 1] ──
+    // ctx 句柄预克隆：引擎卡片的 |card| 闭包内不能再用外层 `ui`（已被
+    // draw_settings_card_frame 的 &mut 借用），改用克隆的 Context 句柄。
+    let ctx = ui.ctx().clone();
+    let split = ui.available_rect_before_wrap();
+    let split_rect =
+        egui::Rect::from_min_max(split.min, egui::pos2(split.right(), split.bottom() - 12.0));
+    let nav_rect = egui::Rect::from_min_size(split.min, egui::vec2(NAV_W, split_rect.height()));
+    let content_rect = egui::Rect::from_min_max(
+        egui::pos2(
+            split.min.x + NAV_W + theme::SETTINGS_PAD_X,
+            split.min.y + 4.0,
+        ),
+        egui::pos2(split.right() - theme::SETTINGS_PAD_X, split_rect.max.y),
+    );
+    draw_settings_nav(app, ui, nav_rect, &p);
+    draw_settings_content(app, ui, content_rect, &p, &ctx);
+
+    // ── PowerToys 式热键捕获对话框（2026-09-30 seq 确认流配套）：ctx 层
+    // Area/Window，滚动内容之后绘制保证置顶；遮罩吞下层交互（模态语义）。
+    hotkey_dialog::draw_hotkey_capture_dialog(app, ui.ctx(), &p);
+}
+
+/// 设置页顶行（D3 + §08.1）：返回按钮 / 标题 / 版本徽标，返回是否点击了返回。
+fn draw_settings_header(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) -> bool {
+    // ── 顶行（D3 + §08.1）：40px 高，与 01 / 07 顶行同构 ──
+    // 在 40px 行矩形内手动锚定中心线 cy（返回按钮 28×28 子区、标题 painter
+    // 直绘、版本徽标精确子区，全部居中）。
+    let total_w = ui.available_width();
+    let (row_rect, _) = ui.allocate_exact_size(
+        egui::vec2(total_w, theme::SEARCHBAR_H),
+        egui::Sense::hover(),
+    );
+    let cy = row_rect.center().y;
+
+    // 返回按钮：32×32 子区恰好填满（G-11，中心 = cy）
+    let back_rect = egui::Rect::from_min_size(
+        egui::pos2(row_rect.min.x, cy - theme::BACK_SIZE / 2.0),
+        egui::vec2(theme::BACK_SIZE, theme::BACK_SIZE),
+    );
+    let mut back_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(back_rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Min)),
+    );
+    let back_clicked = draw_back_btn(&mut back_ui, p, app.tr("ui.tooltip.back"));
+
+    // 页标题：painter 直绘锚定 cy。T-02：Fluent subtitle1 20/28·600，
+    // 0.05em 字距仅对 CJK 生效（拉丁标题保持 0 tracking）。
+    let title_text = app.tr("page.settings").to_owned();
+    let mut title_job = egui::text::LayoutJob::single_section(
+        title_text.clone(),
+        egui::TextFormat::simple(crate::theme::semibold(20.0), p.text),
+    );
+    title_job.sections[0].format.line_height = Some(28.0);
+    if crate::theme::has_cjk(&title_text) {
+        // T4：0.05em 字距收口到 theme::title_tracking（与 semibold_title 同源）。
+        title_job.sections[0].format.extra_letter_spacing = crate::theme::title_tracking(20.0);
+    }
+    let title_galley = ui.ctx().fonts_mut(|f| f.layout_job(title_job));
+    ui.painter().galley(
+        egui::pos2(back_rect.right() + 8.0, cy - title_galley.size().y / 2.0),
+        title_galley,
+        p.text,
+    );
+
+    // 版本徽标：精确尺寸子区贴右缘垂直居中（draw_version_chip 恰好填满）
+    let ver_text = format!("v{}", ui_version());
+    // 宽度估算必须与 draw_ext_chip 的渲染字体一致（T-11：semibold 10）。
+    let chip_w = text_width(ui, &ver_text, crate::theme::semibold(10.0)) + 16.0;
+    let chip_rect = egui::Rect::from_min_size(
+        egui::pos2(row_rect.right() - chip_w, cy - 8.0),
+        egui::vec2(chip_w, 16.0),
+    );
+    let mut chip_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(chip_rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Min)),
+    );
+    draw_version_chip(&mut chip_ui, ui_version(), p);
+    back_clicked
+}
+
+/// A-14：只读横幅（更高版本写入的配置 → 保存被拒）。
+fn draw_readonly_banner(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
+    let (bar, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(bar, egui::CornerRadius::same(4), p.danger_bg);
+    ui.painter().text(
+        egui::pos2(bar.left() + 12.0, bar.center().y),
+        egui::Align2::LEFT_CENTER,
+        app.tr("set.readonly.banner"),
+        egui::FontId::proportional(12.0),
+        p.danger_text,
+    );
+}
+
+/// 左栏：四类栏目（NavigationView pane 语义，§08.1 v4.6）。
+fn draw_settings_nav(
+    app: &mut SettingsUi<'_>,
+    ui: &mut egui::Ui,
+    nav_rect: egui::Rect,
+    p: &theme::Palette,
+) {
+    // 项高 36、圆角 4、图标 16 + 文字 14/20（B4）；点击切换栏目，A-5 起
+    // 支持键盘：进入设置页聚焦当前栏目，↑↓/Home/End 在左栏内循环并即时
+    // 切页（焦点锁在垂直方向，不进入右侧内容区）。
+    let mut nav_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(nav_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    nav_ui.spacing_mut().item_spacing.y = NAV_GAP;
+    // A-5（A-02）：进入设置页首帧把焦点交给当前栏目（open_settings 置位）。
+    if std::mem::take(&mut app.window.settings_focus_pending) {
+        nav_ui
+            .ctx()
+            .memory_mut(|m| m.request_focus(nav_id(app.draft.settings_category)));
+    }
+    // 键盘导航结果在绘制后统一应用，避免中途改选中导致同一帧两栏同时高亮。
+    let mut nav_focus_request: Option<SettingsCategory> = None;
+    for (idx, (cat, icon, label_key)) in NAV_CATS.iter().enumerate() {
+        let cat = *cat;
+        let icon = *icon;
+        let label_key = *label_key;
+        let selected = app.draft.settings_category == cat;
+        let label = crate::text::t(app.view.lang_effective, label_key);
+        let (resp, item_rect, radius) =
+            draw_settings_nav_item(&mut nav_ui, p, cat, icon, label, selected);
+        // A-4/A-01：焦点环（Tab 停靠点可见）+ Space/Enter 切换栏目。
+        if resp.has_focus() {
+            crate::ui::focus::paint_focus_ring(nav_ui.painter(), item_rect, radius, p);
+            // A-5/A-02：焦点锁在垂直箭头——↑↓ 只在左栏内循环，不进入
+            // 右侧内容区（Tab 仍可离开导航栏）。
+            nav_ui.ctx().memory_mut(|m| {
+                m.set_focus_lock_filter(
+                    resp.id,
+                    egui::EventFilter {
+                        vertical_arrows: true,
+                        ..Default::default()
+                    },
+                );
+            });
+            let (mut delta, mut jump) = (0_i32, None::<usize>);
+            nav_ui.input_mut(|i| {
+                if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+                    delta = 1;
+                } else if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                    delta = -1;
+                }
+                if i.consume_key(egui::Modifiers::NONE, egui::Key::Home) {
+                    jump = Some(0);
+                } else if i.consume_key(egui::Modifiers::NONE, egui::Key::End) {
+                    jump = Some(NAV_CATS.len() - 1);
+                }
+            });
+            let next = match jump {
+                Some(j) => Some(j),
+                None if delta != 0 => Some(nav_next_index(idx, delta, NAV_CATS.len())),
+                None => None,
+            };
+            if let Some(next) = next {
+                nav_focus_request = Some(NAV_CATS[next].0);
+            }
+        }
+        if resp.clicked() || crate::ui::focus::keyboard_activated(&mut nav_ui, &resp) {
+            app.set_settings_category(cat);
+        }
+    }
+    // A-5/A-02：统一应用键盘导航——切页 + 焦点跟随（同一帧请求，下一帧
+    // 呈现），保持「选中」与「焦点」同步移动。
+    if let Some(cat) = nav_focus_request {
+        app.set_settings_category(cat);
+        nav_ui.ctx().memory_mut(|m| m.request_focus(nav_id(cat)));
+        nav_ui.ctx().request_repaint();
+    }
+}
+
+/// 绘制单个设置页左栏导航项（交互、hover/选中过渡、指示条、图标与文字）。
+fn draw_settings_nav_item(
+    nav_ui: &mut egui::Ui,
+    p: &theme::Palette,
+    cat: SettingsCategory,
+    icon: char,
+    label: &str,
+    selected: bool,
+) -> (egui::Response, egui::Rect, egui::CornerRadius) {
+    // A-4：稳定 id 的焦点停靠点（Tab 顺序 = 栏目声明序；id 不随语言
+    // 切换漂移）。占位用 hover sense，点击/焦点由下方 interact 承担。
+    let (item_rect, _) =
+        nav_ui.allocate_exact_size(egui::vec2(NAV_W, NAV_ITEM_H), egui::Sense::hover());
+    let resp = nav_ui.interact(item_rect, nav_id(cat), egui::Sense::click());
+    // A-08：导航项 → Button + 栏目名 + 选中态。
+    crate::ui::focus::a11y_selected(&resp, egui::WidgetType::Button, selected, label);
+    // B7 真机修订（2026-09-12）：`Response::hovered()` 在本应用不生效，
+    // 悬停/光标改用与列表行同款的几何判定（rect_contains_pointer）；
+    // A-4：模态/禁用时统一由 `hover_ok` 阻断。
+    let hovered_now = crate::ui::focus::hover_ok(nav_ui, item_rect);
+    if hovered_now && !selected {
+        nav_ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let pressed_now = hovered_now && resp.is_pointer_button_down_on();
+    let radius = egui::CornerRadius::same(4);
+    // B7 悬停语言：选中项不铺 hover（避免盖过选中语义，沿用原分支）；
+    // 未选项 hover = control_hover、按下 = row_pressed。
+    // F-08：未选 hover 填充 0.10s 插值（透明 → control_hover）。
+    let ht = theme::anim_bool(
+        nav_ui.ctx(),
+        nav_id(cat).with("hover"),
+        hovered_now && !selected,
+        theme::FASTER,
+    );
+    // M2b：选中填充与 accent 指示条 0.10s 过渡（FASTER）。目标值仍由
+    // 既有分支决定：未选按下直出 row_pressed；其余把 hover 混合层再向
+    // row_selected 插值（关闭动效 / 快照下直出 0/1，与旧分支逐字节一致）。
+    let st = theme::anim_bool(
+        nav_ui.ctx(),
+        nav_id(cat).with("sel"),
+        selected,
+        theme::FASTER,
+    );
+    if pressed_now && !selected {
+        nav_ui
+            .painter()
+            .rect_filled(item_rect, radius, p.row_pressed);
+    } else if ht > 0.001 || st > 0.001 {
+        let hover_layer = theme::mix(egui::Color32::TRANSPARENT, p.control_hover, ht);
+        nav_ui.painter().rect_filled(
+            item_rect,
+            radius,
+            theme::mix(hover_layer, p.row_selected, st),
+        );
+    }
+    if st > 0.004 {
+        // 左缘 4×20 accent 指示条（radius 2，垂直居中）——S-08 与
+        // 导航图标/文字档位同步加粗加长。M2b：随 `st` 淡入淡出。
+        let indicator = egui::Rect::from_min_size(
+            egui::pos2(item_rect.left(), item_rect.center().y - NAV_BAR_H / 2.0),
+            egui::vec2(NAV_BAR_W, NAV_BAR_H),
+        );
+        nav_ui.painter().rect_filled(
+            indicator,
+            egui::CornerRadius::same(2),
+            theme::mix(egui::Color32::TRANSPARENT, p.accent_stroke, st),
+        );
+    }
+    // S-08：图标 20（内边距 12 + 槽位 20 居中）；文字距 16（左+48）；
+    // 选中项走语义 600，未选中 400。
+    // B7：未选项 hover 时图标/文字 text2→text 提亮。
+    let fg = if selected || hovered_now {
+        p.text
+    } else {
+        p.text2
+    };
+    let cy = item_rect.center().y;
+    nav_ui.painter().text(
+        egui::pos2(item_rect.left() + 12.0 + NAV_ICON / 2.0, cy),
+        egui::Align2::CENTER_CENTER,
+        icon,
+        egui::FontId::proportional(NAV_ICON),
+        fg,
+    );
+    let label_font = if selected {
+        crate::theme::semibold(14.0)
+    } else {
+        egui::FontId::proportional(14.0)
+    };
+    nav_ui.painter().text(
+        egui::pos2(item_rect.left() + 12.0 + NAV_ICON + NAV_ICON_GAP, cy),
+        egui::Align2::LEFT_CENTER,
+        label,
+        label_font,
+        fg,
+    );
+    (resp, item_rect, radius)
+}
+
+/// 内容区：按栏目分发（独立 ScrollArea；卡片族规格沿用 v4.2）。
+fn draw_settings_content(
+    app: &mut SettingsUi<'_>,
+    ui: &mut egui::Ui,
+    content_rect: egui::Rect,
+    p: &theme::Palette,
+    ctx: &egui::Context,
+) {
+    let mut content_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(content_rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    // v4.9（真机反馈"整体文字偏小"）：设置页内**未显式指定字号**的控件文本
+    // （checkbox / ComboBox / TextEdit / 弹出菜单项等 egui 默认 12.5）统一提到
+    // 14（Fluent body 档）；显式 `.size()` 的标题/描述不受影响。
+    {
+        let styles = content_ui.style_mut();
+        styles
+            .text_styles
+            .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
+        styles
+            .text_styles
+            .insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
+    }
+    egui::ScrollArea::vertical().show(&mut content_ui, |ui| {
+        match app.draft.settings_category {
+            SettingsCategory::Appearance => {
+                appearance::draw_appearance_card(app, ui, p);
+                appearance::draw_material_card(app, ui, p, ctx);
+                appearance::draw_background_image_card(app, ui, p, ctx);
+                appearance::draw_density_card(app, ui, p);
+                ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
+                appearance::draw_reset_appearance_card(app, ui, p);
+            }
+            SettingsCategory::General => {
+                general::draw_general_cards(app, ui, p);
+                ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
+                search::draw_keys_behavior_card(app, ui, p);
+                // P2-5.3②③：诊断卡（打开日志目录 / 导出诊断报告）。
+                ui.add_space(8.0);
+                general::draw_diagnostics_card(app, ui, p);
+            }
+            SettingsCategory::Search => {
+                search::draw_search_behavior_card(app, ui, p);
+                ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
+                                                        // 2026-12-08：索引范围（独立卡，避免行为卡继续膨胀）。
+                search::draw_index_scope_card(app, ui, p);
+                ui.add_space(theme::SETTINGS_CARD_GAP);
+                search::draw_search_engine_card(app, ui, p, ctx);
+                // N20：搜索历史卡（记录开关 + 清空）。
+                ui.add_space(8.0);
+                search::draw_history_card(app, ui, p);
+            }
+            SettingsCategory::Extensions => extensions::draw_extensions_card(app, ui, p),
+        }
+    });
 }
 
 #[cfg(test)]

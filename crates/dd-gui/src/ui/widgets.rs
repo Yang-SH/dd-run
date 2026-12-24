@@ -91,21 +91,28 @@ pub(crate) fn draw_icon_button(
     // 齿轮 24×24 恰好满格传 0。按下态仅在指针仍位于按钮上时呈现。
     // B7 修订：亮色 row_hover(#f5f5f5) 与底部同灰阶不可辨 → control_hover。
     let pressed_now = hovered_now && resp.is_pointer_button_down_on();
-    let fill = if pressed_now {
-        Some((p.row_pressed, shrink))
-    } else if hovered_now {
-        Some((p.control_hover, shrink))
-    } else {
-        None
-    };
-    if let Some((fill, inset)) = fill {
+    // M2a：hover 底与 glyph 提亮走 0.10s 过渡（FASTER）；按下态仍直出
+    // row_pressed + text（即时反馈不延迟）。关闭动效 / 快照下直出 0/1，
+    // 与旧三态分支逐字节一致。
+    let ht = theme::anim_bool(
+        ui.ctx(),
+        resp.id.with("hover"),
+        hovered_now && !pressed_now,
+        theme::FASTER,
+    );
+    if pressed_now || ht > 0.001 {
+        let fill = if pressed_now {
+            p.row_pressed
+        } else {
+            theme::mix(egui::Color32::TRANSPARENT, p.control_hover, ht)
+        };
         ui.painter()
-            .rect_filled(rect.shrink(inset), egui::CornerRadius::same(4), fill);
+            .rect_filled(rect.shrink(shrink), egui::CornerRadius::same(4), fill);
     }
-    let fg = if hovered_now || pressed_now {
+    let fg = if pressed_now {
         p.text
     } else {
-        p.text2
+        theme::mix(p.text2, p.text, ht)
     };
     ui.painter().text(
         rect.center(),

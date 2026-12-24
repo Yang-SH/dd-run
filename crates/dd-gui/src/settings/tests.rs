@@ -1769,3 +1769,29 @@ fn parse_index_roots_trims_dedupes_and_keeps_order() {
     let roots = parse_index_roots("C:\\; C:\\Work").expect("合法输入");
     assert_eq!(roots, vec!["C:\\".to_string(), "C:\\Work".to_string()]);
 }
+
+/// 1-A 金样：旧版 config.json（缺新字段 + 未知字段）→ 加载 → 写回 → 再加载，
+/// 两次加载结果字段级等价且新字段取默认值。
+#[test]
+fn old_config_roundtrip_is_fieldwise_stable() {
+    let legacy = r#"{"theme":"dark","open_view":"all","backdrop":"acrylic","material_opacity":55,"future_flag":{"v":[1,2]},"panel_pos_mode":"remember"}"#;
+    let first = Settings::parse_json(legacy);
+    assert_eq!(first.theme, ThemePref::Dark);
+    assert_eq!(first.open_view, OpenView::All);
+    assert_eq!(first.backdrop, Backdrop::Acrylic);
+    assert_eq!(first.material_opacity, 55);
+    assert!(first.search_apps, "缺失新字段回落默认 true");
+    assert!(first.file_search_use_everything);
+    assert_eq!(
+        first.unknown.len(),
+        1,
+        "仅 future_flag 保真，元数据/旧键被剔除"
+    );
+    let written = first.to_json_string();
+    let v: serde_json::Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(v["schema_version"], Settings::SCHEMA_VERSION);
+    assert_eq!(v["future_flag"]["v"][1], 2);
+    assert!(v.get("panel_pos_mode").is_none());
+    let second = Settings::parse_json(&written);
+    assert_eq!(second, first);
+}
