@@ -5,27 +5,50 @@
 
 use super::*;
 
-/// 常规栏（v4.8 功能态 + v4.9 Fluent 控件化）：「打开面板时显示」+
-/// 「全局热键」（可改：更改 = 捕获模式、恢复默认 = Alt+Space 一键还原）+
-/// 「开机自启」（功能态开关）+「语言」（v4.13 D38，ComboBox 三选）。
-/// 动作入口在 `app/keys.rs`（M6 批次 6.3；语言切换 apply_lang）。
+/// 常规栏（方案 v3.2 §6.3：6 个 L2 分区 + 24px 分区间距；同分区卡片间距 12）。
+/// 分区：启动与界面 / 快捷键 / 扩展与性能 / 效率工具 / 数据 / 关于与诊断。
 pub(super) fn draw_general_cards(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
+    let lang = app.view.lang_effective;
+    let gap = theme::SETTINGS_CARD_GAP;
+    // 首个 L2 分区标题与顶栏留 8px 呼吸（其余页首卡直接用卡片上边距）。
+    ui.add_space(8.0);
+    // ① 启动与界面
+    draw_section_title(ui, crate::text::t(lang, "set.group.boot"), p);
     draw_open_view_card(app, ui, p);
-    ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
+    ui.add_space(gap);
     draw_hotkey_card(app, ui, p);
-    ui.add_space(theme::SETTINGS_CARD_GAP);
+    ui.add_space(gap);
     draw_autostart_card(app, ui, p);
-    ui.add_space(theme::SETTINGS_CARD_GAP);
+    ui.add_space(gap);
     draw_lang_card(app, ui, p);
-    ui.add_space(theme::SETTINGS_CARD_GAP);
-    draw_warm_capacity_card(app, ui, p);
-    // 卡 6–10：自定义命令 / 片段 / 导入导出 / 使用数据 / 关于 / 命令热键。
-    draw_custom_commands_card(app, ui, p);
-    draw_snippets_card(app, ui, p);
-    draw_backup_card(app, ui, p);
-    draw_usage_card(app, ui, p);
-    draw_about_card(app, ui, p);
+    // ② 快捷键（命令热键回到与全局热键同区；按键与交互卡源在 search.rs）
+    ui.add_space(24.0);
+    draw_section_title(ui, crate::text::t(lang, "set.group.keys"), p);
     draw_command_hotkey_card(app, ui, p);
+    ui.add_space(gap);
+    super::search::draw_keys_behavior_card(app, ui, p);
+    // ③ 扩展与性能
+    ui.add_space(24.0);
+    draw_section_title(ui, crate::text::t(lang, "set.group.ext"), p);
+    draw_warm_capacity_card(app, ui, p);
+    // ④ 效率工具
+    ui.add_space(24.0);
+    draw_section_title(ui, crate::text::t(lang, "set.group.tools"), p);
+    draw_custom_commands_card(app, ui, p);
+    ui.add_space(gap);
+    draw_snippets_card(app, ui, p);
+    // ⑤ 数据
+    ui.add_space(24.0);
+    draw_section_title(ui, crate::text::t(lang, "set.group.data"), p);
+    draw_backup_card(app, ui, p);
+    ui.add_space(gap);
+    draw_usage_card(app, ui, p);
+    // ⑥ 关于与诊断（诊断置底）
+    ui.add_space(24.0);
+    draw_section_title(ui, crate::text::t(lang, "set.group.about"), p);
+    draw_about_card(app, ui, p);
+    ui.add_space(gap);
+    draw_diagnostics_card(app, ui, p);
 }
 
 /// 常规栏「打开面板时显示」卡（1-D：自 draw_general_cards 拆出）。
@@ -34,39 +57,20 @@ fn draw_open_view_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::P
     // ── 卡 1：打开面板时显示 ──
     let mut show_all = app.draft.settings.open_view == crate::settings::OpenView::All;
     let mut view_changed = false;
-    draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
-        card.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon_rect, _) =
-                ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-            ui.painter().text(
-                icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
-                egui::Align2::CENTER_CENTER,
-                '\u{E8A9}',
-                egui::FontId::proportional(CARD_ICON),
-                p.text2,
-            );
-            ui.add_space(12.0);
-            ui.vertical(|ui| {
-                ui.set_min_height(36.0);
-                ui.label(
-                    crate::theme::semibold_title(crate::text::t(lang, "set.openview.name"), 14.0)
-                        .color(p.text),
-                );
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(crate::text::t(lang, "set.openview.desc"))
-                            .size(12.0)
-                            .line_height(Some(theme::DESC_LINE_H))
-                            .color(p.text3),
-                    )
-                    .wrap(),
-                );
-            });
-        });
+    let glass = app.window.backdrop_active;
+    draw_settings_card_frame(ui, p, glass, |card| {
+        draw_card_header(
+            card,
+            '\u{E8A9}',
+            crate::text::t(lang, "set.openview.name"),
+            crate::text::t(lang, "set.openview.desc"),
+            theme::PageHue::Basic,
+            p,
+            glass,
+        );
         card.add_space(8.0);
         card.horizontal(|ui| {
-            ui.add_space(CARD_ICON + 12.0);
+            ui.add_space(ROW_INDENT);
             // S-01：自绘 Fluent 复选框（16×16、品牌填充、白勾、焦点环、
             // Space/Enter 切换），替换 egui 默认外观。
             if draw_checkbox(
@@ -110,24 +114,17 @@ fn draw_hotkey_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Pale
     let reset_w = fluent_button_width(ui, reset_text_btn, CONTROL_H);
     // 8 = Change 与 Reset 之间的 gap，4 = 卡片内右边距
     let buttons_total_w = change_w + reset_w + 8.0 + 4.0;
-    draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
+    let glass = app.window.backdrop_active;
+    draw_settings_card_frame(ui, p, glass, |card| {
         card.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon_rect, _) =
-                ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-            ui.painter().text(
-                icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
-                egui::Align2::CENTER_CENTER,
-                '\u{E92E}',
-                egui::FontId::proportional(CARD_ICON),
-                p.text2,
-            );
+            draw_card_badge(ui, '\u{E92E}', theme::PageHue::Basic, p, glass);
             ui.add_space(12.0);
             ui.vertical(|ui| {
                 ui.set_min_height(36.0);
                 ui.horizontal(|ui| {
                     ui.label(
-                        crate::theme::semibold_title(crate::text::t(lang, "set.hotkey.name"), 14.0)
+                        crate::theme::semibold_title(crate::text::t(lang, "set.hotkey.name"), 16.0)
                             .color(p.text),
                     );
                     // R-15：失败渲染口径（与扩展卡 shadow_warn 同款 danger 色），
@@ -194,7 +191,7 @@ fn draw_hotkey_current_row(
     // 当前组合行：「当前组合」+ 大号键帽 …… 右侧 [恢复默认][更改]
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        ui.add_space(CARD_ICON + 12.0);
+        ui.add_space(ROW_INDENT);
         ui.set_min_height(36.0);
         // combo 区：宽度 = available - buttons_total_w，下限 80px
         let combo_w = (ui.available_width() - buttons_total_w).max(80.0);
@@ -261,18 +258,11 @@ fn draw_autostart_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::P
     let lang = app.view.lang_effective;
     let autostart_on = app.draft.settings.autostart;
     let mut autostart_toggled = false;
-    draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
+    let glass = app.window.backdrop_active;
+    draw_settings_card_frame(ui, p, glass, |card| {
         card.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon_rect, _) =
-                ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-            ui.painter().text(
-                icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
-                egui::Align2::CENTER_CENTER,
-                '\u{E7E8}',
-                egui::FontId::proportional(CARD_ICON),
-                p.text2,
-            );
+            draw_card_badge(ui, '\u{E7E8}', theme::PageHue::Basic, p, glass);
             ui.add_space(12.0);
             // 右侧开关 40 宽 + 16 间距预算，左列 allocate_ui 锁宽——长英文
             // 描述在左列范围内换行，不再占满整行把开关顶到右缘叠画
@@ -284,7 +274,7 @@ fn draw_autostart_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::P
                     ui.label(
                         crate::theme::semibold_title(
                             crate::text::t(lang, "set.autostart.name"),
-                            14.0,
+                            16.0,
                         )
                         .color(p.text),
                     );
@@ -329,33 +319,24 @@ fn draw_lang_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palett
     let selected_idx = lang_pref as usize;
     // D42/K3：宽度自适应——内容短恒落下限 180（= D38 规格，行为不变）。
     let combo_w = dropdown_width(ui, &labels);
-    draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
+    let glass = app.window.backdrop_active;
+    draw_settings_card_frame(ui, p, glass, |card| {
         card.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            // 左：图标 + 标题描述（强制宽度 = available - combo_w - gap，
+            // 左：徽章 + 标题描述（强制宽度 = available - combo_w - gap，
             // 确保描述 Label 在此范围内 wrap，不再延伸覆盖右侧下拉）
             let left_w = (ui.available_width() - combo_w - 16.0).max(160.0);
             ui.allocate_ui(egui::vec2(left_w, 40.0), |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    let (icon_rect, _) = ui.allocate_exact_size(
-                        egui::vec2(CARD_ICON, CARD_ICON),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter().text(
-                        icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
-                        egui::Align2::CENTER_CENTER,
-                        '\u{E774}',
-                        egui::FontId::proportional(CARD_ICON),
-                        p.text2,
-                    );
+                    draw_card_badge(ui, '\u{E774}', theme::PageHue::Basic, p, glass);
                     ui.add_space(12.0);
                     ui.vertical(|ui| {
                         ui.set_min_height(40.0);
                         ui.label(
                             crate::theme::semibold_title(
                                 crate::text::t(lang_eff, "settings.lang.name"),
-                                14.0,
+                                16.0,
                             )
                             .color(p.text),
                         );
@@ -407,31 +388,22 @@ fn draw_warm_capacity_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &them
     // （内置 + sidecar 清单，pool.exts）vs 当前容量。
     let warm_installed = app.pool.exts.len();
     let warm_cap = app.draft.settings.warm_capacity as usize;
-    draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
+    let glass = app.window.backdrop_active;
+    draw_settings_card_frame(ui, p, glass, |card| {
         card.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let left_w = (ui.available_width() - warm_combo_w - 16.0).max(160.0);
             ui.allocate_ui(egui::vec2(left_w, 40.0), |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    let (icon_rect, _) = ui.allocate_exact_size(
-                        egui::vec2(CARD_ICON, CARD_ICON),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter().text(
-                        icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
-                        egui::Align2::CENTER_CENTER,
-                        '\u{E9F5}', // Processing：保活池容量语义
-                        egui::FontId::proportional(CARD_ICON),
-                        p.text2,
-                    );
+                    draw_card_badge(ui, '\u{E9F5}', theme::PageHue::Basic, p, glass);
                     ui.add_space(12.0);
                     ui.vertical(|ui| {
                         ui.set_min_height(40.0);
                         ui.label(
                             crate::theme::semibold_title(
                                 crate::text::t(lang_eff, "set.warm_capacity.name"),
-                                14.0,
+                                16.0,
                             )
                             .color(p.text),
                         );
@@ -504,43 +476,19 @@ pub(super) fn draw_command_hotkey_card(
     let bindings = app.draft.settings.command_hotkeys.clone();
     let full = bindings.len() >= crate::settings::COMMAND_HOTKEY_CAP;
     draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
-        card.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon_rect, _) =
-                ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-            ui.painter().text(
-                icon_rect.center() + egui::vec2(0.0, 1.0),
-                egui::Align2::CENTER_CENTER,
-                '\u{E92E}', // KeyboardStandard：命令热键语义
-                egui::FontId::proportional(CARD_ICON),
-                p.text2,
-            );
-            ui.add_space(12.0);
-            ui.vertical(|ui| {
-                ui.set_min_height(36.0);
-                ui.label(
-                    crate::theme::semibold_title(
-                        crate::text::t(lang, "set.commandhotkey.name"),
-                        14.0,
-                    )
-                    .color(p.text),
-                );
-                ui.add_space(2.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(crate::text::t(lang, "set.commandhotkey.desc"))
-                            .size(12.0)
-                            .line_height(Some(theme::DESC_LINE_H))
-                            .color(p.text3),
-                    )
-                    .wrap(),
-                );
-            });
-        });
+        draw_card_header(
+            card,
+            '\u{E92E}',
+            crate::text::t(lang, "set.commandhotkey.name"),
+            crate::text::t(lang, "set.commandhotkey.desc"),
+            theme::PageHue::Basic,
+            p,
+            app.window.backdrop_active,
+        );
         card.add_space(8.0);
         for (i, h) in bindings.iter().enumerate() {
             card.horizontal(|ui| {
-                ui.add_space(CARD_ICON + 12.0);
+                ui.add_space(ROW_INDENT);
                 ui.label(
                     egui::RichText::new(crate::settings::hotkey_combo_label(h.mods, h.vk))
                         .size(12.0)
@@ -565,7 +513,7 @@ pub(super) fn draw_command_hotkey_card(
         }
         card.add_space(4.0);
         card.horizontal(|ui| {
-            ui.add_space(CARD_ICON + 12.0);
+            ui.add_space(ROW_INDENT);
             if !full && fluent_button_small(ui, crate::text::t(lang, "set.commandhotkey.record"), p)
             {
                 record_clicked = true;
@@ -592,40 +540,19 @@ pub(super) fn draw_snippets_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p:
     let snippets = app.draft.settings.snippets.clone();
     let full = snippets.len() >= crate::settings::SNIPPET_CAP;
     draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
-        card.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon_rect, _) =
-                ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-            ui.painter().text(
-                icon_rect.center() + egui::vec2(0.0, 1.0),
-                egui::Align2::CENTER_CENTER,
-                '\u{E8C8}', // Copy：片段复制语义
-                egui::FontId::proportional(CARD_ICON),
-                p.text2,
-            );
-            ui.add_space(12.0);
-            ui.vertical(|ui| {
-                ui.set_min_height(36.0);
-                ui.label(
-                    crate::theme::semibold_title(crate::text::t(lang, "set.snippet.name"), 14.0)
-                        .color(p.text),
-                );
-                ui.add_space(2.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(crate::text::t(lang, "set.snippet.desc"))
-                            .size(12.0)
-                            .line_height(Some(theme::DESC_LINE_H))
-                            .color(p.text3),
-                    )
-                    .wrap(),
-                );
-            });
-        });
+        draw_card_header(
+            card,
+            '\u{E8C8}',
+            crate::text::t(lang, "set.snippet.name"),
+            crate::text::t(lang, "set.snippet.desc"),
+            theme::PageHue::Basic,
+            p,
+            app.window.backdrop_active,
+        );
         card.add_space(8.0);
         for sn in &snippets {
             card.horizontal(|ui| {
-                ui.add_space(CARD_ICON + 12.0);
+                ui.add_space(ROW_INDENT);
                 ui.label(
                     egui::RichText::new(&sn.name)
                         .size(12.0)
@@ -688,7 +615,7 @@ fn draw_snippet_add_form(
     // S-18：与同页 textbox 同源的 32px 自绘 Fluent 输入框（多行正文
     // 走 84px 多行变体），不再混用 egui 默认 TextEdit 外观。
     card.horizontal(|ui| {
-        ui.add_space(CARD_ICON + 12.0);
+        ui.add_space(ROW_INDENT);
         ui.label(
             egui::RichText::new(crate::text::t(lang, "set.snippet.name_label"))
                 .size(12.0)
@@ -723,7 +650,7 @@ fn draw_snippet_add_form(
     });
     card.add_space(4.0);
     card.horizontal(|ui| {
-        ui.add_space(CARD_ICON + 12.0);
+        ui.add_space(ROW_INDENT);
         let row_w = ui.available_width();
         ui.vertical(|ui| {
             ui.label(
@@ -745,7 +672,7 @@ fn draw_snippet_add_form(
     });
     if let Some(e) = &app.draft.snippet_err {
         card.horizontal(|ui| {
-            ui.add_space(CARD_ICON + 12.0);
+            ui.add_space(ROW_INDENT);
             ui.label(
                 egui::RichText::new(e)
                     .size(12.0)
@@ -756,7 +683,7 @@ fn draw_snippet_add_form(
     }
     card.add_space(4.0);
     card.horizontal(|ui| {
-        ui.add_space(CARD_ICON + 12.0);
+        ui.add_space(ROW_INDENT);
         if !full && fluent_button_small(ui, crate::text::t(lang, "set.snippet.add"), p) {
             add_clicked = true;
         }
@@ -775,18 +702,11 @@ pub(super) fn draw_about_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &t
     let update_available = app.view.update_available.clone();
     let autostart_check_on = app.draft.settings.check_updates;
     let mut autostart_check_toggled = false;
-    draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
+    let glass = app.window.backdrop_active;
+    draw_settings_card_frame(ui, p, glass, |card| {
         card.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon_rect, _) =
-                ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-            ui.painter().text(
-                icon_rect.center() + egui::vec2(0.0, 1.0),
-                egui::Align2::CENTER_CENTER,
-                '\u{E946}', // Fluent Info
-                egui::FontId::proportional(CARD_ICON),
-                p.text2,
-            );
+            draw_card_badge(ui, '\u{E946}', theme::PageHue::Basic, p, glass);
             ui.add_space(12.0);
             // 右侧开关 40 宽 + 16 间距预算，左列锁宽（autostart 卡同款修法）
             let left_w = (ui.available_width() - 40.0 - 16.0).max(160.0);
@@ -794,7 +714,7 @@ pub(super) fn draw_about_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &t
                 ui.vertical(|ui| {
                     ui.set_min_height(40.0);
                     ui.label(
-                        crate::theme::semibold_title(crate::text::t(lang, "set.about.name"), 14.0)
+                        crate::theme::semibold_title(crate::text::t(lang, "set.about.name"), 16.0)
                             .color(p.text),
                     );
                     ui.add_space(2.0);
@@ -823,7 +743,7 @@ pub(super) fn draw_about_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &t
         });
         card.add_space(8.0);
         card.horizontal(|ui| {
-            ui.add_space(CARD_ICON + 12.0);
+            ui.add_space(ROW_INDENT);
             if fluent_button_small(ui, crate::text::t(lang, "set.about.check"), p) {
                 check_clicked = true;
             }
@@ -833,7 +753,7 @@ pub(super) fn draw_about_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &t
         if update_available.is_some() {
             card.add_space(8.0);
             card.horizontal(|ui| {
-                ui.add_space(CARD_ICON + 12.0);
+                ui.add_space(ROW_INDENT);
                 if downloading {
                     ui.label(
                         egui::RichText::new(crate::text::t(lang, "set.about.downloading"))
@@ -865,38 +785,18 @@ pub(super) fn draw_usage_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &t
     let lang = app.view.lang_effective;
     let mut reset = false;
     draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
-        card.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon_rect, _) =
-                ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-            ui.painter().text(
-                icon_rect.center() + egui::vec2(0.0, 1.0),
-                egui::Align2::CENTER_CENTER,
-                '\u{E9D2}', // Fluent AreaChart（使用统计）
-                egui::FontId::proportional(CARD_ICON),
-                p.text2,
-            );
-            ui.add_space(12.0);
-            ui.vertical(|ui| {
-                ui.set_min_height(36.0);
-                ui.label(
-                    crate::theme::semibold_title(crate::text::t(lang, "set.usage.name"), 14.0)
-                        .color(p.text),
-                );
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(crate::text::t(lang, "set.usage.desc"))
-                            .size(12.0)
-                            .line_height(Some(theme::DESC_LINE_H))
-                            .color(p.text3),
-                    )
-                    .wrap(),
-                );
-            });
-        });
+        draw_card_header(
+            card,
+            '\u{E9D2}',
+            crate::text::t(lang, "set.usage.name"),
+            crate::text::t(lang, "set.usage.desc"),
+            theme::PageHue::Basic,
+            p,
+            app.window.backdrop_active,
+        );
         card.add_space(8.0);
         card.horizontal(|ui| {
-            ui.add_space(CARD_ICON + 12.0);
+            ui.add_space(ROW_INDENT);
             if fluent_button_small(ui, crate::text::t(lang, "set.usage.reset"), p) {
                 reset = true;
             }
@@ -957,7 +857,7 @@ pub(super) fn draw_backup_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &
     let backup_path = PaletteApp::settings_backup_path();
 
     draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
-        draw_backup_card_header(card, p, lang);
+        draw_backup_card_header(card, p, lang, app.window.backdrop_active);
         card.add_space(8.0);
         // ── 备份路径上屏（mono 截断，便于用户整行拷贝）──
         if let Some(path) = &backup_path {
@@ -980,7 +880,7 @@ pub(super) fn draw_backup_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &
         card.add_space(4.0);
         // ── 动作行：导出 + 导入并覆盖（两步确认）+ 备份环恢复（两步确认）──
         card.horizontal(|ui| {
-            ui.add_space(CARD_ICON + 12.0);
+            ui.add_space(ROW_INDENT);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 import_clicked = fluent_button(ui, import_label, p);
                 ui.add_space(theme::SETTINGS_CARD_GAP);
@@ -1014,39 +914,22 @@ pub(super) fn draw_backup_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &
     }
 }
 
-/// 常规栏「导入 / 导出设置」卡：卡头（图标 + 名称 + 描述）。
-fn draw_backup_card_header(card: &mut egui::Ui, p: &theme::Palette, lang: crate::settings::Lang) {
-    // ── 卡头：图标 + 名称 + 描述 ──
-    card.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let (icon_rect, _) =
-            ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-        ui.painter().text(
-            icon_rect.center() + egui::vec2(0.0, 1.0),
-            egui::Align2::CENTER_CENTER,
-            '\u{E8AB}', // Sync：迁移语义
-            egui::FontId::proportional(CARD_ICON),
-            p.text2,
-        );
-        ui.add_space(12.0);
-        ui.vertical(|ui| {
-            ui.set_min_height(36.0);
-            ui.label(
-                crate::theme::semibold_title(crate::text::t(lang, "set.backup.name"), 14.0)
-                    .color(p.text),
-            );
-            ui.add_space(2.0);
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(crate::text::t(lang, "set.backup.desc"))
-                        .size(12.0)
-                        .line_height(Some(theme::DESC_LINE_H))
-                        .color(p.text3),
-                )
-                .wrap(),
-            );
-        });
-    });
+/// 常规栏「导入 / 导出设置」卡：L1 卡头（蓝徽章 + 16/22 标题 + 12/18 描述）。
+fn draw_backup_card_header(
+    card: &mut egui::Ui,
+    p: &theme::Palette,
+    lang: crate::settings::Lang,
+    glass_card: bool,
+) {
+    draw_card_header(
+        card,
+        '\u{E8AB}',
+        crate::text::t(lang, "set.backup.name"),
+        crate::text::t(lang, "set.backup.desc"),
+        theme::PageHue::Basic,
+        p,
+        glass_card,
+    );
 }
 
 /// 常规栏「自定义命令」卡（N1，2026-10-04）：关键词直达 URL / 本地路径。
@@ -1087,43 +970,22 @@ pub(super) fn draw_custom_commands_card(
     }
 }
 
-/// 自定义命令卡头：图标 + 名称 + 描述 + 间距。
+/// 自定义命令卡头：L1 卡头（蓝徽章）+ 间距。
 fn draw_custom_commands_header(
-    _app: &SettingsUi<'_>,
+    app: &SettingsUi<'_>,
     card: &mut egui::Ui,
     lang: crate::settings::Lang,
     p: &theme::Palette,
 ) {
-    card.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let (icon_rect, _) =
-            ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-        ui.painter().text(
-            icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上
-            egui::Align2::CENTER_CENTER,
-            '\u{E71B}', // Link：直达语义
-            egui::FontId::proportional(CARD_ICON),
-            p.text2,
-        );
-        ui.add_space(12.0);
-        ui.vertical(|ui| {
-            ui.set_min_height(36.0);
-            ui.label(
-                crate::theme::semibold_title(crate::text::t(lang, "set.custom.name"), 14.0)
-                    .color(p.text),
-            );
-            ui.add_space(2.0);
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(crate::text::t(lang, "set.custom.desc"))
-                        .size(12.0)
-                        .line_height(Some(theme::DESC_LINE_H))
-                        .color(p.text3),
-                )
-                .wrap(),
-            );
-        });
-    });
+    draw_card_header(
+        card,
+        '\u{E71B}',
+        crate::text::t(lang, "set.custom.name"),
+        crate::text::t(lang, "set.custom.desc"),
+        theme::PageHue::Basic,
+        p,
+        app.window.backdrop_active,
+    );
     card.add_space(8.0);
 }
 
@@ -1144,7 +1006,7 @@ fn draw_custom_command_add_form(
     // ── 添加区 · 行 1：类型下拉 + 名称 + 关键词（均 CONTROL_H 高同线）──
     card.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        ui.add_space(CARD_ICON + 12.0);
+        ui.add_space(ROW_INDENT);
         if let Some(idx) = draw_fluent_dropdown(ui, kind_idx, &kind_labels, 110.0, p, true) {
             kind_picked = Some(idx);
         }
@@ -1170,7 +1032,7 @@ fn draw_custom_command_add_form(
     // ── 添加区 · 行 2：目标输入（flex）+「添加」按钮 ──
     card.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        ui.add_space(CARD_ICON + 12.0);
+        ui.add_space(ROW_INDENT);
         let add_label = crate::text::t(lang, "set.custom.add");
         let btn_w = fluent_button_width(ui, add_label, CONTROL_H);
         let target_w = (ui.available_width() - btn_w - 8.0).max(160.0);
@@ -1188,7 +1050,7 @@ fn draw_custom_command_add_form(
     });
     if let Some(err) = &app.draft.custom_add_err {
         card.horizontal(|ui| {
-            ui.add_space(CARD_ICON + 12.0);
+            ui.add_space(ROW_INDENT);
             ui.label(
                 egui::RichText::new(err.clone())
                     .size(12.0)
@@ -1266,7 +1128,7 @@ fn draw_custom_command_rows(
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         row_ui.spacing_mut().item_spacing.x = 0.0;
-        row_ui.add_space(CARD_ICON + 12.0);
+        row_ui.add_space(ROW_INDENT);
         row_ui.label(egui::RichText::new(&c.title).size(14.0).color(p.text));
         row_ui.add_space(12.0);
         row_ui.label(
@@ -1308,7 +1170,7 @@ fn draw_custom_command_rows(
     }
     if cmds.is_empty() {
         card.horizontal(|ui| {
-            ui.add_space(CARD_ICON + 12.0);
+            ui.add_space(ROW_INDENT);
             ui.label(
                 egui::RichText::new(crate::text::t(lang, "set.custom.none"))
                     .size(12.0)
@@ -1331,38 +1193,18 @@ pub(super) fn draw_diagnostics_card(
     let mut open_logs = false;
     let mut export_diag = false;
     draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
-        card.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon_rect, _) =
-                ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-            ui.painter().text(
-                icon_rect.center() + egui::vec2(0.0, 1.0),
-                egui::Align2::CENTER_CENTER,
-                '\u{E9D9}', // Fluent Diagnostic
-                egui::FontId::proportional(CARD_ICON),
-                p.text2,
-            );
-            ui.add_space(12.0);
-            ui.vertical(|ui| {
-                ui.set_min_height(36.0);
-                ui.label(
-                    crate::theme::semibold_title(crate::text::t(lang, "set.diag.name"), 14.0)
-                        .color(p.text),
-                );
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(crate::text::t(lang, "set.diag.desc"))
-                            .size(12.0)
-                            .line_height(Some(theme::DESC_LINE_H))
-                            .color(p.text3),
-                    )
-                    .wrap(),
-                );
-            });
-        });
+        draw_card_header(
+            card,
+            '\u{E9D9}',
+            crate::text::t(lang, "set.diag.name"),
+            crate::text::t(lang, "set.diag.desc"),
+            theme::PageHue::Basic,
+            p,
+            app.window.backdrop_active,
+        );
         card.add_space(8.0);
         card.horizontal(|ui| {
-            ui.add_space(CARD_ICON + 12.0);
+            ui.add_space(ROW_INDENT);
             if fluent_button_small(ui, crate::text::t(lang, "set.diag.open_logs"), p) {
                 open_logs = true;
             }

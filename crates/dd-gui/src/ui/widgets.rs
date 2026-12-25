@@ -101,10 +101,13 @@ pub(crate) fn draw_icon_button(
         theme::FASTER,
     );
     if pressed_now || ht > 0.001 {
+        // 方案 v3.2 §8 / §9：返回 / 齿轮等图标按钮 hover 叠 `wash_soft_on_panel`
+        // （HC 回退 control_hover，与现行一致）。
+        let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
         let fill = if pressed_now {
             p.row_pressed
         } else {
-            theme::mix(egui::Color32::TRANSPARENT, p.control_hover, ht)
+            theme::mix(egui::Color32::TRANSPARENT, s.nav_hover, ht)
         };
         ui.painter()
             .rect_filled(rect.shrink(shrink), egui::CornerRadius::same(4), fill);
@@ -372,6 +375,21 @@ pub(crate) fn paint_keys_at(ui: &mut egui::Ui, lang: Lang, origin: egui::Pos2, p
 /// proportional 12、圆角 4 → 5、padding 6 → 8（真机截图对齐）。
 pub(crate) fn paint_keycap(ui: &mut egui::Ui, rect: egui::Rect, cap: &str, p: &theme::Palette) {
     let r = rect.shrink(0.5); // 给 1px 描边留位置
+                              // 方案 v3.2 §9：Enter 实心主键帽（accent 底 + 白字，6.66 / 5.38）；
+                              // Esc 保持中性键帽；HC 回退现行中性键帽（逐像素不变）。
+    let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
+    if cap == "Enter" && !s.hc {
+        ui.painter()
+            .rect_filled(r, egui::CornerRadius::same(theme::KEYCAP_RADIUS), p.accent);
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            cap,
+            egui::FontId::proportional(theme::KEYCAP_FONT),
+            egui::Color32::WHITE,
+        );
+        return;
+    }
     ui.painter()
         .rect_filled(r, egui::CornerRadius::same(theme::KEYCAP_RADIUS), p.panel);
     ui.painter().rect_stroke(
@@ -387,6 +405,77 @@ pub(crate) fn paint_keycap(ui: &mut egui::Ui, rect: egui::Rect, cap: &str, p: &t
         egui::FontId::proportional(theme::KEYCAP_FONT),
         p.text2,
     );
+}
+
+/// 水平条：两端各 `fade` px 由透明渐变到实色（中段实色）。用 `Mesh` 逐顶点色
+/// 实现 alpha 渐变（方案 v3.2 §9 搜索框底线两端渐隐）。
+pub(crate) fn paint_hline_fade(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    color: egui::Color32,
+    fade: f32,
+) {
+    let w = rect.width();
+    if w <= 0.0 {
+        return;
+    }
+    let f = fade.min(w / 2.0);
+    let trans = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0);
+    let xs = [rect.left(), rect.left() + f, rect.right() - f, rect.right()];
+    let cols = [trans, color, color, trans];
+    let mut mesh = egui::Mesh::default();
+    for i in 0..4 {
+        mesh.colored_vertex(egui::pos2(xs[i], rect.top()), cols[i]);
+        mesh.colored_vertex(egui::pos2(xs[i], rect.bottom()), cols[i]);
+    }
+    for i in 0..3u32 {
+        let a = i * 2;
+        mesh.add_triangle(a, a + 1, a + 2);
+        mesh.add_triangle(a + 1, a + 2, a + 3);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// 1px 水平渐变线：自 `x_range.min` 的 `color` 渐隐到 `end_fraction` 处透明
+/// （方案 v3.2 §9 页脚顶边：accent_stroke → 88% 处透明）。
+pub(crate) fn paint_gradient_hline(
+    painter: &egui::Painter,
+    x_range: egui::Rangef,
+    y: f32,
+    color: egui::Color32,
+    end_fraction: f32,
+) {
+    let clear = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 0);
+    let end_x = x_range.min + (x_range.max - x_range.min) * end_fraction;
+    let mut mesh = egui::Mesh::default();
+    for (x, c) in [(x_range.min, color), (end_x, clear), (x_range.max, clear)] {
+        mesh.colored_vertex(egui::pos2(x, y), c);
+        mesh.colored_vertex(egui::pos2(x, y + 1.0), c);
+    }
+    for i in 0..2u32 {
+        let a = i * 2;
+        mesh.add_triangle(a, a + 1, a + 2);
+        mesh.add_triangle(a + 1, a + 2, a + 3);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// 列表分组标题行（方案 v3.2 §9）：前导 6px 品牌蓝圆点 + 12/16 `text3`；
+/// HC 不绘制圆点（保持现行左缩进 10px）。
+pub(crate) fn draw_list_group_header(ui: &mut egui::Ui, section: &str, p: &theme::Palette) {
+    ui.horizontal(|ui| {
+        let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
+        if s.hc {
+            ui.add_space(10.0);
+        } else {
+            ui.add_space(8.0);
+            let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 18.0), egui::Sense::hover());
+            ui.painter()
+                .circle_filled(dot_rect.center(), 3.0, p.accent_stroke);
+            ui.add_space(6.0);
+        }
+        ui.label(theme::semibold_title(section, 12.0).color(p.text3));
+    });
 }
 
 #[cfg(test)]

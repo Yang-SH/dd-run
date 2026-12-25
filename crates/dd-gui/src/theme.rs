@@ -17,6 +17,7 @@
 // 不变（批次 E 起 lib 内自引用统一写 `crate::`）；tests 原位保留在本文件。
 mod backdrop;
 mod palette;
+mod surface_palette;
 mod tokens;
 mod visuals;
 
@@ -33,6 +34,7 @@ pub use palette::{
     CTX_ITEM_PAD_X, CTX_MENU_MARGIN, CTX_MENU_MAX_W, CTX_MENU_MIN_W, CTX_MENU_PAD, CTX_SEP_H,
     CTX_SEP_INSET,
 };
+pub use surface_palette::{CatKind, PageHue, SurfacePalette};
 pub(crate) use tokens::mark_semibold_ready;
 pub(crate) use tokens::set_ui_animations;
 pub use tokens::ui_animations_enabled;

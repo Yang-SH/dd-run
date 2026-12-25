@@ -454,19 +454,21 @@ fn row_fills_are_material_aware() {
     use crate::settings::Backdrop;
     let p_light = Palette::of(false);
     let p_dark = Palette::of(true);
-    // 回退路径 = row_hover / row_selected 实色（既有观感不变）
+    // 回退路径 = hover 中性 `row_hover` + selected Brand Wash `row_sel`
+    // （方案 v3.2 §9：选中行 #203c55 / #d9e7f4）。
     for backdrop in [Backdrop::None, Backdrop::Mica, Backdrop::Acrylic] {
         let f = row_fills(true, backdrop, false);
         assert_eq!(f.hover, p_dark.row_hover);
-        assert_eq!(f.selected, p_dark.row_selected);
+        assert_eq!(f.selected, SurfacePalette::of(true).row_sel);
         let f = row_fills(false, backdrop, false);
         assert_eq!(f.hover, p_light.row_hover);
-        assert_eq!(f.selected, p_light.row_selected);
+        assert_eq!(f.selected, SurfacePalette::of(false).row_sel);
     }
     let f = row_fills(true, Backdrop::None, true);
     assert_eq!(f.hover, p_dark.row_hover);
-    assert_eq!(f.selected, p_dark.row_selected);
-    // 材质档 = 半透明玻璃（alpha < 255），且 selected 比 hover 重一档
+    assert_eq!(f.selected, SurfacePalette::of(true).row_sel);
+    // 材质档 = 半透明玻璃（alpha < 255），且 selected 比 hover 重一档；
+    // selected 改走 `row_sel_glass`（accent_stroke α18% / accent α12%）。
     let lm = row_fills(false, Backdrop::Mica, true);
     let la = row_fills(false, Backdrop::Acrylic, true);
     let dm = row_fills(true, Backdrop::Mica, true);
@@ -481,7 +483,7 @@ fn row_fills_are_material_aware() {
             "selected 必须重于 hover（平滑过渡）"
         );
     }
-    // 云母档强于亚克力档
+    // 云母档强于亚克力档（hover）
     assert!(
         lm.hover.a() > la.hover.a(),
         "亮色：云母 hover > 亚克力 hover"
@@ -490,21 +492,27 @@ fn row_fills_are_material_aware() {
         dm.hover.a() > da.hover.a(),
         "暗色：云母 hover > 亚克力 hover"
     );
-    // 定值锚点（亮·云母 黑 7%/10%、暗·云母 白 7.8%/10.2%、亚克力减半）
+    // 定值锚点（hover 保持中性玻璃分档；selected = 方案 §9 玻璃 wash）
     assert_eq!(lm.hover, Color32::from_rgba_unmultiplied(0, 0, 0, 18));
-    assert_eq!(lm.selected, Color32::from_rgba_unmultiplied(0, 0, 0, 26));
     assert_eq!(dm.hover, Color32::from_rgba_unmultiplied(255, 255, 255, 20));
-    assert_eq!(
-        dm.selected,
-        Color32::from_rgba_unmultiplied(255, 255, 255, 26)
-    );
     assert_eq!(la.hover, Color32::from_rgba_unmultiplied(0, 0, 0, 9));
-    assert_eq!(la.selected, Color32::from_rgba_unmultiplied(0, 0, 0, 15));
     assert_eq!(da.hover, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
-    assert_eq!(
-        da.selected,
-        Color32::from_rgba_unmultiplied(255, 255, 255, 15)
+    let light_sel = Color32::from_rgba_unmultiplied(
+        p_light.accent.r(),
+        p_light.accent.g(),
+        p_light.accent.b(),
+        31,
     );
+    let dark_sel = Color32::from_rgba_unmultiplied(
+        p_dark.accent_stroke.r(),
+        p_dark.accent_stroke.g(),
+        p_dark.accent_stroke.b(),
+        46,
+    );
+    assert_eq!(lm.selected, light_sel);
+    assert_eq!(la.selected, light_sel);
+    assert_eq!(dm.selected, dark_sel);
+    assert_eq!(da.selected, dark_sel);
 }
 
 /// 设置卡填充（2026-09-13）：非玻璃 = 实色 card；玻璃 = card 色 × alpha

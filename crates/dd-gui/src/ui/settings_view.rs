@@ -46,7 +46,13 @@ pub(crate) const CONTROL_H: f32 = 32.0; // 下拉框/标准按钮/输入框盒�
 pub(crate) const CONTROL_FONT_PT: f32 = 14.0; // 控件文字（body1 14/20）
 const POPUP_ITEM_H: f32 = 32.0; // 下拉 popup 选项行高（S-04）
 /// 设置卡片头图标边长（I-01：16 → 20，与导航/菜单图标同档）。
+/// 方案 v3.2 起仅作 HC 回退的纯 glyph 尺寸（常规主题的卡头 glyph 16 在
+/// [`CARD_BADGE`] 徽章内）；保留常量供既有单测与 HC 回退共用。
 pub(crate) const CARD_ICON: f32 = 20.0;
+/// L1 卡头彩色徽章边长（方案 v3.2 §5.2：28×28 圆角 6）。
+pub(crate) const CARD_BADGE: f32 = 28.0;
+/// 卡内内容行左槽缩进（方案 v3.2 §6.1：徽章 28 + gap 12 = 40）。
+pub(crate) const ROW_INDENT: f32 = CARD_BADGE + 12.0;
 
 /// 设置页左栏栏目（设计稿 08 v4.6，D27）：**纯视图状态**——不落盘、不改协议；
 /// 每次进入设置页经 `open_settings` 重置到首栏「外观」（B5）。
@@ -475,6 +481,9 @@ fn nav_next_index(cur: usize, delta: i32, n: usize) -> usize {
 /// "修改主题立即生效并持久化" + Esc 返回）。
 pub(crate) fn draw_settings(app: &mut SettingsUi<'_>, ui: &mut egui::Ui) {
     let p = theme::Palette::of(ui.visuals().dark_mode);
+    // 方案 v3.2 §8：顶栏 72px 品牌渐变氛围（`topbar_wash` → `panel`）+ 1px
+    // 品牌渐变细线；HC 下 `topbar_wash = None`，不绘制（根页 HC 金图不变）。
+    draw_settings_topbar_wash(ui, &p);
     if draw_settings_header(app, ui, &p) {
         app.go_back_focused(); // 返回 + 聚焦回落后页面的搜索框
     }
@@ -510,7 +519,46 @@ pub(crate) fn draw_settings(app: &mut SettingsUi<'_>, ui: &mut egui::Ui) {
     hotkey_dialog::draw_hotkey_capture_dialog(app, ui.ctx(), &p);
 }
 
-/// 设置页顶行（D3 + §08.1）：返回按钮 / 标题 / 版本徽标，返回是否点击了返回。
+/// 设置页顶栏品牌渐变氛围（方案 v3.2 §8）：72px 竖向渐变 `topbar_wash` →
+/// `panel`；底部 1px 品牌细线（自左 `accent_stroke` 渐隐到透明）。HC 下
+/// `topbar_wash` 为 `None`，整段不绘制。
+fn draw_settings_topbar_wash(ui: &egui::Ui, p: &theme::Palette) {
+    let dark = ui.visuals().dark_mode;
+    let s = theme::SurfacePalette::of(dark);
+    let Some(top) = s.topbar_wash else {
+        return;
+    };
+    const H: f32 = 72.0;
+    let avail = ui.available_rect_before_wrap();
+    let rect = egui::Rect::from_min_max(avail.min, egui::pos2(avail.max.x, avail.min.y + H));
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.left_top(), top);
+    mesh.colored_vertex(rect.right_top(), top);
+    mesh.colored_vertex(rect.right_bottom(), p.panel);
+    mesh.colored_vertex(rect.left_bottom(), p.panel);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    ui.painter().add(egui::Shape::mesh(mesh));
+    // 1px 品牌渐变线：左端半透明强调色 → 右端透明。
+    let y = rect.bottom() - 0.5;
+    let line = egui::Rect::from_min_max(
+        egui::pos2(rect.left(), y),
+        egui::pos2(rect.right(), y + 1.0),
+    );
+    let left = theme::mix(p.accent_stroke, egui::Color32::TRANSPARENT, 0.55);
+    let right = egui::Color32::TRANSPARENT;
+    let mut lmesh = egui::Mesh::default();
+    lmesh.colored_vertex(line.left_top(), left);
+    lmesh.colored_vertex(line.right_top(), right);
+    lmesh.colored_vertex(line.right_bottom(), right);
+    lmesh.colored_vertex(line.left_bottom(), left);
+    lmesh.add_triangle(0, 1, 2);
+    lmesh.add_triangle(0, 2, 3);
+    ui.painter().add(egui::Shape::mesh(lmesh));
+}
+
+/// 设置页顶行（D3 + §08.1）：返回按钮 / 品牌蓝竖条 + 标题 / 版本徽标，
+/// 返回是否点击了返回。
 fn draw_settings_header(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) -> bool {
     // ── 顶行（D3 + §08.1）：40px 高，与 01 / 07 顶行同构 ──
     // 在 40px 行矩形内手动锚定中心线 cy（返回按钮 28×28 子区、标题 painter
@@ -547,8 +595,15 @@ fn draw_settings_header(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::
         title_job.sections[0].format.extra_letter_spacing = crate::theme::title_tracking(20.0);
     }
     let title_galley = ui.ctx().fonts_mut(|f| f.layout_job(title_job));
+    // 方案 v3.2 §4 L0 专属标识：左侧 4×20 圆角 2 品牌蓝竖条（accent_stroke）。
+    let bar_rect = egui::Rect::from_min_size(
+        egui::pos2(back_rect.right() + 8.0, cy - 10.0),
+        egui::vec2(4.0, 20.0),
+    );
+    ui.painter()
+        .rect_filled(bar_rect, egui::CornerRadius::same(2), p.accent_stroke);
     ui.painter().galley(
-        egui::pos2(back_rect.right() + 8.0, cy - title_galley.size().y / 2.0),
+        egui::pos2(bar_rect.right() + 12.0, cy - title_galley.size().y / 2.0),
         title_galley,
         p.text,
     );
@@ -714,12 +769,13 @@ fn draw_settings_nav_item(
             .painter()
             .rect_filled(item_rect, radius, p.row_pressed);
     } else if ht > 0.001 || st > 0.001 {
-        let hover_layer = theme::mix(egui::Color32::TRANSPARENT, p.control_hover, ht);
-        nav_ui.painter().rect_filled(
-            item_rect,
-            radius,
-            theme::mix(hover_layer, p.row_selected, st),
-        );
+        // 方案 v3.2 §8：未选 hover = wash_soft（nav_hover）、选中 = wash_strong
+        // （nav_sel）；按下仍为 row_pressed。
+        let s = theme::SurfacePalette::of(nav_ui.visuals().dark_mode);
+        let hover_layer = theme::mix(egui::Color32::TRANSPARENT, s.nav_hover, ht);
+        nav_ui
+            .painter()
+            .rect_filled(item_rect, radius, theme::mix(hover_layer, s.nav_sel, st));
     }
     if st > 0.004 {
         // 左缘 4×20 accent 指示条（radius 2，垂直居中）——S-08 与
@@ -793,30 +849,30 @@ fn draw_settings_content(
     egui::ScrollArea::vertical().show(&mut content_ui, |ui| {
         match app.draft.settings_category {
             SettingsCategory::Appearance => {
+                // 方案 v3.2 §6.1：材质徽章卡 → 材质卡（可缩放圆角与边框）→ 背景图卡
+                // → 形状卡（圆角 + 边框，仅非玻璃）→ 密度卡 → 重置卡（置底）。
                 appearance::draw_appearance_card(app, ui, p);
                 appearance::draw_material_card(app, ui, p, ctx);
                 appearance::draw_background_image_card(app, ui, p, ctx);
+                appearance::draw_shape_card(app, ui, p, ctx);
                 appearance::draw_density_card(app, ui, p);
                 ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
                 appearance::draw_reset_appearance_card(app, ui, p);
             }
             SettingsCategory::General => {
+                // 方案 v3.2 §6.2：常规页统一 6 分区（启动 / 按键 / 扩展 / 工具 /
+                // 数据 / 关于，诊断并入关于区置底），分区间距 24。
                 general::draw_general_cards(app, ui, p);
-                ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
-                search::draw_keys_behavior_card(app, ui, p);
-                // P2-5.3②③：诊断卡（打开日志目录 / 导出诊断报告）。
-                ui.add_space(8.0);
-                general::draw_diagnostics_card(app, ui, p);
             }
             SettingsCategory::Search => {
-                search::draw_search_behavior_card(app, ui, p);
+                // 方案 v3.2 §6.4：搜索内容（三行）→ 文件搜索（Everything + 索引范围）
+                // → 搜索引擎 → 搜索历史，四卡间距统一 12。
+                search::draw_search_content_card(app, ui, p);
                 ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
-                                                        // 2026-12-08：索引范围（独立卡，避免行为卡继续膨胀）。
-                search::draw_index_scope_card(app, ui, p);
+                search::draw_file_search_card(app, ui, p);
                 ui.add_space(theme::SETTINGS_CARD_GAP);
                 search::draw_search_engine_card(app, ui, p, ctx);
-                // N20：搜索历史卡（记录开关 + 清空）。
-                ui.add_space(8.0);
+                ui.add_space(theme::SETTINGS_CARD_GAP);
                 search::draw_history_card(app, ui, p);
             }
             SettingsCategory::Extensions => extensions::draw_extensions_card(app, ui, p),

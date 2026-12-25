@@ -176,16 +176,12 @@ fn draw_row_content(
                 .truncate(),
             );
         } else {
-            // N6：命中字符段用强调色（`Palette::accent_stroke`——随
-            // ColorizationMode 三档；暗色亮 / 亮色暗，两态文本对比度皆可）。
+            // N6 / 方案 v3.2 §9：命中字符段统一用 `row_sel_highlight`
+            // （暗 #70b3fa / 亮 #0b5ea8；对普通 / hover / 选中 wash 底均 ≥4.5；
+            // HC 回退 accent_stroke）。
+            let hi = theme::SurfacePalette::of(ui.visuals().dark_mode).row_sel_highlight;
             title_ui.add(
-                egui::Label::new(title_job(
-                    &item.title,
-                    highlight,
-                    m.title_pt,
-                    p.accent_stroke,
-                ))
-                .truncate(),
+                egui::Label::new(title_job(&item.title, highlight, m.title_pt, hi)).truncate(),
             );
         }
         // 右列：文件结果 = 所在文件夹路径（**中段省略**，无论文件名多长
@@ -204,6 +200,25 @@ struct RowTrail {
     width: f32,
     file_item: bool,
     invalid_direct: bool,
+    /// 方案 v3.2 §9：右列为「类别标签」时给轻色 chip 的类别（文件路径 /
+    /// 提示 / 窗口进程名 / 失效直达均不画 chip）。
+    category_kind: Option<theme::CatKind>,
+}
+
+/// 结果类别 → chip 类别（应用蓝 / 命令青 / 网页紫 / 文件橙 / 计算绿）。
+fn category_kind_for(item: &PanelItem) -> theme::CatKind {
+    use theme::CatKind;
+    let short = item
+        .ext_id
+        .strip_prefix("com.ddrun.")
+        .unwrap_or(item.ext_id.as_str());
+    match short {
+        "apps" => CatKind::App,
+        "websearch" | "bookmarks" => CatKind::Web,
+        "filesearch" => CatKind::File,
+        "calc" => CatKind::Calc,
+        _ => CatKind::Command,
+    }
 }
 
 /// 计算右列文本与宽度（文件路径/提示副标题/类别徽标）。
@@ -238,15 +253,31 @@ fn row_trail_info(
     } else {
         CAT_LABEL_MAX_W
     };
+    let category_kind = (full.as_deref().is_some()
+        && !invalid_direct
+        && !hint_item
+        && !file_item
+        && !is_window_item(item)
+        && show_category)
+        .then(|| category_kind_for(item));
     let width = full
         .as_deref()
-        .map(|s| text_width(ui, s, font_cat.clone()).min(trail_cap))
+        .map(|s| {
+            let text_w = text_width(ui, s, font_cat.clone()).min(trail_cap);
+            // chip 左右 padding 8+8（`.cat-chip` 高 20 / 圆角 10）。
+            if category_kind.is_some() {
+                text_w + 16.0
+            } else {
+                text_w
+            }
+        })
         .unwrap_or(0.0);
     RowTrail {
         full,
         width,
         file_item,
         invalid_direct,
+        category_kind,
     }
 }
 
@@ -269,6 +300,25 @@ fn draw_row_trail(
     } else {
         trail_text.clone()
     };
+    if let Some(kind) = trail.category_kind {
+        // 方案 v3.2 §9：行右列类别轻色 chip（高 20 / 圆角 10 / 左右 8px；
+        // 前景 = 页色相，底 = `cat_chip_*`；HC 回退 `chip_bg` + `text3`）。
+        let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let (chip_rect, _) =
+                ui.allocate_exact_size(egui::vec2(trail.width, 20.0), egui::Sense::hover());
+            ui.painter()
+                .rect_filled(chip_rect, egui::CornerRadius::same(10), s.cat_bg(kind));
+            ui.painter().text(
+                chip_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                &disp,
+                font_cat.clone(),
+                s.cat_fg(kind),
+            );
+        });
+        return;
+    }
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.add_sized(
             egui::vec2(trail.width, m.title_pt + 2.0),

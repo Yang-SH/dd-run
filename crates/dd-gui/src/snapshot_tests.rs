@@ -356,6 +356,34 @@ fn settings_page_harness(
     })
 }
 
+/// 金图 12a：设置-外观页亮色（方案 v3.2：亮色 wash / 顶栏渐变 / 紫徽章，
+/// 暗色金图无法覆盖亮色专属值 #d9e7f4 / #d1d1d1 / #7aa4c8）。
+#[test]
+#[ignore = "需 GPU/wgpu 适配器，由 CI snapshot job 显式运行（-- --ignored）"]
+fn snapshot_settings_appearance_light() {
+    let mut harness = snapshot_harness(egui::Theme::Light, fixture_items(), |app| {
+        let mut page = crate::navigation::PageState::root(Vec::new());
+        page.is_settings = true;
+        app.view_mut().stack.push(page);
+    });
+    harness.run();
+    harness.snapshot("settings_appearance_light");
+}
+
+/// 金图 12b：设置-常规页亮色（6 分区 + 亮色卡片描边 / wash 选中底）。
+#[test]
+#[ignore = "需 GPU/wgpu 适配器，由 CI snapshot job 显式运行（-- --ignored）"]
+fn snapshot_settings_general_light() {
+    let mut harness = snapshot_harness(egui::Theme::Light, fixture_items(), |app| {
+        let mut page = crate::navigation::PageState::root(Vec::new());
+        page.is_settings = true;
+        app.view_mut().stack.push(page);
+        app.draft_mut().settings_category = crate::ui::settings_view::SettingsCategory::General;
+    });
+    harness.run();
+    harness.snapshot("settings_general_light");
+}
+
 /// 金图 11：设置-常规页（打开视图 radio 卡 / 热键卡 / 自启占位 / 片段与自定义命令）。
 #[test]
 #[ignore = "需 GPU/wgpu 适配器，由 CI snapshot job 显式运行（-- --ignored）"]

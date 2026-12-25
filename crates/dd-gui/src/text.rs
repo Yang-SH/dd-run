@@ -406,11 +406,33 @@ const I18N: &[(&str, &str, &str)] = &[
     ("set.theme.follow", "跟随系统", "Use system setting"),
     ("set.theme.light", "亮色", "Light"),
     ("set.theme.dark", "暗色", "Dark"),
-    ("set.backdrop.name", "窗口材质与边框", "Window material & border"),
+    ("set.backdrop.name", "窗口材质", "Window material"),
+    // 方案 v3.2：材质与形状拆卡后的新卡（窗口圆角与边框）。
+    ("set.shape.name", "窗口圆角与边框", "Window corners & border"),
     (
-        "set.backdrop.desc",
-        "窗口材质、圆角与面板描边，均即时生效",
-        "Window material, corner shape and panel border, applied instantly",
+        "set.shape.desc",
+        "窗口四角的圆角偏好，以及材质生效时的面板描边",
+        "Corner rounding for the window and the panel border when a material is active",
+    ),
+    // ── 常规页分区名（方案 v3.2 §6.3，L2 分区标题行）──
+    ("set.group.boot", "启动与界面", "Startup & interface"),
+    ("set.group.keys", "快捷键", "Shortcuts"),
+    ("set.group.ext", "扩展与性能", "Extensions & performance"),
+    ("set.group.tools", "效率工具", "Productivity tools"),
+    ("set.group.data", "数据", "Data"),
+    ("set.group.about", "关于与诊断", "About & diagnostics"),
+    // ── 搜索页卡头（方案 v3.2 §6.4）──
+    ("set.search.content.name", "搜索内容", "Search content"),
+    (
+        "set.search.content.desc",
+        "选择哪些内容参与搜索；关闭后对应来源不再出现在首屏与结果中",
+        "Choose which content is searched; disabled sources no longer appear on the home view or in results",
+    ),
+    ("set.search.file.name", "文件搜索", "File search"),
+    (
+        "set.search.file.desc",
+        "本地文件搜索后端与内置索引范围；Everything 不可用时自动回退内置索引",
+        "Local file search backend and built-in index scope; falls back to the built-in index when Everything is unavailable",
     ),
     // ── 窗口材质与边框卡四行（2026-09-13，参考 DeskBox 外观设置）──
     ("set.material.name", "材质", "Material"),

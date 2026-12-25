@@ -17,40 +17,19 @@ pub(super) fn draw_appearance_card(
 ) {
     let dark = ui.visuals().dark_mode;
     let lang = app.view.lang_effective;
+    let glass = app.window.backdrop_active;
     let mut pick: Option<crate::settings::ThemePref> = None;
-    draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
-        // 主题 icon + 名称 + 描述（16px / 14/20 / 12/16 fg-2 / text / text-3）
-        // item_spacing.x 清零：gap 严格 12px（§08 CSS setting-row gap），不受
-        // egui 默认 8px item_spacing 叠加影响。
-        card.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon_rect, _) =
-                ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-            ui.painter().text(
-                icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
-                egui::Align2::CENTER_CENTER,
-                '\u{E790}',
-                egui::FontId::proportional(CARD_ICON),
-                p.text2,
-            );
-            ui.add_space(12.0); // gap 12（§08 CSS setting-row gap）
-            ui.vertical(|ui| {
-                ui.set_min_height(36.0);
-                ui.label(
-                    crate::theme::semibold_title(crate::text::t(lang, "set.theme.name"), 14.0)
-                        .color(p.text),
-                );
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(crate::text::t(lang, "set.theme.desc"))
-                            .size(12.0)
-                            .line_height(Some(theme::DESC_LINE_H))
-                            .color(p.text3),
-                    )
-                    .wrap(),
-                );
-            });
-        });
+    draw_settings_card_frame(ui, p, glass, |card| {
+        // L1 卡头：紫徽章 + 16/22 标题 + 12/18 描述（方案 v3.2 §5.2）
+        draw_card_header(
+            card,
+            '\u{E790}',
+            crate::text::t(lang, "set.theme.name"),
+            crate::text::t(lang, "set.theme.desc"),
+            theme::PageHue::Appearance,
+            p,
+            glass,
+        );
         card.add_space(8.0);
         // radio-cards（三张等宽，gap 8px）
         // 真机 2026-09-04 修复"右边框线被盖/超出"：宽度必须在**卡片内**实测
@@ -99,12 +78,9 @@ pub(super) fn draw_appearance_card(
     }
 }
 
-/// 外观栏：「窗口材质与边框」卡（窗口材质与边框方案 P1–P4，2026-09-13，
-/// 参考 DeskBox「外观 → 窗口材质与边框」）：卡头描述跟随当前材质；四行 =
-/// 材质三选 pill（P1，互斥单值 `backdrop`）+ 不透明度滑杆（P2）+ 窗口圆角
-/// 三选（P3）+ 面板边框三选（P4）。pill 复用 `draw_density_pill` 口径
-/// （F2 同构，三选等宽）；材质未生效（回退 / Win10）时滑杆与边框行置灰
-/// （`add_enabled_ui`，与 S6 降级语义一致——圆角行与材质无关保持可用）。
+/// 外观栏：「窗口材质」卡（方案 v3.2 §6.2 拆卡后）：材质三选 pill（P1）+
+/// 着色（模式 pill + 自定义色 + 强度）+ 不透明度滑杆（P2）。窗口圆角 / 面板
+/// 边框拆到 [`draw_shape_card`]。材质未生效（回退 / Win10）时着色 / 滑杆置灰。
 /// P2 滑杆即时生效不落盘，松手（`drag_released`）时统一 `settings.save()`。
 pub(super) fn draw_material_card(
     app: &mut SettingsUi<'_>,
@@ -121,8 +97,6 @@ pub(super) fn draw_material_card(
     let bg_set = app.draft.settings.background_image_path.is_some();
     // 开关状态在闭包外读取、闭包内只收集点击结果（避免闭包内 &mut self 冲突）。
     let mut picked_material: Option<crate::settings::Backdrop> = None;
-    let mut picked_corner: Option<crate::settings::CornerPref> = None;
-    let mut picked_border: Option<crate::settings::BorderMode> = None;
     let mut opacity_tmp = app.draft.settings.material_opacity;
     let mut opacity_changed = false;
     let mut opacity_released = false;
@@ -134,10 +108,9 @@ pub(super) fn draw_material_card(
     let mut intensity_tmp = app.draft.settings.custom_tint_intensity;
     let mut intensity_changed = false;
     let mut intensity_released = false;
-    let corner_current = app.draft.settings.corner_pref;
-    let border_current = app.draft.settings.border_mode;
-    draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
-        draw_material_header(card, lang, p, material, bg_set);
+    let glass = app.window.backdrop_active;
+    draw_settings_card_frame(ui, p, glass, |card| {
+        draw_material_header(card, lang, p, material, bg_set, glass);
         if let Some(b) = draw_backdrop_pills(card, lang, p, dark, material, bg_set) {
             picked_material = Some(b);
         }
@@ -167,19 +140,6 @@ pub(super) fn draw_material_card(
         );
         opacity_changed = oc;
         opacity_released = or;
-        if let Some(c) = draw_corner_pills(card, lang, p, dark, corner_current) {
-            picked_corner = Some(c);
-        }
-        if let Some(b) = draw_border_pills(
-            card,
-            lang,
-            p,
-            dark,
-            material_active && !bg_set,
-            border_current,
-        ) {
-            picked_border = Some(b);
-        }
     });
     if let Some(backdrop) = picked_material {
         app.apply_backdrop(ctx, backdrop);
@@ -204,6 +164,49 @@ pub(super) fn draw_material_card(
     if intensity_released {
         app.save_settings_with_feedback();
     }
+}
+
+/// 外观栏：「窗口圆角与边框」卡（方案 v3.2 §6.2 自材质卡拆出的新卡）：
+/// L2「窗口圆角」三选 pill + L2「面板边框」三选 pill（材质未生效时置灰）。
+pub(super) fn draw_shape_card(
+    app: &mut SettingsUi<'_>,
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    ctx: &egui::Context,
+) {
+    let dark = ui.visuals().dark_mode;
+    let lang = app.view.lang_effective;
+    let material_active = app.window.backdrop_active;
+    let bg_set = app.draft.settings.background_image_path.is_some();
+    let corner_current = app.draft.settings.corner_pref;
+    let border_current = app.draft.settings.border_mode;
+    let mut picked_corner: Option<crate::settings::CornerPref> = None;
+    let mut picked_border: Option<crate::settings::BorderMode> = None;
+    let glass = app.window.backdrop_active;
+    draw_settings_card_frame(ui, p, glass, |card| {
+        draw_card_header(
+            card,
+            '\u{E771}',
+            crate::text::t(lang, "set.shape.name"),
+            crate::text::t(lang, "set.shape.desc"),
+            theme::PageHue::Appearance,
+            p,
+            glass,
+        );
+        if let Some(c) = draw_corner_pills(card, lang, p, dark, corner_current) {
+            picked_corner = Some(c);
+        }
+        if let Some(b) = draw_border_pills(
+            card,
+            lang,
+            p,
+            dark,
+            material_active && !bg_set,
+            border_current,
+        ) {
+            picked_border = Some(b);
+        }
+    });
     if let Some(pref) = picked_corner {
         app.apply_corner_pref(pref);
     }
@@ -212,44 +215,25 @@ pub(super) fn draw_material_card(
     }
 }
 
-/// 材质卡头部 + 背景图生效提示（1-D：自 draw_material_card 拆出）。
+/// 材质卡头部 + 背景图生效提示（L1 卡头：紫徽章 + `set.backdrop.name` +
+/// 当前材质描述，描述键由注册表 `Backdrop::desc_key` 派生）。
 fn draw_material_header(
     card: &mut egui::Ui,
     lang: crate::settings::Lang,
     p: &theme::Palette,
     material: crate::settings::Backdrop,
     bg_set: bool,
+    glass_card: bool,
 ) {
-    card.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let (icon_rect, _) =
-            ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-        ui.painter().text(
-            icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
-            egui::Align2::CENTER_CENTER,
-            '\u{E771}',
-            egui::FontId::proportional(CARD_ICON),
-            p.text2,
-        );
-        ui.add_space(12.0);
-        ui.vertical(|ui| {
-            ui.set_min_height(36.0);
-            ui.label(
-                crate::theme::semibold_title(crate::text::t(lang, "set.backdrop.name"), 14.0)
-                    .color(p.text),
-            );
-            ui.add(
-                egui::Label::new(
-                    // M1：描述键由注册表派生（`Backdrop::desc_key`）
-                    egui::RichText::new(crate::text::t(lang, material.desc_key()))
-                        .size(12.0)
-                        .line_height(Some(theme::DESC_LINE_H))
-                        .color(p.text3),
-                )
-                .wrap(),
-            );
-        });
-    });
+    draw_card_header(
+        card,
+        '\u{E771}',
+        crate::text::t(lang, "set.backdrop.name"),
+        crate::text::t(lang, material.desc_key()),
+        theme::PageHue::Appearance,
+        p,
+        glass_card,
+    );
     // T9：背景图生效提示（材质行置灰的原因与恢复条件）
     if bg_set {
         card.label(
@@ -273,17 +257,11 @@ fn draw_backdrop_pills(
 ) -> Option<crate::settings::Backdrop> {
     let mut picked = None;
     card.add_space(8.0);
-    card.label(
-        egui::RichText::new(crate::text::t(lang, "set.material.name"))
-            .font(crate::theme::semibold(14.0))
-            .line_height(Some(20.0))
-            .color(p.text),
-    );
-    card.add_space(2.0);
+    draw_section_title(card, crate::text::t(lang, "set.material.name"), p);
     card.label(
         egui::RichText::new(crate::text::t(lang, "set.material.desc"))
             .size(12.0)
-            .line_height(Some(theme::DESC_LINE_H))
+            .line_height(Some(16.0))
             .color(p.text3),
     );
     card.add_space(6.0);
@@ -331,17 +309,11 @@ fn draw_colorization_section(
     let mut edit = MaterialColorEdit::default();
     let gap = 8.0;
     card.add_space(8.0);
-    card.label(
-        egui::RichText::new(crate::text::t(lang, "set.color.name"))
-            .font(crate::theme::semibold(14.0))
-            .line_height(Some(20.0))
-            .color(p.text),
-    );
-    card.add_space(2.0);
+    draw_section_title(card, crate::text::t(lang, "set.color.name"), p);
     card.label(
         egui::RichText::new(crate::text::t(lang, "set.color.desc"))
             .size(12.0)
-            .line_height(Some(theme::DESC_LINE_H))
+            .line_height(Some(16.0))
             .color(p.text3),
     );
     card.add_space(6.0);
@@ -429,18 +401,12 @@ fn draw_material_opacity_section(
     let mut changed = false;
     let mut released = false;
     card.add_space(8.0);
-    card.label(
-        egui::RichText::new(crate::text::t(lang, "set.opacity.name"))
-            .font(crate::theme::semibold(14.0))
-            .line_height(Some(20.0))
-            .color(p.text),
-    );
-    card.add_space(2.0);
+    draw_section_title(card, crate::text::t(lang, "set.opacity.name"), p);
     card.add(
         egui::Label::new(
             egui::RichText::new(crate::text::t(lang, "set.opacity.desc"))
                 .size(12.0)
-                .line_height(Some(theme::DESC_LINE_H))
+                .line_height(Some(16.0))
                 .color(p.text3),
         )
         .wrap(),
@@ -473,17 +439,11 @@ fn draw_corner_pills(
     let gap = 8.0;
     let mut picked = None;
     card.add_space(8.0);
-    card.label(
-        egui::RichText::new(crate::text::t(lang, "set.corner.name"))
-            .font(crate::theme::semibold(14.0))
-            .line_height(Some(20.0))
-            .color(p.text),
-    );
-    card.add_space(2.0);
+    draw_section_title(card, crate::text::t(lang, "set.corner.name"), p);
     card.label(
         egui::RichText::new(crate::text::t(lang, "set.corner.desc"))
             .size(12.0)
-            .line_height(Some(theme::DESC_LINE_H))
+            .line_height(Some(16.0))
             .color(p.text3),
     );
     card.add_space(6.0);
@@ -530,17 +490,11 @@ fn draw_border_pills(
     let gap = 8.0;
     let mut picked = None;
     card.add_space(8.0);
-    card.label(
-        egui::RichText::new(crate::text::t(lang, "set.border.name"))
-            .font(crate::theme::semibold(14.0))
-            .line_height(Some(20.0))
-            .color(p.text),
-    );
-    card.add_space(2.0);
+    draw_section_title(card, crate::text::t(lang, "set.border.name"), p);
     card.label(
         egui::RichText::new(crate::text::t(lang, "set.border.desc"))
             .size(12.0)
-            .line_height(Some(theme::DESC_LINE_H))
+            .line_height(Some(16.0))
             .color(p.text3),
     );
     card.add_space(6.0);
@@ -611,7 +565,7 @@ pub(super) fn draw_background_image_card(
     let fit_current = app.draft.settings.background_image_fit;
     let bg_err = app.draft.bg_err.clone();
     draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
-        draw_bg_header(card, lang, p);
+        draw_bg_header(card, lang, p, app.window.backdrop_active);
         let (apply, clear) = draw_bg_path_row(
             card,
             lang,
@@ -669,37 +623,22 @@ pub(super) fn draw_background_image_card(
     }
 }
 
-/// 背景图卡头部（1-D：自 draw_background_image_card 拆出）。
-fn draw_bg_header(card: &mut egui::Ui, lang: crate::settings::Lang, p: &theme::Palette) {
-    card.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let (icon_rect, _) =
-            ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-        ui.painter().text(
-            icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上
-            egui::Align2::CENTER_CENTER,
-            '\u{E91B}',
-            egui::FontId::proportional(CARD_ICON),
-            p.text2,
-        );
-        ui.add_space(12.0);
-        ui.vertical(|ui| {
-            ui.set_min_height(36.0);
-            ui.label(
-                crate::theme::semibold_title(crate::text::t(lang, "set.bgimg.name"), 14.0)
-                    .color(p.text),
-            );
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(crate::text::t(lang, "set.bgimg.desc"))
-                        .size(12.0)
-                        .line_height(Some(theme::DESC_LINE_H))
-                        .color(p.text3),
-                )
-                .wrap(),
-            );
-        });
-    });
+/// 背景图卡头部（L1 卡头：紫徽章）。
+fn draw_bg_header(
+    card: &mut egui::Ui,
+    lang: crate::settings::Lang,
+    p: &theme::Palette,
+    glass: bool,
+) {
+    draw_card_header(
+        card,
+        '\u{E91B}',
+        crate::text::t(lang, "set.bgimg.name"),
+        crate::text::t(lang, "set.bgimg.desc"),
+        theme::PageHue::Appearance,
+        p,
+        glass,
+    );
 }
 
 /// 背景图路径输入 + 应用/清除 + 错误行（1-D 拆出）。
@@ -716,12 +655,7 @@ fn draw_bg_path_row(
     let mut apply_clicked = false;
     let mut clear_clicked = false;
     card.add_space(8.0);
-    card.label(
-        egui::RichText::new(crate::text::t(lang, "set.bgimg.path"))
-            .font(crate::theme::semibold(14.0))
-            .line_height(Some(20.0))
-            .color(p.text),
-    );
+    draw_section_title(card, crate::text::t(lang, "set.bgimg.path"), p);
     card.add_space(6.0);
     card.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -788,12 +722,7 @@ fn draw_bg_fit_pills(
 ) -> Option<crate::settings::BgImageFit> {
     let mut picked = None;
     card.add_space(8.0);
-    card.label(
-        egui::RichText::new(crate::text::t(lang, "set.bgimg.fit"))
-            .font(crate::theme::semibold(14.0))
-            .line_height(Some(20.0))
-            .color(p.text),
-    );
+    draw_section_title(card, crate::text::t(lang, "set.bgimg.fit"), p);
     card.add_space(6.0);
     card.add_enabled_ui(bg_set, |ui| {
         ui.horizontal(|ui| {
@@ -832,18 +761,12 @@ fn draw_bg_opacity_row(
     opacity_tmp: &mut u8,
 ) -> (bool, bool) {
     card.add_space(8.0);
-    card.label(
-        egui::RichText::new(crate::text::t(lang, "set.bgimg.opacity"))
-            .font(crate::theme::semibold(14.0))
-            .line_height(Some(20.0))
-            .color(p.text),
-    );
-    card.add_space(2.0);
+    draw_section_title(card, crate::text::t(lang, "set.bgimg.opacity"), p);
     card.add(
         egui::Label::new(
             egui::RichText::new(crate::text::t(lang, "set.bgimg.opacity.desc"))
                 .size(12.0)
-                .line_height(Some(theme::DESC_LINE_H))
+                .line_height(Some(16.0))
                 .color(p.text3),
         )
         .wrap(),
@@ -874,18 +797,12 @@ fn draw_bg_tint_row(
     tint_tmp: &mut u8,
 ) -> (bool, bool) {
     card.add_space(8.0);
-    card.label(
-        egui::RichText::new(crate::text::t(lang, "set.bgimg.tint"))
-            .font(crate::theme::semibold(14.0))
-            .line_height(Some(20.0))
-            .color(p.text),
-    );
-    card.add_space(2.0);
+    draw_section_title(card, crate::text::t(lang, "set.bgimg.tint"), p);
     card.add(
         egui::Label::new(
             egui::RichText::new(crate::text::t(lang, "set.bgimg.tint.desc"))
                 .size(12.0)
-                .line_height(Some(theme::DESC_LINE_H))
+                .line_height(Some(16.0))
                 .color(p.text3),
         )
         .wrap(),
@@ -916,37 +833,18 @@ pub(super) fn draw_density_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: 
     let lang = app.view.lang_effective;
     let current = app.draft.settings.density;
     let mut pick: Option<crate::settings::ListDensity> = None;
-    draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
-        // 卡头：图标 + 名称 + 描述（同主题/材质卡口径）
-        card.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon_rect, _) =
-                ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-            ui.painter().text(
-                icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
-                egui::Align2::CENTER_CENTER,
-                '\u{E8FD}', // BulletedList（Segoe MDL2/Fluent，列表语义）
-                egui::FontId::proportional(CARD_ICON),
-                p.text2,
-            );
-            ui.add_space(12.0);
-            ui.vertical(|ui| {
-                ui.set_min_height(36.0);
-                ui.label(
-                    crate::theme::semibold_title(crate::text::t(lang, "set.density.name"), 14.0)
-                        .color(p.text),
-                );
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(crate::text::t(lang, "set.density.desc"))
-                            .size(12.0)
-                            .line_height(Some(theme::DESC_LINE_H))
-                            .color(p.text3),
-                    )
-                    .wrap(),
-                );
-            });
-        });
+    let glass = app.window.backdrop_active;
+    draw_settings_card_frame(ui, p, glass, |card| {
+        // L1 卡头：紫徽章 + 16/22 标题 + 12/18 描述（方案 v3.2 §5.2）
+        draw_card_header(
+            card,
+            '\u{E8FD}', // BulletedList（Segoe MDL2/Fluent，列表语义）
+            crate::text::t(lang, "set.density.name"),
+            crate::text::t(lang, "set.density.desc"),
+            theme::PageHue::Appearance,
+            p,
+            glass,
+        );
         card.add_space(8.0);
         // 三选 pill 行（同 radio-card 行的宽度口径：item_spacing.x 清零，
         // 间隙 8px 手动控制，宽度 = (内宽 − 2×gap)/3）
@@ -1019,18 +917,11 @@ pub(super) fn draw_reset_appearance_card(
         },
     );
     let mut clicked = false;
-    draw_settings_card_frame(ui, p, app.window.backdrop_active, |card| {
+    let glass = app.window.backdrop_active;
+    draw_settings_card_frame(ui, p, glass, |card| {
         card.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon_rect, _) =
-                ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-            ui.painter().text(
-                icon_rect.center() + egui::vec2(0.0, 1.0),
-                egui::Align2::CENTER_CENTER,
-                '\u{E777}', // Refresh
-                egui::FontId::proportional(CARD_ICON),
-                p.text2,
-            );
+            draw_card_badge(ui, '\u{E777}', theme::PageHue::Appearance, p, glass);
             ui.add_space(12.0);
             // 右侧按钮按 fluent_button 同口径预算宽（B-2：文本 + 2×12
             // padding、最小 96；与绘制同源防溢出），左列 allocate_ui 锁宽——
@@ -1041,7 +932,7 @@ pub(super) fn draw_reset_appearance_card(
                 ui.vertical(|ui| {
                     ui.set_min_height(36.0);
                     ui.label(
-                        crate::theme::semibold_title(crate::text::t(lang, "set.reset.name"), 14.0)
+                        crate::theme::semibold_title(crate::text::t(lang, "set.reset.name"), 16.0)
                             .color(p.text),
                     );
                     ui.add(

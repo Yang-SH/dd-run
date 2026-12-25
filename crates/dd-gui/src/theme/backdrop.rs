@@ -127,30 +127,28 @@ pub fn row_fills(
 ) -> RowFills {
     use crate::settings::Backdrop;
     let p = Palette::of(dark);
+    // 方案 v3.2 §9 / §7：选中行改 Brand Wash（暗 #203c55 / 亮 #d9e7f4）；
+    // 材质玻璃档 = `row_sel_glass`（accent_stroke 未预乘 α18% / accent α12%）；
+    // hover 保持中性玻璃分档不变（与选中蓝以「色相」区分）。HC 下
+    // `SurfacePalette` 逐项回退现行值（row_sel → row_selected、
+    // row_sel_glass → 现行 row_fills 玻璃档），根页 HC 金图逐像素不变。
+    let s = super::SurfacePalette::of(dark);
     if !backdrop_active || backdrop == Backdrop::None {
         return RowFills {
             hover: p.row_hover,
-            selected: p.row_selected,
+            selected: s.row_sel,
         };
     }
-    // M1：分档取自材质注册表（云母系加权 / 亚克力减重）——加档无需改本处。
-    match (dark, backdrop_config(backdrop).row_fill) {
-        (true, RowFillProfile::Weighted) => RowFills {
-            hover: Color32::from_rgba_unmultiplied(255, 255, 255, 20),
-            selected: Color32::from_rgba_unmultiplied(255, 255, 255, 26),
-        },
-        (true, RowFillProfile::Light) => RowFills {
-            hover: Color32::from_rgba_unmultiplied(255, 255, 255, 10),
-            selected: Color32::from_rgba_unmultiplied(255, 255, 255, 15),
-        },
-        (false, RowFillProfile::Weighted) => RowFills {
-            hover: Color32::from_rgba_unmultiplied(0, 0, 0, 18),
-            selected: Color32::from_rgba_unmultiplied(0, 0, 0, 26),
-        },
-        (false, RowFillProfile::Light) => RowFills {
-            hover: Color32::from_rgba_unmultiplied(0, 0, 0, 9),
-            selected: Color32::from_rgba_unmultiplied(0, 0, 0, 15),
-        },
+    // M1：hover 分档取自材质注册表（云母系加权 / 亚克力减重）——加档无需改本处。
+    let hover = match (dark, backdrop_config(backdrop).row_fill) {
+        (true, RowFillProfile::Weighted) => Color32::from_rgba_unmultiplied(255, 255, 255, 20),
+        (true, RowFillProfile::Light) => Color32::from_rgba_unmultiplied(255, 255, 255, 10),
+        (false, RowFillProfile::Weighted) => Color32::from_rgba_unmultiplied(0, 0, 0, 18),
+        (false, RowFillProfile::Light) => Color32::from_rgba_unmultiplied(0, 0, 0, 9),
+    };
+    RowFills {
+        hover,
+        selected: s.row_sel_glass,
     }
 }
 
