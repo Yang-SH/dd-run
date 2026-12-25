@@ -228,13 +228,25 @@ fn draw_panel_footer(
         .show(ui, |ui| {
             open_settings = draw_status_footer(app, ui);
         });
-    // 顶部 1px `--border`（CSS `.panel-footer` border-top）；贴面板外框上沿，
+    // 顶部 1px 顶边（CSS `.panel-footer` border-top）；贴面板外框上沿，
     // 因此用返回的 response.rect（= 面板外矩形），而非闭包内被 margin 收缩过的 max_rect。
-    ui.painter().hline(
-        footer.response.rect.x_range(),
-        footer.response.rect.top(),
-        egui::Stroke::new(1.0, p.border),
-    );
+    // 方案 v3.2 §9：常规主题改 1px 品牌渐变顶边（accent_stroke → 88% 处透明，
+    // 整体 70% 强度）；HC 回退现行 `border` 实线（逐像素不变）。
+    let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
+    let top = footer.response.rect.top();
+    let xr = footer.response.rect.x_range();
+    if s.hc {
+        ui.painter()
+            .hline(xr, top, egui::Stroke::new(1.0, p.border));
+    } else {
+        let base = egui::Color32::from_rgba_unmultiplied(
+            p.accent_stroke.r(),
+            p.accent_stroke.g(),
+            p.accent_stroke.b(),
+            (f32::from(p.accent_stroke.a()) * 0.7).round() as u8,
+        );
+        crate::ui::widgets::paint_gradient_hline(ui.painter(), xr, top, base, 0.88);
+    }
     open_settings
 }
 
@@ -1005,10 +1017,7 @@ fn draw_list_scroll(ui: &mut egui::Ui, args: DrawListScrollArgs<'_>) -> DrawList
                         // 12/16·600、text-3、上方留白 12、下方 4；组间留白无分隔线）。
                         // B1：600 字重经 semibold 字体族真实呈现（原 .strong() 只变色）。
                         ui.add_space(12.0);
-                        ui.horizontal(|ui| {
-                            ui.add_space(10.0);
-                            ui.label(theme::semibold_title(*section, 12.0).color(p.text3));
-                        });
+                        crate::ui::widgets::draw_list_group_header(ui, section, &p);
                         ui.add_space(4.0);
                     } else {
                         ui.add_space(4.0);
@@ -1220,11 +1229,21 @@ pub(crate) fn draw_searchbar(
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
 
-    // 4) glyph 前缀（S-06：20px text-2；与输入框间距 = `.searchbar` gap 8px）
+    // 4) glyph 前缀（S-06：20px text-2；方案 v3.2 §9：聚焦或有输入 → accent_stroke，
+    //    HC 回退 text2；与输入框间距 = `.searchbar` gap 8px）
+    let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
+    let focused_now = ui
+        .ctx()
+        .memory(|m| m.has_focus(egui::Id::new(QUERY_BOX_ID_STR)));
+    let glyph_color = if !s.hc && (focused_now || !query.is_empty()) {
+        p.accent_stroke
+    } else {
+        p.text2
+    };
     content_ui.label(
         egui::RichText::new(SEARCH_GLYPH.to_string())
             .size(20.0)
-            .color(p.text2),
+            .color(glyph_color),
     );
     content_ui.add_space(8.0);
 
@@ -1398,6 +1417,17 @@ fn draw_searchbar_underlines(
         underline_target
     };
     if underline_t > 0.001 {
+        let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
+        // 方案 v3.2 §9：聚焦叠 `glow` 外环（暗 18% / 亮 14%）；HC 不绘制。
+        if let Some(glow) = s.glow {
+            let ring = theme::mix(egui::Color32::TRANSPARENT, glow, underline_t);
+            ui.painter().rect_stroke(
+                rect,
+                egui::CornerRadius::same(theme::SEARCHBAR_RADIUS.saturating_add(3)),
+                egui::Stroke::new(3.0, ring),
+                egui::StrokeKind::Outside,
+            );
+        }
         let a = (underline_t * f32::from(p.accent_stroke.a())).round() as u8;
         let color = egui::Color32::from_rgba_unmultiplied(
             p.accent_stroke.r(),
@@ -1409,16 +1439,22 @@ fn draw_searchbar_underlines(
             egui::pos2(rect.left(), rect.bottom() - 2.0),
             egui::pos2(rect.right(), rect.bottom()),
         );
-        ui.painter().rect_filled(
-            bottom_bar,
-            egui::CornerRadius {
-                nw: 0,
-                ne: 0,
-                sw: theme::SEARCHBAR_RADIUS,
-                se: theme::SEARCHBAR_RADIUS,
-            },
-            color,
-        );
+        if s.hc {
+            // HC 回退现行绘制（圆角底条整条实色，逐像素不变）。
+            ui.painter().rect_filled(
+                bottom_bar,
+                egui::CornerRadius {
+                    nw: 0,
+                    ne: 0,
+                    sw: theme::SEARCHBAR_RADIUS,
+                    se: theme::SEARCHBAR_RADIUS,
+                },
+                color,
+            );
+        } else {
+            // 方案 v3.2 §9：底线两端 20px 渐隐（中段实色）。
+            crate::ui::widgets::paint_hline_fade(ui.painter(), bottom_bar, color, 20.0);
+        }
     }
 }
 

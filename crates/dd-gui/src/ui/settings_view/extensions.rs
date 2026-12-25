@@ -41,6 +41,7 @@ pub(super) fn draw_extensions_card(
             pending,
             &skipped,
             rows.is_empty(),
+            app.window.backdrop_active,
         );
         for row in &rows {
             draw_extension_row(card, row, lang, p, &mut actions);
@@ -107,6 +108,7 @@ struct ExtRowClicks {
 }
 
 /// 扩展卡头部 + 状态告警 + 清单失败/空态提示（1-D：自 draw_extensions_card 拆出）。
+#[allow(clippy::too_many_arguments)]
 fn draw_extensions_header(
     card: &mut egui::Ui,
     lang: crate::settings::Lang,
@@ -115,37 +117,17 @@ fn draw_extensions_header(
     pending: usize,
     skipped: &[(String, String)],
     rows_empty: bool,
+    glass: bool,
 ) {
-    card.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let (icon_rect, _) =
-            ui.allocate_exact_size(egui::vec2(CARD_ICON, CARD_ICON), egui::Sense::hover());
-        ui.painter().text(
-            icon_rect.center() + egui::vec2(0.0, 1.0), // +1px 光学下移：Fluent glyph 墨迹重心偏上，对齐标题行
-            egui::Align2::CENTER_CENTER,
-            '\u{E74E}',
-            egui::FontId::proportional(CARD_ICON),
-            p.text2,
-        );
-        ui.add_space(12.0);
-        ui.vertical(|ui| {
-            ui.set_min_height(36.0);
-            ui.label(
-                crate::theme::semibold_title(crate::text::t(lang, "set.ext.name"), 14.0)
-                    .color(p.text),
-            );
-            ui.add_space(2.0);
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(crate::text::t(lang, "set.ext.desc"))
-                        .size(12.0)
-                        .line_height(Some(theme::DESC_LINE_H))
-                        .color(p.text3),
-                )
-                .wrap(),
-            );
-        });
-    });
+    draw_card_header(
+        card,
+        '\u{E74E}',
+        crate::text::t(lang, "set.ext.name"),
+        crate::text::t(lang, "set.ext.desc"),
+        theme::PageHue::Extensions,
+        p,
+        glass,
+    );
     card.add_space(4.0);
     // S-05 提示区：待批准汇总 / 台账损坏（均只在需要时出现，不占常态版面）
     if ledger_corrupt {
@@ -212,8 +194,8 @@ fn draw_extension_row(
     let mut clicks = ExtRowClicks::default();
     card.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-        ui.add_space(12.0);
+        // 方案 v3.2 §6：行缩进统一为徽章槽 40（ROW_INDENT，无图标占位）。
+        ui.add_space(ROW_INDENT);
         // 右侧控件宽预算（开关 40 + 按需的小按钮，小按钮宽 =
         // 文字 + 16 padding、32 下限），左列 set_max_width 锁宽
         // ——长名称 / version·id 在左列内换行，不再占满整行把
@@ -438,17 +420,10 @@ fn draw_extensions_blocklist_editor(
 ) {
     let font12 = egui::FontId::proportional(12.0);
     card.add_space(4.0);
+    // 方案 v3.2 §6.5：屏蔽名单区改 L2 小标题（与搜索/外观页 L2 同构）。
+    draw_section_title(card, crate::text::t(lang, "set.apps.blocklist.name"), p);
     card.horizontal(|ui| {
-        ui.add_space(CARD_ICON + 12.0);
-        ui.label(
-            egui::RichText::new(crate::text::t(lang, "set.apps.blocklist.name"))
-                .size(12.0)
-                .line_height(Some(16.0))
-                .color(p.text),
-        );
-    });
-    card.horizontal(|ui| {
-        ui.add_space(CARD_ICON + 12.0);
+        ui.add_space(ROW_INDENT);
         ui.add(
             egui::Label::new(
                 egui::RichText::new(crate::text::t(lang, "set.apps.blocklist.desc"))
@@ -476,7 +451,7 @@ fn draw_extensions_blocklist_editor(
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         row_ui.spacing_mut().item_spacing.x = 0.0;
-        row_ui.add_space(CARD_ICON + 12.0);
+        row_ui.add_space(ROW_INDENT);
         row_ui.label(
             egui::RichText::new(frag)
                 .size(12.0)
@@ -506,7 +481,7 @@ fn draw_extensions_blocklist_editor(
     card.add_space(4.0);
     card.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        ui.add_space(CARD_ICON + 12.0);
+        ui.add_space(ROW_INDENT);
         let add_label = crate::text::t(lang, "set.custom.add");
         let btn_w = fluent_button_width(ui, add_label, CONTROL_H);
         let w = (ui.available_width() - btn_w - 8.0).max(160.0);

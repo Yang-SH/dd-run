@@ -32,41 +32,205 @@ pub(crate) fn draw_ext_chip(ui: &mut egui::Ui, text: &str, p: &theme::Palette) -
 }
 
 /// 版本徽标 chip（设计稿 §08 mockup `.ext-chip`）：`v{version}` 文字。
+/// 方案 v3.2 §8：轻染底 `wash_soft_on_panel` + 文字 `accent_stroke`（HC 回退
+/// 中性 `chip_bg` / `text3`）；**不改** `draw_ext_chip`（页脚嵌套页 ext 徽标
+/// 仍走中性 chip）。
 pub(crate) fn draw_version_chip(
     ui: &mut egui::Ui,
     version: &str,
     p: &theme::Palette,
 ) -> egui::Rect {
-    draw_ext_chip(ui, &format!("v{version}"), p)
+    let dark = ui.visuals().dark_mode;
+    let s = theme::SurfacePalette::of(dark);
+    let text = format!("v{version}");
+    let chip_font = theme::semibold(10.0);
+    let text_w = text_width(ui, &text, chip_font.clone());
+    let w = text_w + 16.0;
+    let h = 16.0;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
+    let (bg, fg) = if s.hc {
+        (p.chip_bg, p.text3)
+    } else {
+        (s.wash_soft_on_panel, p.accent_stroke)
+    };
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(8), bg);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        chip_font,
+        fg,
+    );
+    rect
 }
 
-/// 设置页卡片容器（Fluent 2 Card，§2.4）：card 底 + 1px `border_strong` 描边
-/// + 圆角 4 + padding 12（S-09：8/stroke2 → 4/stroke_strong）。
-///
-/// `body` 在卡内绘制内容；调用方需自己管理各 section 的间距。
+/// L1 卡头彩色徽章（方案 v3.2 §5.2）：28×28、圆角 6；底 = 色相浅染
+/// （不透明卡走 `SurfacePalette::hue_*_badge_bg` = `mix(card, hue_fg, .22/.12)`；
+/// 玻璃卡走色相前景未预乘 α .22/.12 叠在卡面上，保留透光）；glyph 16px 居中
+/// +1px 光学下移、色 = 色相前景。HC 回退为纯 glyph 20px `text2`（无底块）。
+pub(crate) fn draw_card_badge(
+    ui: &mut egui::Ui,
+    glyph: char,
+    hue: theme::PageHue,
+    p: &theme::Palette,
+    glass_card: bool,
+) -> egui::Rect {
+    let dark = ui.visuals().dark_mode;
+    let s = theme::SurfacePalette::of(dark);
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(CARD_BADGE, CARD_BADGE), egui::Sense::hover());
+    let center = rect.center();
+    if s.hc {
+        ui.painter().text(
+            center + egui::vec2(0.0, 1.0),
+            egui::Align2::CENTER_CENTER,
+            glyph,
+            egui::FontId::proportional(CARD_ICON),
+            p.text2,
+        );
+        return rect;
+    }
+    let fg = s.hue_fg(hue);
+    let bg = if glass_card {
+        let a: f32 = if dark { 0.22 } else { 0.12 };
+        egui::Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), (a * 255.0).round() as u8)
+    } else {
+        s.hue_badge_bg(hue).unwrap_or(s.wash_soft_on_panel)
+    };
+    let radius = egui::CornerRadius::same(6);
+    ui.painter().rect_filled(rect, radius, bg);
+    ui.painter().text(
+        center + egui::vec2(0.0, 1.0),
+        egui::Align2::CENTER_CENTER,
+        glyph,
+        egui::FontId::proportional(16.0),
+        fg,
+    );
+    rect
+}
+
+/// 统一卡头（方案 v3.2 §5.2 / §5.4）：彩色徽章（28×28）+ 12px 间距 + 标题列
+/// （上行 L1 16/22 `semibold_title` `text`，下行 12/18 描述 `text3`）。
+/// 全站所有 `draw_settings_card_frame` 卡（含隐藏卡与新拆卡）都经此绘制卡头。
+pub(crate) fn draw_card_header(
+    ui: &mut egui::Ui,
+    glyph: char,
+    title: &str,
+    desc: &str,
+    hue: theme::PageHue,
+    p: &theme::Palette,
+    glass_card: bool,
+) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        draw_card_badge(ui, glyph, hue, p, glass_card);
+        ui.add_space(12.0);
+        ui.vertical(|ui| {
+            ui.set_min_height(36.0);
+            ui.label(crate::theme::semibold_title(title, 16.0).color(p.text));
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(desc)
+                        .size(12.0)
+                        .line_height(Some(theme::DESC_LINE_H))
+                        .color(p.text3),
+                )
+                .wrap(),
+            );
+        });
+    });
+}
+
+/// L2 小标题 / 分区标题（方案 v3.2 §5.3）：**无图标**；12/16 `semibold_title`
+/// `text2` + 8px + 1px 横向渐隐线（`mix(border, TRANSPARENT, t)`，t 自左 0 →
+/// 右 1）；槽位高 20px，上下留白 4 / 6。HC 下不画渐隐线（`l2_divider = None`）。
+pub(crate) fn draw_section_title(ui: &mut egui::Ui, text: &str, p: &theme::Palette) {
+    let dark = ui.visuals().dark_mode;
+    let s = theme::SurfacePalette::of(dark);
+    ui.add_space(4.0);
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), 20.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.label(crate::theme::semibold_title(text, 12.0).color(p.text2));
+            ui.add_space(8.0);
+            let avail = ui.available_width().max(0.0);
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(avail, 20.0), egui::Sense::hover());
+            if let Some(base) = s.l2_divider {
+                let y = rect.center().y;
+                let line = egui::Rect::from_min_max(
+                    egui::pos2(rect.left(), y - 0.5),
+                    egui::pos2(rect.right(), y + 0.5),
+                );
+                let left = base;
+                let right = theme::mix(base, egui::Color32::TRANSPARENT, 1.0);
+                let mut mesh = egui::Mesh::default();
+                mesh.colored_vertex(line.left_top(), left);
+                mesh.colored_vertex(line.right_top(), right);
+                mesh.colored_vertex(line.right_bottom(), right);
+                mesh.colored_vertex(line.left_bottom(), left);
+                mesh.add_triangle(0, 1, 2);
+                mesh.add_triangle(0, 2, 3);
+                ui.painter().add(egui::Shape::mesh(mesh));
+            }
+        },
+    );
+    ui.add_space(6.0);
+}
+
+/// 设置页卡片容器（Fluent 2 Card + 方案 v3.2 §8 品牌化）：
+/// card 底（玻璃卡半透明）+ 1px `card_stroke` 描边 + 圆角 4 + padding 12；
+/// 悬停时填充切 `card_hover`、描边切 `card_stroke_hover`（`Frame::begin/end`
+/// 自带 hover 重绘）。`body` 在卡内绘制内容；调用方需自己管理各 section 的间距。
 pub(crate) fn draw_settings_card_frame(
     ui: &mut egui::Ui,
     p: &theme::Palette,
     glass_card: bool,
     body: impl FnOnce(&mut egui::Ui),
 ) {
-    egui::Frame::new()
+    let dark = ui.visuals().dark_mode;
+    let s = theme::SurfacePalette::of(dark);
+    let mut prepared = egui::Frame::new()
         // 玻璃卡（材质生效时，2026-09-13 真机反馈）：材质从卡面透出；
         // 回退路径 = 实色 card（theme::card_fill 内部裁决）。
-        .fill(theme::card_fill(ui.visuals().dark_mode, glass_card))
-        .stroke(egui::Stroke::new(1.0, p.border_strong))
+        .fill(theme::card_fill(dark, glass_card))
+        .stroke(egui::Stroke::new(1.0, s.card_stroke))
         .corner_radius(egui::CornerRadius::same(4))
         .inner_margin(egui::Margin::same(12))
-        .show(ui, |ui| {
-            ui.vertical(|ui| {
-                // 卡片恒等宽（真机 2026-09-04 修复）：egui Frame 默认按内容最小宽
-                // 收缩——内容只有短文本+checkbox 的卡片（「打开面板时显示」）实测窄
-                // 84px（449 vs 533）。设计稿 §08.1 `.settings-card` 是 block 级全宽
-                // 卡片，这里把内层 min_width 钉到可用宽，使所有卡片恒为全宽。
-                ui.set_min_width(ui.available_width());
-                body(ui);
-            });
-        });
+        .begin(ui);
+    prepared.content_ui.vertical(|ui| {
+        // 卡片恒等宽（真机 2026-09-04 修复）：egui Frame 默认按内容最小宽
+        // 收缩——内容只有短文本+checkbox 的卡片（「打开面板时显示」）实测窄
+        // 84px（449 vs 533）。设计稿 §08.1 `.settings-card` 是 block 级全宽
+        // 卡片，这里把内层 min_width 钉到可用宽，使所有卡片恒为全宽。
+        ui.set_min_width(ui.available_width());
+        body(ui);
+    });
+    // 悬停反馈：填充 card_hover + 描边 card_stroke_hover（玻璃卡保持原 alpha）。
+    let content_rect = prepared.content_ui.min_rect();
+    let outer = content_rect.expand(13.0); // inner_margin 12 + 1px 描边
+    if crate::ui::focus::hover_ok(ui, outer) {
+        let hover_fill = if glass_card {
+            let a = if dark {
+                theme::CARD_GLASS_ALPHA_DARK
+            } else {
+                theme::CARD_GLASS_ALPHA_LIGHT
+            };
+            egui::Color32::from_rgba_unmultiplied(
+                p.card_hover.r(),
+                p.card_hover.g(),
+                p.card_hover.b(),
+                a,
+            )
+        } else {
+            p.card_hover
+        };
+        prepared.frame.fill = hover_fill;
+        prepared.frame.stroke = egui::Stroke::new(1.0, s.card_stroke_hover);
+    }
+    let _ = prepared.end(ui);
 }
 
 /// 选中态 radio-card 的填充色（§08.1 line 486 `.radio-card.sel`）：
@@ -192,9 +356,10 @@ pub(crate) fn draw_radio_card(
         &format!("{label}，{sub}"),
     );
     let radius = egui::CornerRadius::same(8);
+    let s = theme::SurfacePalette::of(dark);
 
-    // 底色：未选 = input_fill；选中 = accent 软色
-    // F-08：未选 hover 叠色用 0.10s 插值（input_fill → control_hover）。
+    // 底色：未选 = ctl_fill；选中 = wash_strong_on_card（方案 v3.2 §8）
+    // F-08：未选 hover 叠色用 0.10s 插值（ctl_fill → ctl_hover）。
     let hovered_now = crate::ui::focus::hover_ok(ui, rect);
     point_cursor(ui, hovered_now);
     // 动画态只跟控件身份（Response id）：坐标键在滚动时逐帧变化，同一像素带
@@ -206,16 +371,17 @@ pub(crate) fn draw_radio_card(
         theme::FASTER,
     );
     if selected {
-        ui.painter().rect_filled(rect, radius, accent_soft(dark, p));
+        ui.painter()
+            .rect_filled(rect, radius, s.wash_strong_on_card);
     } else {
         ui.painter()
-            .rect_filled(rect, radius, theme::mix(p.input_fill, p.control_hover, ht));
+            .rect_filled(rect, radius, theme::mix(s.ctl_fill, s.ctl_hover, ht));
     }
     // 边框（B2：2px 选中边框为线状小元素，走 accent_stroke）
     let stroke = if selected {
         egui::Stroke::new(2.0, p.accent_stroke)
     } else {
-        egui::Stroke::new(1.0, p.border_strong)
+        egui::Stroke::new(1.0, s.ctl_stroke)
     };
     ui.painter()
         .rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
@@ -235,7 +401,7 @@ pub(crate) fn draw_radio_card(
         ui.painter().circle_stroke(
             egui::pos2(dot_cx, dot_cy),
             8.0,
-            egui::Stroke::new(1.5, p.border_strong),
+            egui::Stroke::new(1.5, s.ctl_stroke),
         );
     }
     // 名称（v4.9：12 → 14 body，text 色）
@@ -286,6 +452,7 @@ pub(crate) fn draw_density_pill(
     // A-08：pill → RadioButton + 名称 + 选中态。
     crate::ui::focus::a11y_selected(&resp, egui::WidgetType::RadioButton, selected, label);
     let radius = egui::CornerRadius::same(6);
+    let s = theme::SurfacePalette::of(dark);
     // F-08：选中 0.20s、hover 0.10s 插值（禁用态 dim 直出底色）。
     let hovered = !dim && crate::ui::focus::hover_ok(ui, rect);
     point_cursor(ui, hovered);
@@ -297,20 +464,20 @@ pub(crate) fn draw_density_pill(
         theme::NORMAL,
     );
     let ho_t = theme::anim_bool(ui.ctx(), resp.id.with("hover"), hovered, theme::FASTER);
-    let base = theme::mix(p.input_fill, accent_soft(dark, p), sel_t);
+    let base = theme::mix(s.ctl_fill, s.wash_strong_on_card, sel_t);
     ui.painter().rect_filled(
         rect,
         radius,
-        theme::mix(base, p.control_hover, ho_t * (1.0 - sel_t)),
+        theme::mix(base, s.ctl_hover, ho_t * (1.0 - sel_t)),
     );
     // 边框同 radio-card：选中 2px 走 accent_stroke（B2 线状小元素口径）；
-    // 禁用态去 accent（结构性提示改用 border_strong 描边 + text2 标签）
+    // 禁用态去 accent（结构性提示改用 ctl_stroke 描边 + text2 标签）
     let stroke = if dim {
-        egui::Stroke::new(1.0, if selected { p.border_strong } else { p.border })
+        egui::Stroke::new(1.0, s.ctl_stroke)
     } else if selected {
         egui::Stroke::new(2.0, p.accent_stroke)
     } else {
-        egui::Stroke::new(1.0, p.border_strong)
+        egui::Stroke::new(1.0, s.ctl_stroke)
     };
     ui.painter()
         .rect_stroke(rect, radius, stroke, egui::StrokeKind::Inside);
@@ -543,9 +710,10 @@ pub(crate) fn draw_switch_fn(ui: &mut egui::Ui, on: bool, label: &str, p: &theme
     // 同一像素带会被上方不同状态的开关复用，开合过渡反复从对方状态重启
     // （真机：滚动时开关拇指开合闪动）。
     let id = resp.id.with("switch");
+    let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
     let t = theme::anim_bool(ui.ctx(), id.with("on"), on, theme::FASTER);
     let ht = theme::anim_bool(ui.ctx(), id.with("hover"), hovered_now, theme::FASTER);
-    let off_fill = theme::mix(p.input_fill, p.control_hover, ht);
+    let off_fill = theme::mix(s.ctl_fill, s.ctl_hover, ht);
     let on_fill = theme::mix(p.accent_compound, p.accent_hover, ht);
     ui.painter()
         .rect_filled(rect, radius, theme::mix(off_fill, on_fill, t));
@@ -554,8 +722,7 @@ pub(crate) fn draw_switch_fn(ui: &mut egui::Ui, on: bool, label: &str, p: &theme
     let knob_cx = off_cx + (on_cx - off_cx) * t;
     // 关态描边（C-04）：随 on 进度淡出，避免开态残留灰边。
     if t < 0.999 {
-        let stroke_color =
-            theme::mix(p.stroke_accessible, p.accent_stroke, ht).gamma_multiply(1.0 - t);
+        let stroke_color = theme::mix(s.ctl_stroke, p.accent_stroke, ht).gamma_multiply(1.0 - t);
         ui.painter().rect_stroke(
             rect,
             radius,
@@ -566,7 +733,7 @@ pub(crate) fn draw_switch_fn(ui: &mut egui::Ui, on: bool, label: &str, p: &theme
     ui.painter().circle_filled(
         egui::pos2(knob_cx, rect.center().y),
         9.0,
-        theme::mix(p.stroke_accessible, p.on_accent(), t),
+        theme::mix(s.ctl_stroke, p.on_accent(), t),
     );
     // A-4/A-01：焦点环 + Space/Enter 切换。
     if resp.has_focus() {
@@ -613,6 +780,7 @@ pub(crate) fn draw_checkbox(
             egui::Stroke::new(2.0, p.on_accent()),
         ));
     } else {
+        let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
         ui.painter().rect_stroke(
             box_rect,
             radius,
@@ -621,7 +789,7 @@ pub(crate) fn draw_checkbox(
                 if hovered {
                     p.accent_stroke
                 } else {
-                    p.stroke_accessible
+                    s.ctl_stroke
                 },
             ),
             egui::StrokeKind::Inside,
@@ -648,6 +816,7 @@ pub(crate) fn draw_checkbox(
 /// 圆角 4 / 1px `border_strong` 描边 / card 底；hover = control_hover、
 /// pressed = 底色 gamma 0.8）。返回是否被点击。
 pub(crate) fn fluent_button(ui: &mut egui::Ui, text: &str, p: &theme::Palette) -> bool {
+    let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
     fluent_button_sized(
         ui,
         text,
@@ -656,7 +825,7 @@ pub(crate) fn fluent_button(ui: &mut egui::Ui, text: &str, p: &theme::Palette) -
         CONTROL_FONT_PT,
         12.0,
         p.text,
-        p.border_strong,
+        s.ctl_stroke,
     )
 }
 
@@ -678,7 +847,8 @@ pub(crate) fn fluent_button_width(ui: &egui::Ui, text: &str, h: f32) -> f32 {
 
 /// Fluent 2 小按钮（列表行内动作，如引擎「删除」）：高 24 / 文字 12 / padding 8。
 pub(crate) fn fluent_button_small(ui: &mut egui::Ui, text: &str, p: &theme::Palette) -> bool {
-    fluent_button_sized(ui, text, p, 24.0, 12.0, 8.0, p.text, p.border_strong)
+    let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
+    fluent_button_sized(ui, text, p, 24.0, 12.0, 8.0, p.text, s.ctl_stroke)
 }
 
 /// C-05：危险次级按钮——**不填充**，文字 `danger_text` + 描边 `danger_bg`
@@ -704,17 +874,18 @@ pub(crate) fn draw_fluent_textbox(
     let focused = ui.ctx().memory(|m| m.has_focus(edit_id));
     let radius = egui::CornerRadius::same(4);
     // 背景与描边先画（TextEdit 文字绘制在其上层）。
-    // S-15：默认底 `panel`、hover 底 `row_hover`（与搜索 URL 输入框同源）。
+    // 方案 v3.2 §8：默认底 `ctl_fill`、hover 底 `ctl_hover`、描边 `ctl_stroke`。
+    let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
     let hovered = crate::ui::focus::hover_ok(ui, box_rect);
     ui.painter().rect_filled(
         box_rect,
         radius,
-        if hovered { p.row_hover } else { p.panel },
+        if hovered { s.ctl_hover } else { s.ctl_fill },
     );
     ui.painter().rect_stroke(
         box_rect,
         radius,
-        egui::Stroke::new(1.0, p.border_strong),
+        egui::Stroke::new(1.0, s.ctl_stroke),
         egui::StrokeKind::Inside,
     );
     if focused {
@@ -757,17 +928,18 @@ pub(crate) fn draw_fluent_textbox_multiline(
     let edit_id = egui::Id::new(id);
     let focused = ui.ctx().memory(|m| m.has_focus(edit_id));
     let radius = egui::CornerRadius::same(4);
-    // S-15：默认底 `panel`、hover 底 `row_hover`。
+    // 方案 v3.2 §8：默认底 `ctl_fill`、hover 底 `ctl_hover`、描边 `ctl_stroke`。
+    let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
     let hovered = crate::ui::focus::hover_ok(ui, box_rect);
     ui.painter().rect_filled(
         box_rect,
         radius,
-        if hovered { p.row_hover } else { p.panel },
+        if hovered { s.ctl_hover } else { s.ctl_fill },
     );
     ui.painter().rect_stroke(
         box_rect,
         radius,
-        egui::Stroke::new(1.0, p.border_strong),
+        egui::Stroke::new(1.0, s.ctl_stroke),
         egui::StrokeKind::Inside,
     );
     if focused {
@@ -966,20 +1138,21 @@ pub(super) fn draw_fluent_dropdown(
     // B7 修订：几何判定 + control_hover；A-4：模态/禁用经 `hover_ok` 阻断。
     let hovered_now = crate::ui::focus::hover_ok(ui, rect);
     point_cursor(ui, hovered_now && enabled);
+    let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
     let (fill, text_color, arrow_color) = if !enabled {
-        (p.card, p.text3, p.text3)
+        (s.ctl_fill, s.disabled_text, s.disabled_text)
     } else if hovered_now && resp.is_pointer_button_down_on() {
         (p.row_pressed, p.text, p.text2)
     } else if hovered_now {
-        (p.control_hover, p.text, p.text2)
+        (s.ctl_hover, p.text, p.text2)
     } else {
-        (p.card, p.text, p.text2)
+        (s.ctl_fill, p.text, p.text2)
     };
     ui.painter().rect_filled(rect, radius, fill);
     ui.painter().rect_stroke(
         rect,
         radius,
-        egui::Stroke::new(1.0, p.border_strong),
+        egui::Stroke::new(1.0, s.ctl_stroke),
         egui::StrokeKind::Inside,
     );
     let sel_text = labels.get(selected).copied().unwrap_or("");
@@ -1060,12 +1233,13 @@ fn draw_fluent_dropdown_item(
         ui.allocate_exact_size(egui::vec2(item_w, POPUP_ITEM_H), egui::Sense::click());
     // A-08：选项 → Button + 选中态。
     crate::ui::focus::a11y_selected(&item_resp, egui::WidgetType::Button, is_sel, label);
-    // S-04：选中 = row_hover 底；hover = control_hover；行圆角 4。
+    // S-04：选中 = wash 轻染底；hover = ctl_hover；行圆角 4。
     let hovered = ui.rect_contains_pointer(item_rect);
+    let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
     let item_fill = if is_sel {
-        p.row_hover
+        s.wash_strong_on_panel
     } else if hovered {
-        p.control_hover
+        s.ctl_hover
     } else {
         egui::Color32::TRANSPARENT
     };
