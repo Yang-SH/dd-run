@@ -186,7 +186,7 @@ pub(super) fn draw_shape_card(
     draw_settings_card_frame(ui, p, glass, |card| {
         draw_card_header(
             card,
-            '\u{E771}',
+            '\u{E8B2}',
             crate::text::t(lang, "set.shape.name"),
             crate::text::t(lang, "set.shape.desc"),
             theme::PageHue::Appearance,
@@ -227,7 +227,7 @@ fn draw_material_header(
 ) {
     draw_card_header(
         card,
-        '\u{E771}',
+        '\u{E81E}',
         crate::text::t(lang, "set.backdrop.name"),
         crate::text::t(lang, material.desc_key()),
         theme::PageHue::Appearance,

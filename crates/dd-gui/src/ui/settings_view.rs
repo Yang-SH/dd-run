@@ -473,12 +473,10 @@ fn nav_next_index(cur: usize, delta: i32, n: usize) -> usize {
     (((cur as i32 + delta) % n_i + n_i) % n_i) as usize
 }
 
-/// 设置页（§08 v4.6 左右布局，D27/D28）：顶行三段式（返回 + 标题 + 版本徽标，
-/// 不变）+ `[左栏 168px][间距 8][内容区 flex 1]` 水平两栏。顶行与左栏固定、
-/// 内容区独立滚动（B6）；左栏四类栏目（NavigationView pane 语义：选中 =
-/// row_selected 实色底 + 左缘 3×16 accent 指示条 + 图标/文字转 text，B4）。
-/// **键位提示由全局页脚统一渲染**（draw_status_footer 在 is_settings 时显示
-/// "修改主题立即生效并持久化" + Esc 返回）。
+/// 设置页（方案 v3.2 效果页）：顶行 72px 三段式（返回 + 标题 + 版本徽标）+
+/// `[左栏 168px][间距 24][内容区 flex 1]` 水平两栏。顶栏渐变与 1px 品牌线
+/// 满幅贴窗口边缘；左栏贴左缘，内容区右侧留 24px；无底部页脚（Esc 返回与
+/// 左上返回键仍可用），内容区独立滚动。
 pub(crate) fn draw_settings(app: &mut SettingsUi<'_>, ui: &mut egui::Ui) {
     let p = theme::Palette::of(ui.visuals().dark_mode);
     // 方案 v3.2 §8：顶栏 72px 品牌渐变氛围（`topbar_wash` → `panel`）+ 1px
@@ -487,7 +485,7 @@ pub(crate) fn draw_settings(app: &mut SettingsUi<'_>, ui: &mut egui::Ui) {
     if draw_settings_header(app, ui, &p) {
         app.go_back_focused(); // 返回 + 聚焦回落后页面的搜索框
     }
-    ui.add_space(8.0); // 顶行 padding-bottom
+    ui.add_space(1.0); // 1px 品牌分界线下方
 
     // ── A-14：只读横幅（更高版本写入的配置 → 保存被拒）──
     // 放在 ScrollArea 之外、顶行下方：四栏常显，滚动内容不带走这条前提。
@@ -496,20 +494,19 @@ pub(crate) fn draw_settings(app: &mut SettingsUi<'_>, ui: &mut egui::Ui) {
         ui.add_space(8.0);
     }
 
-    // ── 左右分栏（§08 v4.6 D27）：[左栏 168][24 内容边距][内容区 flex 1] ──
+    // ── 左右分栏（效果页）：[左栏 168][24 内容边距][内容区 flex 1] ──
     // ctx 句柄预克隆：引擎卡片的 |card| 闭包内不能再用外层 `ui`（已被
     // draw_settings_card_frame 的 &mut 借用），改用克隆的 Context 句柄。
     let ctx = ui.ctx().clone();
     let split = ui.available_rect_before_wrap();
-    let split_rect =
-        egui::Rect::from_min_max(split.min, egui::pos2(split.right(), split.bottom() - 12.0));
-    let nav_rect = egui::Rect::from_min_size(split.min, egui::vec2(NAV_W, split_rect.height()));
+    let top = split.min.y + 4.0;
+    let nav_rect = egui::Rect::from_min_max(
+        egui::pos2(split.min.x, top),
+        egui::pos2(split.min.x + NAV_W, split.max.y),
+    );
     let content_rect = egui::Rect::from_min_max(
-        egui::pos2(
-            split.min.x + NAV_W + theme::SETTINGS_PAD_X,
-            split.min.y + 4.0,
-        ),
-        egui::pos2(split.right() - theme::SETTINGS_PAD_X, split_rect.max.y),
+        egui::pos2(split.min.x + NAV_W + theme::SETTINGS_PAD_X, top),
+        egui::pos2(split.right() - theme::SETTINGS_PAD_X, split.max.y),
     );
     draw_settings_nav(app, ui, nav_rect, &p);
     draw_settings_content(app, ui, content_rect, &p, &ctx);
@@ -519,9 +516,9 @@ pub(crate) fn draw_settings(app: &mut SettingsUi<'_>, ui: &mut egui::Ui) {
     hotkey_dialog::draw_hotkey_capture_dialog(app, ui.ctx(), &p);
 }
 
-/// 设置页顶栏品牌渐变氛围（方案 v3.2 §8）：72px 竖向渐变 `topbar_wash` →
-/// `panel`；底部 1px 品牌细线（自左 `accent_stroke` 渐隐到透明）。HC 下
-/// `topbar_wash` 为 `None`，整段不绘制。
+/// 设置页顶栏品牌渐变氛围（方案 v3.2 §8）：满幅 72px 竖向渐变 `topbar_wash` →
+/// `panel`；底部 1px 品牌细线（自左 `accent_stroke` 渐隐到 88% 处透明）。
+/// HC 下 `topbar_wash` 为 `None`，整段不绘制。
 fn draw_settings_topbar_wash(ui: &egui::Ui, p: &theme::Palette) {
     let dark = ui.visuals().dark_mode;
     let s = theme::SurfacePalette::of(dark);
@@ -539,34 +536,34 @@ fn draw_settings_topbar_wash(ui: &egui::Ui, p: &theme::Palette) {
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     ui.painter().add(egui::Shape::mesh(mesh));
-    // 1px 品牌渐变线：左端半透明强调色 → 右端透明。
-    let y = rect.bottom() - 0.5;
-    let line = egui::Rect::from_min_max(
-        egui::pos2(rect.left(), y),
-        egui::pos2(rect.right(), y + 1.0),
+    // 1px 品牌渐变线：左端 55% 强调色 → 88% 处透明（满幅）。
+    let left = egui::Color32::from_rgba_unmultiplied(
+        p.accent_stroke.r(),
+        p.accent_stroke.g(),
+        p.accent_stroke.b(),
+        (f32::from(p.accent_stroke.a()) * 0.55).round() as u8,
     );
-    let left = theme::mix(p.accent_stroke, egui::Color32::TRANSPARENT, 0.55);
-    let right = egui::Color32::TRANSPARENT;
-    let mut lmesh = egui::Mesh::default();
-    lmesh.colored_vertex(line.left_top(), left);
-    lmesh.colored_vertex(line.right_top(), right);
-    lmesh.colored_vertex(line.right_bottom(), right);
-    lmesh.colored_vertex(line.left_bottom(), left);
-    lmesh.add_triangle(0, 1, 2);
-    lmesh.add_triangle(0, 2, 3);
-    ui.painter().add(egui::Shape::mesh(lmesh));
+    crate::ui::widgets::paint_gradient_hline(
+        ui.painter(),
+        rect.x_range(),
+        rect.bottom() - 1.0,
+        left,
+        0.88,
+    );
 }
 
-/// 设置页顶行（D3 + §08.1）：返回按钮 / 品牌蓝竖条 + 标题 / 版本徽标，
-/// 返回是否点击了返回。
+/// 设置页顶行（效果页）：72px 高、左右 20/24px 内边距，40px 行内锚定中心线：
+/// 返回按钮 32×32 / 品牌蓝竖条 + 标题 / 版本徽标贴右。返回是否点击了返回。
 fn draw_settings_header(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) -> bool {
-    // ── 顶行（D3 + §08.1）：40px 高，与 01 / 07 顶行同构 ──
-    // 在 40px 行矩形内手动锚定中心线 cy（返回按钮 28×28 子区、标题 painter
-    // 直绘、版本徽标精确子区，全部居中）。
+    const BAR_H: f32 = 72.0;
     let total_w = ui.available_width();
-    let (row_rect, _) = ui.allocate_exact_size(
-        egui::vec2(total_w, theme::SEARCHBAR_H),
-        egui::Sense::hover(),
+    let (bar_rect, _) = ui.allocate_exact_size(egui::vec2(total_w, BAR_H), egui::Sense::hover());
+    let row_rect = egui::Rect::from_min_max(
+        egui::pos2(bar_rect.left() + 20.0, bar_rect.top() + 16.0),
+        egui::pos2(
+            bar_rect.right() - 24.0,
+            bar_rect.top() + 16.0 + theme::SEARCHBAR_H,
+        ),
     );
     let cy = row_rect.center().y;
 
@@ -627,8 +624,12 @@ fn draw_settings_header(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::
 
 /// A-14：只读横幅（更高版本写入的配置 → 保存被拒）。
 fn draw_readonly_banner(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
-    let (bar, _) =
+    let (outer, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::hover());
+    let bar = egui::Rect::from_min_max(
+        egui::pos2(outer.left() + 16.0, outer.top()),
+        egui::pos2(outer.right() - 16.0, outer.bottom()),
+    );
     ui.painter()
         .rect_filled(bar, egui::CornerRadius::same(4), p.danger_bg);
     ui.painter().text(
@@ -877,6 +878,7 @@ fn draw_settings_content(
             }
             SettingsCategory::Extensions => extensions::draw_extensions_card(app, ui, p),
         }
+        ui.add_space(18.0); // 效果页内容区底部留白
     });
 }
 

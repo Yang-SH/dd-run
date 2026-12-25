@@ -13,9 +13,7 @@ use crate::ui::states::draw_empty_state;
 use crate::ui::states::draw_loading_state;
 use crate::ui::widgets::draw_back_btn;
 use crate::ui::widgets::draw_settings_gear;
-use crate::ui::widgets::keycap_width;
 use crate::ui::widgets::keys_width;
-use crate::ui::widgets::paint_keycap;
 use crate::ui::widgets::paint_keys_at;
 use crate::ui::widgets::text_width;
 use eframe::egui;
@@ -117,11 +115,25 @@ pub(crate) fn draw_panel(app: &mut PanelUi<'_>, ui: &mut egui::Ui) {
     }
     let p = theme::Palette::of(ui.visuals().dark_mode);
     let bg_active = draw_panel_backdrop(app, ui, &p);
-    // 批次 4.0：页脚最左齿轮按钮的点击旗标（面板结束后消费）。
-    if draw_panel_footer(app, ui, &p, bg_active) {
+    let is_settings = app.view.stack.current().is_settings;
+    // 设置页（方案 v3.2 效果页）：全幅顶栏 + 无底部页脚，避免顶栏渐变/细线
+    // 被中央面板 12/8px 内边距裁成内缩块，也把底部高度全部还给内容区。
+    if !is_settings && draw_panel_footer(app, ui, &p, bg_active) {
         app.open_settings();
     }
 
+    let margin = if is_settings {
+        egui::Margin::ZERO
+    } else {
+        // 设计稿 00.1 顶行 padding（v4）：8px 12px 4px —— 顶部 8 +
+        // 搜索栏 40 + 下方 4 = 52px；底部 8 由 `.results` padding-bottom 承担。
+        egui::Margin {
+            left: 12,
+            right: 12,
+            top: 8,
+            bottom: 8,
+        }
+    };
     egui::CentralPanel::default()
         .frame(
             egui::Frame::default()
@@ -131,14 +143,7 @@ pub(crate) fn draw_panel(app: &mut PanelUi<'_>, ui: &mut egui::Ui) {
                 } else {
                     ui.style().visuals.panel_fill
                 })
-                // 设计稿 00.1 顶行 padding（v4）：8px 12px 4px —— 顶部 8 +
-                // 搜索栏 40 + 下方 4 = 52px；底部 8 由 `.results` padding-bottom 承担。
-                .inner_margin(egui::Margin {
-                    left: 12,
-                    right: 12,
-                    top: 8,
-                    bottom: 8,
-                }),
+                .inner_margin(margin),
         )
         .show(ui, |ui| draw_panel_center(app, ui, &p));
 }
@@ -429,10 +434,6 @@ fn draw_search_area(app: &mut PanelUi<'_>, ui: &mut egui::Ui, p: &theme::Palette
 pub(crate) fn draw_status_footer(app: &PanelUi<'_>, ui: &mut egui::Ui) -> bool {
     let p = theme::Palette::of(ui.visuals().dark_mode);
 
-    if app.view.stack.current().is_settings {
-        return draw_settings_footer(app, ui, &p);
-    }
-
     // C7：动作文本随选中项实时变化（含 fallback 模式——filtered() 覆盖兜底集）。
     // 用户决策（2026-09-04）：页脚不再显示源状态诊断（stub 状态点 / failed
     // 报错 / 聚合 note）——左块 = 齿轮 + 上下文动作，右块 = 完整键位图例
@@ -534,49 +535,6 @@ pub(crate) fn draw_status_footer(app: &PanelUi<'_>, ui: &mut egui::Ui) -> bool {
         draw_ext_chip(&mut chip_ui, &app.view.stack.current().ext_id, &p);
     }
     clicked
-}
-
-/// 设置页页脚：左说明文案 + 右 Esc 返回键位（不渲染齿轮）。
-fn draw_settings_footer(app: &PanelUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) -> bool {
-    // §08 设计稿 D15（line 595、line 971、line 1449）：设置页**不渲染齿轮**，
-    // 左 = "修改主题立即生效并持久化" 说明文案，右 = "Esc 返回" 键位。
-    // 此分支早返回 false（设置页无齿轮点击）。
-    //
-    // 对齐策略（真机 2026-09-04 修复"底栏不在一条线上"）：egui 自动垂直居中
-    // （`Align::Center`）把每个控件居中于**剩余**空间，混合高度内容（24px 齿轮 /
-    // 16px 键帽 / 文本）会逐项漂移。因此本函数所有元素改为**手动锚定行中心线
-    // `cy`**：键帽/文本用 `paint_keycap` / `painter.text` 显式定位，齿轮用
-    // 24×24 精确 max_rect 子区（恰好填满，无漂移），动作文本用 16px 高子区
-    // （首控件居中无漂移）。
-    let total_w = ui.available_width();
-    let (row, _) =
-        ui.allocate_exact_size(egui::vec2(total_w, theme::KEYCAP_H), egui::Sense::hover());
-    let cy = row.center().y;
-    // 左：说明文案（与齿轮同 x 起点——Panel 内边距已含 16px，不再额外缩进）
-    ui.painter().text(
-        egui::pos2(row.min.x, cy),
-        egui::Align2::LEFT_CENTER,
-        crate::text::t(app.view.lang_effective, "footer.settings_hint"),
-        egui::FontId::proportional(theme::FOOTER_FONT),
-        p.text3,
-    );
-    // 右：`返回 [Esc]`——v4.10 D35 组内顺序 = 说明在前、键帽在后；
-    // Esc 键帽贴右缘，「返回」右对齐其左 KEYCAP_DESC_GAP 处。
-    let esc_w = keycap_width(ui, "Esc");
-    let esc_left = row.right() - esc_w;
-    let krect = egui::Rect::from_min_size(
-        egui::pos2(esc_left, cy - theme::KEYCAP_H / 2.0),
-        egui::vec2(esc_w, theme::KEYCAP_H),
-    );
-    paint_keycap(ui, krect, "Esc", p);
-    ui.painter().text(
-        egui::pos2(esc_left - theme::KEYCAP_DESC_GAP, cy),
-        egui::Align2::RIGHT_CENTER,
-        crate::text::t(app.view.lang_effective, "footer.back"),
-        egui::FontId::proportional(theme::FOOTER_FONT),
-        p.text2,
-    );
-    false
 }
 
 /// 当前页的列表渲染（Loading / 空态 / 按 `section` 分组）。
