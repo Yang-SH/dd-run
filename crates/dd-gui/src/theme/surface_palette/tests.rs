@@ -58,10 +58,19 @@ fn wash_texts_and_indicators_meet_wcag() {
             "dark={dark} 选中控件底对未选控件底需可区分"
         );
         assert!(contrast_ratio(p.text, s.ctl_fill) >= 4.5);
-        // 禁用 / 辅助文本仅需可读下限。
-        assert!(contrast_ratio(s.disabled_text, p.panel) >= 2.8);
+        // L2 小标题 text2 对卡面 ≥4.5（§12）。
+        assert!(contrast_ratio(p.text2, p.card) >= 4.5);
+        // 禁用 / 辅助文本（§12：disabled_text ≥3.0、hint_text ≥4.5）。
+        assert!(contrast_ratio(s.disabled_text, p.panel) >= 3.0);
+        assert!(contrast_ratio(s.disabled_text, p.card) >= 3.0);
         assert!(contrast_ratio(s.hint_text, p.card) >= 4.5);
         assert!(contrast_ratio(s.hint_text, p.panel) >= 4.5);
+        // 主键帽白字 on accent ≥4.5（Enter 实心键帽）。
+        assert!(
+            contrast_ratio(Color32::WHITE, p.accent) >= 4.5,
+            "dark={dark} Enter 主键帽白字应 ≥4.5（实测 {:.2}）",
+            contrast_ratio(Color32::WHITE, p.accent)
+        );
     }
 }
 
@@ -180,6 +189,48 @@ fn derived_values_match_recipe() {
         assert_eq!(s.row_sel, s.wash_strong_on_panel);
         assert_eq!(s.l2_divider, Some(p.border));
         assert_eq!(s.hue_success_fg, p.success);
+        // 未选控件底 / 描边（§8：暗 #2b2b2b / #5a5a5a；亮 #ededed / border_strong）。
+        if dark {
+            assert_eq!(s.ctl_fill, rgb(0x2b_2b_2b));
+            assert_eq!(s.ctl_stroke, rgb(0x5a_5a_5a));
+        } else {
+            assert_eq!(s.ctl_fill, rgb(0xed_ed_ed));
+            assert_eq!(s.ctl_stroke, p.border_strong);
+        }
+        // 选中行玻璃档：暗 accent_stroke α18% / 亮 accent α12%（未预乘保留透光）。
+        assert_eq!(
+            s.row_sel_glass,
+            alpha(p.accent_stroke, if dark { 0.18 } else { 0.12 })
+        );
+        // 徽章底 = mix(card, hue_fg, 0.22 暗 / 0.12 亮)。
+        let badge_ratio = if dark { 0.22 } else { 0.12 };
+        for hue in [
+            PageHue::Appearance,
+            PageHue::Basic,
+            PageHue::Search,
+            PageHue::Extensions,
+        ] {
+            assert_eq!(
+                s.hue_badge_bg(hue),
+                Some(mix(p.card, s.hue_fg(hue), badge_ratio)),
+                "dark={dark} {hue:?} 徽章底应等于 mix 配方"
+            );
+        }
+        // 类别 chip 底 = mix(panel, 对应前景, 0.16 暗 / 0.10 亮)。
+        let chip_ratio = if dark { 0.16 } else { 0.10 };
+        for (kind, chip) in [
+            (CatKind::App, s.cat_chip_app),
+            (CatKind::Command, s.cat_chip_cmd),
+            (CatKind::Web, s.cat_chip_web),
+            (CatKind::File, s.cat_chip_file),
+            (CatKind::Calc, s.cat_chip_calc),
+        ] {
+            assert_eq!(
+                chip,
+                mix(p.panel, s.cat_fg(kind), chip_ratio),
+                "dark={dark} {kind:?} chip 底应等于 mix 配方"
+            );
+        }
         // 反复调用确定。
         assert_eq!(s, SurfacePalette::of(dark));
     }

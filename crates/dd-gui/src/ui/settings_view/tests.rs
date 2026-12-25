@@ -296,3 +296,69 @@ fn extension_rows_expose_trust_and_origin() {
     assert_eq!(rows[1].trust_key(), "");
     assert_eq!(rows[1].origin_key(), "set.ext.origin.builtin");
 }
+
+/// 方案 v3.2 §12 卡头 / L2 守卫（源码扫描）：设置页所有 `draw_settings_card_frame`
+/// 调用点都必须在闭包内经统一卡头（`draw_card_header` / `draw_card_badge` 或已知
+/// 卡头助手）；所有 12/16 L2 小标题都经 `draw_section_title` 且其实现不绘制 glyph。
+#[test]
+fn settings_cards_and_section_titles_use_unified_helpers() {
+    const SOURCES: [(&str, &str); 5] = [
+        ("appearance.rs", include_str!("appearance.rs")),
+        ("general.rs", include_str!("general.rs")),
+        ("search.rs", include_str!("search.rs")),
+        ("extensions.rs", include_str!("extensions.rs")),
+        ("settings_view.rs", include_str!("../settings_view.rs")),
+    ];
+    const HEADERS: [&str; 9] = [
+        "draw_card_header(",
+        "draw_card_badge(",
+        "draw_material_header(",
+        "draw_bg_header(",
+        "draw_keys_card_header(",
+        "draw_extensions_header(",
+        "draw_backup_card_header(",
+        "draw_custom_commands_header(",
+        "draw_engine_header_list(",
+    ];
+    let mut total = 0usize;
+    for (file, src) in SOURCES {
+        let mut rest = src;
+        while let Some(pos) = rest.find("draw_settings_card_frame(") {
+            total += 1;
+            let tail = &rest[pos..];
+            let end = tail
+                .find("\n    });")
+                .map(|i| i + "\n    });".len())
+                .unwrap_or_else(|| panic!("{file}: 未能定位 draw_settings_card_frame 闭包结尾"));
+            let body = &tail[..end];
+            assert!(
+                HEADERS.iter().any(|h| body.contains(h)),
+                "{file}: draw_settings_card_frame 调用点缺少统一卡头"
+            );
+            rest = &rest[pos + "draw_settings_card_frame(".len()..];
+        }
+        // L2 小标题一律走 draw_section_title：设置页源码不得再手写 12px 卡题。
+        for line in src.lines() {
+            assert!(
+                !(line.contains("semibold_title(") && line.contains("12.0")),
+                "{file}: 12px L2 标题必须经 draw_section_title: {line}"
+            );
+        }
+    }
+    assert_eq!(
+        total, 24,
+        "设置页卡片调用点数量变化（当前 24），请确认新卡已挂统一卡头并同步本守卫"
+    );
+    // draw_section_title 不带 glyph（无图标）。
+    let widgets = include_str!("widgets.rs");
+    let start = widgets
+        .find("pub(crate) fn draw_section_title")
+        .expect("draw_section_title 定义存在");
+    let end = widgets[start..]
+        .find("\n/// 设置页卡片容器")
+        .expect("draw_section_title 之后紧邻卡片容器定义")
+        + start;
+    let l2_src = &widgets[start..end];
+    assert!(!l2_src.contains("glyph"), "L2 小标题不得绘制 glyph");
+    assert!(!l2_src.contains("'\\u{"), "L2 小标题不得绘制 glyph 字符");
+}
