@@ -10,6 +10,8 @@ use super::*;
 pub(super) fn draw_general_cards(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     let lang = app.view.lang_effective;
     let gap = theme::SETTINGS_CARD_GAP;
+    // 首个 L2 分区标题与顶栏留 8px 呼吸（其余页首卡直接用卡片上边距）。
+    ui.add_space(8.0);
     // ① 启动与界面
     draw_section_title(ui, crate::text::t(lang, "set.group.boot"), p);
     draw_open_view_card(app, ui, p);
