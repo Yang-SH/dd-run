@@ -28,10 +28,9 @@ pub(crate) fn paint_focus_ring(
     );
 }
 
-/// 结果列表行的键盘焦点环（轻量中性双色环）：亮色 1px `text2`（#424242）
-/// 外环 + 1px 白色内环，暗色 1px `#d6d6d6` + 1px 黑色内环（`focus2` 随主题
-/// 反转）。保留双色可访问性结构但比全局 2px+1px 环更细、更轻；HC 模式仍
-/// 回落到原高对比双色焦点环。
+/// 结果列表行的键盘焦点环（品牌蓝轻环）：内缩 1px 的 2px `accent_stroke`
+/// 单环（亮 `#0F6CBD` / 暗 `#479EF5`），与选中行左侧蓝条同色，去掉黑白
+/// 粗双环；HC 模式仍回落到原高对比双色焦点环。
 pub(crate) fn paint_row_focus_ring(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -45,13 +44,7 @@ pub(crate) fn paint_row_focus_ring(
     painter.rect_stroke(
         rect.shrink(1.0),
         radius,
-        egui::Stroke::new(1.0, p.text2),
-        egui::StrokeKind::Inside,
-    );
-    painter.rect_stroke(
-        rect.shrink(2.0),
-        inset_radius(radius, 1),
-        egui::Stroke::new(1.0, p.focus2),
+        egui::Stroke::new(theme::FOCUS_RING_W, p.accent_stroke),
         egui::StrokeKind::Inside,
     );
 }
