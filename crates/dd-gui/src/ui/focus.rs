@@ -28,6 +28,34 @@ pub(crate) fn paint_focus_ring(
     );
 }
 
+/// 结果列表行的键盘焦点环（轻量中性双色环）：亮色 1px `text2`（#424242）
+/// 外环 + 1px 白色内环，暗色 1px `#d6d6d6` + 1px 黑色内环（`focus2` 随主题
+/// 反转）。保留双色可访问性结构但比全局 2px+1px 环更细、更轻；HC 模式仍
+/// 回落到原高对比双色焦点环。
+pub(crate) fn paint_row_focus_ring(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    radius: egui::CornerRadius,
+    p: &theme::Palette,
+) {
+    if theme::high_contrast().is_some() {
+        paint_focus_ring(painter, rect, radius, p);
+        return;
+    }
+    painter.rect_stroke(
+        rect.shrink(1.0),
+        radius,
+        egui::Stroke::new(1.0, p.text2),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect_stroke(
+        rect.shrink(2.0),
+        inset_radius(radius, 1),
+        egui::Stroke::new(1.0, p.focus2),
+        egui::StrokeKind::Inside,
+    );
+}
+
 /// 控件获得焦点时，Space/Enter 触发一次激活（消费按键，避免继续冒泡）。
 ///
 /// 调用方仍需叠加控件自身的 `enabled` / `dim` / `save_enabled` 状态。

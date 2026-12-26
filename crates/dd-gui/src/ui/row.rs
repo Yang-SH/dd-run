@@ -360,9 +360,10 @@ fn draw_row_indicators(
             theme::mix(egui::Color32::TRANSPARENT, p.accent_stroke, sel_t),
         );
     }
-    // A-4/A-01：键盘移动选中后的焦点环（不取 egui focus）。
+    // A-4/A-01：键盘移动选中后的焦点环（不取 egui focus）。列表行用轻量
+    // 中性双色环（1px+1px），避免 2px 黑框过重；HC 仍用原高对比环。
     if selected && focus_ring {
-        crate::ui::focus::paint_focus_ring(ui.painter(), row_rect, theme::ROW_RADIUS.into(), p);
+        crate::ui::focus::paint_row_focus_ring(ui.painter(), row_rect, theme::ROW_RADIUS.into(), p);
     }
 }
 
