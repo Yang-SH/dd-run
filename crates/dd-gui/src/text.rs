@@ -506,8 +506,8 @@ const I18N: &[(&str, &str, &str)] = &[
     ("set.reset.name", "恢复默认外观", "Reset appearance"),
     (
         "set.reset.desc",
-        "将主题、材质、浓淡、圆角、边框与密度恢复为默认值（不含热键、语言与扩展）",
-        "Reset theme, material, tint, corner, border and density to defaults (hotkey, language and extensions are kept)",
+        "将主题、材质、浓淡、圆角、边框、密度与背景图恢复为默认值（不含热键、语言与扩展）",
+        "Reset theme, material, tint, corner, border, density and background image to defaults (hotkey, language and extensions are kept)",
     ),
     ("set.reset.action", "恢复默认", "Reset"),
     ("set.reset.armed", "确认重置", "Confirm"),
@@ -524,15 +524,10 @@ const I18N: &[(&str, &str, &str)] = &[
     ("set.opacity.name", "不透明度", "Opacity"),
     (
         "set.opacity.desc",
-        "材质色层的浓淡强度（非窗口透明度）：0 为纯材质、拉满面板最实；40 为推荐值；拖动即时生效，松手保存",
-        "Strength of the material tint layer (not window transparency): 0 = pure material, 100 = most solid; 40 recommended. Applies live, saved on release",
+        "材质色层的浓淡强度（非窗口透明度）：0 为纯材质、拉满面板最实；40 为推荐值",
+        "Strength of the material tint layer (not window transparency): 0 = pure material, 100 = most solid; 40 recommended",
     ),
     ("set.corner.name", "窗口圆角", "Corner shape"),
-    (
-        "set.corner.desc",
-        "窗口四角的圆角偏好，与材质选择无关",
-        "Corner preference for the window, independent of the material",
-    ),
     ("set.corner.round", "圆角", "Round"),
     ("set.corner.small", "小圆角", "Small"),
     ("set.corner.square", "方角", "Square"),

@@ -847,39 +847,47 @@ fn draw_settings_content(
             .text_styles
             .insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
     }
-    egui::ScrollArea::vertical().show(&mut content_ui, |ui| {
-        match app.draft.settings_category {
-            SettingsCategory::Appearance => {
-                // 方案 v3.2 §6.1：材质徽章卡 → 材质卡（可缩放圆角与边框）→ 背景图卡
-                // → 形状卡（圆角 + 边框，仅非玻璃）→ 密度卡 → 重置卡（置底）。
-                appearance::draw_appearance_card(app, ui, p);
-                appearance::draw_material_card(app, ui, p, ctx);
-                appearance::draw_background_image_card(app, ui, p, ctx);
-                appearance::draw_shape_card(app, ui, p, ctx);
-                appearance::draw_density_card(app, ui, p);
-                ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
-                appearance::draw_reset_appearance_card(app, ui, p);
+    // 各栏目独立滚动偏移：避免在长页底部切栏后新栏目沿用旧偏移，直接落在页中段。
+    let scroll_salt = match app.draft.settings_category {
+        SettingsCategory::Appearance => 0u8,
+        SettingsCategory::General => 1,
+        SettingsCategory::Search => 2,
+        SettingsCategory::Extensions => 3,
+    };
+    egui::ScrollArea::vertical()
+        .id_salt(("settings_content", scroll_salt))
+        .show(&mut content_ui, |ui| {
+            match app.draft.settings_category {
+                SettingsCategory::Appearance => {
+                    // 方案 v3.2 §6.2：主题外观 → 窗口材质 → 背景图卡 → 窗口圆角与边框 → 列表密度 → 恢复默认外观（置底）。
+                    appearance::draw_appearance_card(app, ui, p);
+                    appearance::draw_material_card(app, ui, p, ctx);
+                    appearance::draw_background_image_card(app, ui, p, ctx);
+                    appearance::draw_shape_card(app, ui, p, ctx);
+                    appearance::draw_density_card(app, ui, p);
+                    ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
+                    appearance::draw_reset_appearance_card(app, ui, p);
+                }
+                SettingsCategory::General => {
+                    // 方案 v3.2 §6.3：常规页统一 6 分区（启动 / 按键 / 扩展 / 工具 /
+                    // 数据 / 关于，诊断并入关于区置底），分区间距 24。
+                    general::draw_general_cards(app, ui, p);
+                }
+                SettingsCategory::Search => {
+                    // 方案 v3.2 §6.4：搜索内容（三行）→ 文件搜索（Everything + 索引范围）
+                    // → 搜索引擎 → 搜索历史，四卡间距统一 12。
+                    search::draw_search_content_card(app, ui, p);
+                    ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
+                    search::draw_file_search_card(app, ui, p);
+                    ui.add_space(theme::SETTINGS_CARD_GAP);
+                    search::draw_search_engine_card(app, ui, p, ctx);
+                    ui.add_space(theme::SETTINGS_CARD_GAP);
+                    search::draw_history_card(app, ui, p);
+                }
+                SettingsCategory::Extensions => extensions::draw_extensions_card(app, ui, p),
             }
-            SettingsCategory::General => {
-                // 方案 v3.2 §6.2：常规页统一 6 分区（启动 / 按键 / 扩展 / 工具 /
-                // 数据 / 关于，诊断并入关于区置底），分区间距 24。
-                general::draw_general_cards(app, ui, p);
-            }
-            SettingsCategory::Search => {
-                // 方案 v3.2 §6.4：搜索内容（三行）→ 文件搜索（Everything + 索引范围）
-                // → 搜索引擎 → 搜索历史，四卡间距统一 12。
-                search::draw_search_content_card(app, ui, p);
-                ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12
-                search::draw_file_search_card(app, ui, p);
-                ui.add_space(theme::SETTINGS_CARD_GAP);
-                search::draw_search_engine_card(app, ui, p, ctx);
-                ui.add_space(theme::SETTINGS_CARD_GAP);
-                search::draw_history_card(app, ui, p);
-            }
-            SettingsCategory::Extensions => extensions::draw_extensions_card(app, ui, p),
-        }
-        ui.add_space(18.0); // 效果页内容区底部留白
-    });
+            ui.add_space(18.0); // 效果页内容区底部留白
+        });
 }
 
 #[cfg(test)]

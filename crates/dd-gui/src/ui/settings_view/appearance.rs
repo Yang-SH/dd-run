@@ -652,6 +652,7 @@ fn draw_bg_path_row(
     card.add_space(6.0);
     card.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
+        ui.add_space(ROW_INDENT);
         let apply_label = crate::text::t(lang, "set.bgimg.apply");
         let clear_label = crate::text::t(lang, "set.bgimg.clear");
         // 按钮宽必须走 `fluent_button_width`（含 2×12 padding 与 96 最小宽），
@@ -683,6 +684,7 @@ fn draw_bg_path_row(
     });
     if let Some(err) = bg_err {
         card.horizontal(|ui| {
+            ui.add_space(ROW_INDENT);
             ui.label(
                 egui::RichText::new(err)
                     .size(12.0)
@@ -693,6 +695,7 @@ fn draw_bg_path_row(
     }
     if decode_failed {
         card.horizontal(|ui| {
+            ui.add_space(ROW_INDENT);
             ui.label(
                 egui::RichText::new(crate::text::t(lang, "set.bgimg.err_decode"))
                     .size(12.0)
@@ -755,20 +758,12 @@ fn draw_bg_opacity_row(
 ) -> (bool, bool) {
     card.add_space(8.0);
     draw_section_title(card, crate::text::t(lang, "set.bgimg.opacity"), p);
-    card.add(
-        egui::Label::new(
-            egui::RichText::new(crate::text::t(lang, "set.bgimg.opacity.desc"))
-                .size(12.0)
-                .line_height(Some(16.0))
-                .color(p.text3),
-        )
-        .wrap(),
-    );
-    card.add_space(6.0);
     let (changed, released) = card
         .push_id("bgimg_opacity", |ui| {
-            draw_slider_row_with_pct(
+            draw_slider_setting_row(
                 ui,
+                crate::text::t(lang, "set.bgimg.opacity"),
+                crate::text::t(lang, "set.bgimg.opacity.desc"),
                 bg_set,
                 opacity_tmp,
                 crate::text::t(lang, "set.bgimg.opacity"),
@@ -776,9 +771,7 @@ fn draw_bg_opacity_row(
             )
         })
         .inner;
-    let changed_out = changed;
-    let released_out = released;
-    (changed_out, released_out)
+    (changed, released)
 }
 
 /// 背景图着色强度滑杆行（1-D 拆出）。
@@ -791,20 +784,12 @@ fn draw_bg_tint_row(
 ) -> (bool, bool) {
     card.add_space(8.0);
     draw_section_title(card, crate::text::t(lang, "set.bgimg.tint"), p);
-    card.add(
-        egui::Label::new(
-            egui::RichText::new(crate::text::t(lang, "set.bgimg.tint.desc"))
-                .size(12.0)
-                .line_height(Some(16.0))
-                .color(p.text3),
-        )
-        .wrap(),
-    );
-    card.add_space(6.0);
     let (changed, released) = card
         .push_id("bgimg_tint", |ui| {
-            draw_slider_row_with_pct(
+            draw_slider_setting_row(
                 ui,
+                crate::text::t(lang, "set.bgimg.tint"),
+                crate::text::t(lang, "set.bgimg.tint.desc"),
                 bg_set,
                 tint_tmp,
                 crate::text::t(lang, "set.bgimg.tint"),
@@ -812,9 +797,7 @@ fn draw_bg_tint_row(
             )
         })
         .inner;
-    let changed_out = changed;
-    let released_out = released;
-    (changed_out, released_out)
+    (changed, released)
 }
 
 /// 外观栏：「列表密度」卡（F2，icons-typography-plan.md；参考 DeskBox
@@ -912,35 +895,21 @@ pub(super) fn draw_reset_appearance_card(
     let mut clicked = false;
     let glass = app.window.backdrop_active;
     draw_settings_card_frame(ui, p, glass, |card| {
+        draw_card_header(
+            card,
+            '\u{E777}',
+            crate::text::t(lang, "set.reset.name"),
+            crate::text::t(lang, "set.reset.desc"),
+            theme::PageHue::Appearance,
+            p,
+            glass,
+        );
+        card.add_space(8.0);
         card.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            draw_card_badge(ui, '\u{E777}', theme::PageHue::Appearance, p, glass);
-            ui.add_space(12.0);
-            // 右侧按钮按 fluent_button 同口径预算宽（B-2：文本 + 2×12
-            // padding、最小 96；与绘制同源防溢出），左列 allocate_ui 锁宽——
-            // 长描述在左列范围内换行，不再占满整行把按钮顶到右缘叠画。
-            let btn_w = fluent_button_width(ui, btn_label, CONTROL_H);
-            let left_w = (ui.available_width() - btn_w - 16.0).max(160.0);
-            ui.allocate_ui(egui::vec2(left_w, 36.0), |ui| {
-                ui.vertical(|ui| {
-                    ui.set_min_height(36.0);
-                    ui.label(
-                        crate::theme::semibold_title(crate::text::t(lang, "set.reset.name"), 16.0)
-                            .color(p.text),
-                    );
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(crate::text::t(lang, "set.reset.desc"))
-                                .size(12.0)
-                                .line_height(Some(theme::DESC_LINE_H))
-                                .color(p.text3),
-                        )
-                        .wrap(),
-                    );
-                });
-            });
+            ui.add_space(ROW_INDENT);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                clicked = fluent_button(ui, btn_label, p);
+                clicked = fluent_button_danger_strong(ui, btn_label, p);
             });
         });
     });

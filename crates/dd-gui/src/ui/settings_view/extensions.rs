@@ -131,12 +131,15 @@ fn draw_extensions_header(
     card.add_space(4.0);
     // S-05 提示区：待批准汇总 / 台账损坏（均只在需要时出现，不占常态版面）
     if ledger_corrupt {
-        card.label(
-            egui::RichText::new(crate::text::t(lang, "set.ext.ledger_corrupt"))
-                .size(12.0)
-                .line_height(Some(16.0))
-                .color(p.danger_text),
-        );
+        card.horizontal(|ui| {
+            ui.add_space(ROW_INDENT);
+            ui.label(
+                egui::RichText::new(crate::text::t(lang, "set.ext.ledger_corrupt"))
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.danger_text),
+            );
+        });
         card.add_space(4.0);
     }
     if pending > 0 {
@@ -150,27 +153,33 @@ fn draw_extensions_header(
         let line = crate::text::t(lang, "set.ext.skipped_warn")
             .replace("{path}", path)
             .replace("{reason}", reason);
-        let resp = card.add(
-            egui::Label::new(
-                egui::RichText::new(line)
-                    .size(12.0)
-                    .line_height(Some(16.0))
-                    .color(p.danger_text),
-            )
-            .truncate(),
-        );
-        if crate::ui::focus::hover_ok(card, resp.rect) {
-            resp.show_tooltip_text(format!("{path}\n{reason}"));
-        }
+        card.horizontal(|ui| {
+            ui.add_space(ROW_INDENT);
+            let resp = ui.add(
+                egui::Label::new(
+                    egui::RichText::new(line)
+                        .size(12.0)
+                        .line_height(Some(16.0))
+                        .color(p.danger_text),
+                )
+                .truncate(),
+            );
+            if crate::ui::focus::hover_ok(ui, resp.rect) {
+                resp.show_tooltip_text(format!("{path}\n{reason}"));
+            }
+        });
         card.add_space(4.0);
     }
     if rows_empty {
-        card.label(
-            egui::RichText::new(crate::text::t(lang, "set.ext.empty"))
-                .size(12.0)
-                .line_height(Some(16.0))
-                .color(p.text3),
-        );
+        card.horizontal(|ui| {
+            ui.add_space(ROW_INDENT);
+            ui.label(
+                egui::RichText::new(crate::text::t(lang, "set.ext.empty"))
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.text3),
+            );
+        });
     }
 }
 
@@ -187,12 +196,15 @@ fn draw_pending_notice(
     let dark = card.visuals().dark_mode;
     let s = theme::SurfacePalette::of(dark);
     if s.hc {
-        card.label(
-            egui::RichText::new(text)
-                .size(12.0)
-                .line_height(Some(16.0))
-                .color(p.accent_stroke),
-        );
+        card.horizontal(|ui| {
+            ui.add_space(ROW_INDENT);
+            ui.label(
+                egui::RichText::new(text)
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.accent_stroke),
+            );
+        });
         card.add_space(4.0);
         return;
     }

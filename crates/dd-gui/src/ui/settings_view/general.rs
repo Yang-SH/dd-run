@@ -218,7 +218,8 @@ fn draw_hotkey_current_row(
                 ui.label(
                     egui::RichText::new(crate::text::t(lang, "set.hotkey.current"))
                         .size(14.0)
-                        .color(p.text2),
+                        .line_height(Some(20.0))
+                        .color(p.text),
                 );
                 ui.add_space(12.0);
                 if capturing {
@@ -880,21 +881,24 @@ pub(super) fn draw_backup_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &
         card.add_space(8.0);
         // ── 备份路径上屏（mono 截断，便于用户整行拷贝）──
         if let Some(path) = &backup_path {
-            let path_resp = card.add(
-                egui::Label::new(
-                    egui::RichText::new(path.display().to_string())
-                        .size(12.0)
-                        .line_height(Some(16.0))
-                        .color(p.text3)
-                        .monospace(),
-                )
-                .truncate()
-                // A-12：路径标签可 Tab 聚焦，聚焦时同样显示完整路径。
-                .sense(egui::Sense::focusable_noninteractive()),
-            );
-            if crate::ui::focus::hover_ok(card, path_resp.rect) || path_resp.has_focus() {
-                path_resp.show_tooltip_text(path.display().to_string());
-            }
+            card.horizontal(|ui| {
+                ui.add_space(ROW_INDENT);
+                let path_resp = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(path.display().to_string())
+                            .size(12.0)
+                            .line_height(Some(16.0))
+                            .color(p.text3)
+                            .monospace(),
+                    )
+                    .truncate()
+                    // A-12：路径标签可 Tab 聚焦，聚焦时同样显示完整路径。
+                    .sense(egui::Sense::focusable_noninteractive()),
+                );
+                if crate::ui::focus::hover_ok(ui, path_resp.rect) || path_resp.has_focus() {
+                    path_resp.show_tooltip_text(path.display().to_string());
+                }
+            });
         }
         card.add_space(4.0);
         // ── 动作行：导出 + 导入并覆盖（两步确认）+ 备份环恢复（两步确认）──

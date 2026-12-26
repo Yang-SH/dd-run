@@ -506,38 +506,10 @@ pub(crate) fn draw_density_pill(
     resp.clicked() || (!dim && crate::ui::focus::keyboard_activated(ui, &resp))
 }
 
-/// 滑杆行（v4.20，2026-09-29）：自绘滑杆 + 同行右缘百分比。滑杆占满除
-/// 百分比预留宽（最宽 "100%"）外的整行，百分比与滑钮垂直居中同排；取值在
-/// 滑杆绘制之后——拖动当帧即显示新值，且预留宽固定、值变化不引起行宽抖动。
-pub(super) fn draw_slider_row_with_pct(
-    ui: &mut egui::Ui,
-    enabled: bool,
-    value: &mut u8,
-    label: &str,
-    p: &theme::Palette,
-) -> (bool, bool) {
-    let mut out = (false, false);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let pct_w = text_width(ui, "100%", egui::FontId::proportional(12.0));
-        let slider_w = (ui.available_width() - pct_w - 8.0).max(120.0);
-        out = draw_opacity_slider(ui, enabled, value, slider_w, label, p);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                egui::RichText::new(format!("{}%", *value))
-                    .size(12.0)
-                    .line_height(Some(16.0))
-                    .color(if enabled { p.text2 } else { p.text3 }),
-            );
-        });
-    });
-    out
-}
-
 /// 带行名的设置滑杆行（效果页 `.row`）：左 40 缩进 + 14/20 行名 + 12/18 描述，
-/// 右列固定 220px 滑杆区（滑杆 + 8px + 百分比贴右）。禁用态行名 / 百分比走
-/// `disabled_text`、滑杆整条置灰不响应；几何与返回语义同
-/// [`draw_slider_row_with_pct`]。用于外观页「强度」「不透明度」等设置行。
+/// 右列固定 220px 滑杆区（滑杆 + 12px + 百分比 36px 栏贴右）。禁用态行名 / 百分比走
+/// `disabled_text`、滑杆整条置灰不响应；几何与返回语义同 `draw_opacity_slider`。
+/// 用于外观页材质与背景图卡片的「强度」「不透明度」等设置行。
 pub(super) fn draw_slider_setting_row(
     ui: &mut egui::Ui,
     name: &str,
@@ -584,9 +556,10 @@ pub(super) fn draw_slider_setting_row(
                     egui::vec2(CTL_W, 32.0),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let pct_w = text_width(ui, "100%", egui::FontId::proportional(12.0));
-                        let slider_w = (CTL_W - pct_w - 8.0).max(120.0);
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        let pct_w =
+                            text_width(ui, "100%", egui::FontId::proportional(12.0)).max(36.0);
+                        let slider_w = (CTL_W - pct_w - 12.0).max(120.0);
                         let result = draw_opacity_slider(ui, enabled, value, slider_w, label, p);
                         let pct = format!("{}%", *value);
                         ui.allocate_ui_with_layout(
@@ -861,6 +834,25 @@ pub(crate) fn fluent_button_small(ui: &mut egui::Ui, text: &str, p: &theme::Pale
 /// （搜索历史「清空」等破坏性但非主操作的动作）。
 pub(crate) fn fluent_button_danger(ui: &mut egui::Ui, text: &str, p: &theme::Palette) -> bool {
     fluent_button_sized(ui, text, p, 24.0, 12.0, 8.0, p.danger_text, p.danger_bg)
+}
+
+/// 标准尺寸（32px）危险次级按钮——恢复默认外观等整行操作：不填充，
+/// 文字 `danger_text` + 描边 `danger_bg`，其余几何同 [`fluent_button`]。
+pub(crate) fn fluent_button_danger_strong(
+    ui: &mut egui::Ui,
+    text: &str,
+    p: &theme::Palette,
+) -> bool {
+    fluent_button_sized(
+        ui,
+        text,
+        p,
+        CONTROL_H,
+        CONTROL_FONT_PT,
+        12.0,
+        p.danger_text,
+        p.danger_bg,
+    )
 }
 
 /// Fluent 2 单行文本框（N1 自定义命令卡；自绘口径同搜索引擎卡「添加自定义
