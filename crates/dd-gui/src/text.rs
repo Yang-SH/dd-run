@@ -404,8 +404,15 @@ const I18N: &[(&str, &str, &str)] = &[
         "Choose light or dark; \"Use system setting\" follows the Windows theme live",
     ),
     ("set.theme.follow", "跟随系统", "Use system setting"),
+    (
+        "set.theme.follow.desc",
+        "随 Windows 实时切换",
+        "Follows Windows in real time",
+    ),
     ("set.theme.light", "亮色", "Light"),
+    ("set.theme.light.desc", "明亮浅色界面", "Bright light interface"),
     ("set.theme.dark", "暗色", "Dark"),
+    ("set.theme.dark.desc", "深色界面", "Dark interface"),
     ("set.backdrop.name", "窗口材质", "Window material"),
     // 方案 v3.2：材质与形状拆卡后的新卡（窗口圆角与边框）。
     ("set.shape.name", "窗口圆角与边框", "Window corners & border"),
@@ -436,11 +443,6 @@ const I18N: &[(&str, &str, &str)] = &[
     ),
     // ── 窗口材质与边框卡四行（2026-09-13，参考 DeskBox 外观设置）──
     ("set.material.name", "材质", "Material"),
-    (
-        "set.material.desc",
-        "Windows 11 系统材质，即时生效",
-        "Windows 11 system materials, applied instantly",
-    ),
     (
         "set.material.none.desc",
         "不透明面板；材质 API 不可用时的回退观感",
@@ -513,11 +515,6 @@ const I18N: &[(&str, &str, &str)] = &[
     ("set.material.acrylic", "亚克力", "Acrylic"),
     // ── 着色行（T6，2026-09-20）──
     ("set.color.name", "着色", "Colorization"),
-    (
-        "set.color.desc",
-        "材质色层的着色来源（不影响主题强调色与选中色）",
-        "Where the material tint colour comes from (theme accent and selection are unaffected)",
-    ),
     ("set.color.system_accent", "系统强调色", "System accent"),
     ("set.color.none", "无着色", "None"),
     ("set.color.custom", "自定义", "Custom"),
@@ -609,6 +606,8 @@ const I18N: &[(&str, &str, &str)] = &[
         "「默认功能」只显示计算、网页搜索等入口；输入查询时应用仍会参与匹配",
         "\"Default\" shows only entries like calculator and web search; apps still match once you type",
     ),
+    ("set.openview.row", "首屏显示内容", "Home view content"),
+    ("set.openview.default", "默认功能", "Default"),
     ("set.openview.all", "显示所有应用", "Show all apps"),
     ("set.hotkey.name", "全局热键", "Global hotkey"),
     ("set.hotkey.desc", "自定义唤起/隐藏面板的组合键", "Customize the combo that shows/hides the panel"),

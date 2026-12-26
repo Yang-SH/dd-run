@@ -600,7 +600,7 @@ fn draw_settings_header(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::
     ui.painter()
         .rect_filled(bar_rect, egui::CornerRadius::same(2), p.accent_stroke);
     ui.painter().galley(
-        egui::pos2(bar_rect.right() + 12.0, cy - title_galley.size().y / 2.0),
+        egui::pos2(bar_rect.right() + 10.0, cy - title_galley.size().y / 2.0),
         title_galley,
         p.text,
     );

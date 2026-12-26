@@ -220,6 +220,14 @@ fn draw_index_scope_row(
         ui.allocate_ui(egui::vec2(left_w, 40.0), |ui| {
             ui.vertical(|ui| {
                 ui.set_min_height(40.0);
+                ui.label(
+                    egui::RichText::new(crate::text::t(lang, "set.search.index.name"))
+                        .size(14.0)
+                        .line_height(Some(20.0))
+                        .font(egui::FontId::proportional(14.0))
+                        .color(p.text),
+                );
+                ui.add_space(2.0);
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(crate::text::t(lang, "set.search.index.desc"))

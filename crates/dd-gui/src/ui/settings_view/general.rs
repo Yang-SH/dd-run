@@ -55,8 +55,14 @@ pub(super) fn draw_general_cards(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p:
 fn draw_open_view_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) {
     let lang = app.view.lang_effective;
     // ── 卡 1：打开面板时显示 ──
-    let mut show_all = app.draft.settings.open_view == crate::settings::OpenView::All;
-    let mut view_changed = false;
+    let show_all = app.draft.settings.open_view == crate::settings::OpenView::All;
+    let mut view_changed: Option<bool> = None;
+    let labels = [
+        crate::text::t(lang, "set.openview.default"),
+        crate::text::t(lang, "set.openview.all"),
+    ];
+    let selected = usize::from(show_all);
+    let combo_w = dropdown_width(ui, &labels);
     let glass = app.window.backdrop_active;
     draw_settings_card_frame(ui, p, glass, |card| {
         draw_card_header(
@@ -68,23 +74,34 @@ fn draw_open_view_card(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::P
             p,
             glass,
         );
-        card.add_space(8.0);
+        card.add_space(12.0);
         card.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(ROW_INDENT);
-            // S-01：自绘 Fluent 复选框（16×16、品牌填充、白勾、焦点环、
-            // Space/Enter 切换），替换 egui 默认外观。
-            if draw_checkbox(
-                ui,
-                &mut show_all,
-                crate::text::t(lang, "set.openview.all"),
-                p,
-            ) {
-                view_changed = true;
-            }
+            let left_w = (ui.available_width() - combo_w - 16.0).max(160.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(left_w, CONTROL_H),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.label(
+                        egui::RichText::new(crate::text::t(lang, "set.openview.row"))
+                            .size(14.0)
+                            .line_height(Some(20.0))
+                            .font(egui::FontId::proportional(14.0))
+                            .color(p.text),
+                    );
+                },
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().interact_size.y = CONTROL_H;
+                if let Some(idx) = draw_fluent_dropdown(ui, selected, &labels, combo_w, p, true) {
+                    view_changed = Some(idx == 1);
+                }
+            });
         });
     });
-    if view_changed {
-        app.apply_open_view(ui.ctx(), show_all);
+    if let Some(all) = view_changed {
+        app.apply_open_view(ui.ctx(), all);
     }
 }
 
@@ -236,17 +253,19 @@ fn draw_hotkey_current_row(
             // v4.9：Fluent 标准次级按钮（32px/文字 14）——旧 26px/12px
             // 纯文字样式不符合 Fluent 控件规范（真机 2026-09-06 反馈
             // "恢复默认/更改不像按钮"）。
-            if fluent_button(ui, change_text_btn, p) {
-                capture_clicked = true;
+            // 2026-09-29 B 方案后 Win 修饰可经 LL 钩子捕获（Win+X 组合
+            // 可录）；「恢复默认」仍保留——一键还原默认组合 Alt+Space。
+            // 效果页顺序：右侧自右向左依次为 [恢复默认][更改] 的镜像——
+            // 视觉从左到右为 [更改][恢复默认]。
+            if !capturing && fluent_button(ui, reset_text_btn, p) {
+                default_clicked = true;
             }
             // v4.15 三轮反馈：两按钮贴在一起——外层 horizontal 已置
             // item_spacing.x=0 且被本子 ui 继承，按钮间需显式 8px
             // （buttons_total_w 预算里已含此 8）。
             ui.add_space(theme::SETTINGS_CARD_GAP);
-            // 2026-09-29 B 方案后 Win 修饰可经 LL 钩子捕获（Win+X 组合
-            // 可录）；本按钮仍保留——一键还原默认组合 Alt+Space。
-            if !capturing && fluent_button(ui, reset_text_btn, p) {
-                default_clicked = true;
+            if fluent_button(ui, change_text_btn, p) {
+                capture_clicked = true;
             }
         });
     });
