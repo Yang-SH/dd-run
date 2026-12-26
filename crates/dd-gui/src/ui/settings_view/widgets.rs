@@ -506,29 +506,78 @@ pub(crate) fn draw_density_pill(
     resp.clicked() || (!dim && crate::ui::focus::keyboard_activated(ui, &resp))
 }
 
-/// 滑杆行（v4.20，2026-09-29）：自绘滑杆 + 同行右缘百分比。滑杆占满除
-/// 百分比预留宽（最宽 "100%"）外的整行，百分比与滑钮垂直居中同排；取值在
-/// 滑杆绘制之后——拖动当帧即显示新值，且预留宽固定、值变化不引起行宽抖动。
-pub(super) fn draw_slider_row_with_pct(
+/// 带行名的设置滑杆行（效果页 `.row`）：左 40 缩进 + 14/20 行名 + 12/18 描述，
+/// 右列固定 220px 滑杆区（滑杆 + 12px + 百分比 36px 栏贴右）。禁用态行名 / 百分比走
+/// `disabled_text`、滑杆整条置灰不响应；几何与返回语义同 `draw_opacity_slider`。
+/// 用于外观页材质与背景图卡片的「强度」「不透明度」等设置行。
+pub(super) fn draw_slider_setting_row(
     ui: &mut egui::Ui,
+    name: &str,
+    desc: &str,
     enabled: bool,
     value: &mut u8,
     label: &str,
     p: &theme::Palette,
 ) -> (bool, bool) {
+    const CTL_W: f32 = 220.0;
+    let dark = ui.visuals().dark_mode;
+    let s = theme::SurfacePalette::of(dark);
     let mut out = (false, false);
+    ui.add_space(12.0);
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let pct_w = text_width(ui, "100%", egui::FontId::proportional(12.0));
-        let slider_w = (ui.available_width() - pct_w - 8.0).max(120.0);
-        out = draw_opacity_slider(ui, enabled, value, slider_w, label, p);
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(ROW_INDENT);
+        let left_w = (ui.available_width() - CTL_W - 16.0).max(160.0);
+        ui.allocate_ui(egui::vec2(left_w, 40.0), |ui| {
+            ui.vertical(|ui| {
+                ui.set_min_height(40.0);
+                ui.label(
+                    egui::RichText::new(name)
+                        .size(14.0)
+                        .line_height(Some(20.0))
+                        .font(egui::FontId::proportional(14.0))
+                        .color(if enabled { p.text } else { s.disabled_text }),
+                );
+                ui.add_space(2.0);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(desc)
+                            .size(12.0)
+                            .line_height(Some(theme::DESC_LINE_H))
+                            .color(p.text3),
+                    )
+                    .wrap(),
+                );
+            });
+        });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                egui::RichText::new(format!("{}%", *value))
-                    .size(12.0)
-                    .line_height(Some(16.0))
-                    .color(if enabled { p.text2 } else { p.text3 }),
-            );
+            out = ui
+                .allocate_ui_with_layout(
+                    egui::vec2(CTL_W, 32.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        let pct_w =
+                            text_width(ui, "100%", egui::FontId::proportional(12.0)).max(36.0);
+                        let slider_w = (CTL_W - pct_w - 12.0).max(120.0);
+                        let result = draw_opacity_slider(ui, enabled, value, slider_w, label, p);
+                        let pct = format!("{}%", *value);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(pct_w, 16.0),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.label(
+                                    egui::RichText::new(pct)
+                                        .size(12.0)
+                                        .line_height(Some(16.0))
+                                        .color(if enabled { p.text2 } else { s.disabled_text }),
+                                );
+                            },
+                        );
+                        result
+                    },
+                )
+                .inner;
         });
     });
     out
@@ -742,76 +791,6 @@ pub(crate) fn draw_switch_fn(ui: &mut egui::Ui, on: bool, label: &str, p: &theme
     resp.clicked() || crate::ui::focus::keyboard_activated(ui, &resp)
 }
 
-/// S-01：自绘 Fluent 复选框（16×16、r2、1px `stroke_accessible`；
-/// 选中 = `accent_compound` 填充 + 白色勾；标签 body1 14/20；整行最小命中
-/// 24px，空格/回车可切换）。返回是否发生切换。
-pub(crate) fn draw_checkbox(
-    ui: &mut egui::Ui,
-    checked: &mut bool,
-    label: &str,
-    p: &theme::Palette,
-) -> bool {
-    let font = egui::FontId::proportional(14.0);
-    let text_w = text_width(ui, label, font.clone());
-    let h = 24.0;
-    let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(16.0 + 8.0 + text_w, h), egui::Sense::click());
-    // A-08：复选框 → CheckBox + 标签 + 勾选态。
-    crate::ui::focus::a11y_selected(&resp, egui::WidgetType::Checkbox, *checked, label);
-    let box_rect = egui::Rect::from_min_size(
-        egui::pos2(rect.left(), rect.center().y - 8.0),
-        egui::vec2(16.0, 16.0),
-    );
-    let radius = egui::CornerRadius::same(2);
-    let hovered = crate::ui::focus::hover_ok(ui, rect);
-    point_cursor(ui, hovered);
-    if *checked {
-        ui.painter()
-            .rect_filled(box_rect, radius, p.accent_compound);
-        // 勾：三段折线（12px 视觉勾，盒内留 2px 边距；常规白 / HC highlightText）
-        let s = box_rect.width();
-        let pts = [
-            egui::pos2(box_rect.left() + s * 0.24, box_rect.top() + s * 0.52),
-            egui::pos2(box_rect.left() + s * 0.43, box_rect.top() + s * 0.70),
-            egui::pos2(box_rect.left() + s * 0.76, box_rect.top() + s * 0.32),
-        ];
-        ui.painter().add(egui::Shape::line(
-            pts.to_vec(),
-            egui::Stroke::new(2.0, p.on_accent()),
-        ));
-    } else {
-        let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
-        ui.painter().rect_stroke(
-            box_rect,
-            radius,
-            egui::Stroke::new(
-                1.0,
-                if hovered {
-                    p.accent_stroke
-                } else {
-                    s.ctl_stroke
-                },
-            ),
-            egui::StrokeKind::Inside,
-        );
-    }
-    ui.painter().text(
-        egui::pos2(box_rect.right() + 8.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        font,
-        p.text,
-    );
-    if resp.has_focus() {
-        crate::ui::focus::paint_focus_ring(ui.painter(), rect, egui::CornerRadius::same(4), p);
-    }
-    if resp.clicked() || crate::ui::focus::keyboard_activated(ui, &resp) {
-        *checked = !*checked;
-        return true;
-    }
-    false
-}
-
 /// Fluent 2 标准次级按钮（B-2：高 32 / 字 14/20·600 / padding 12 / 最小宽 96 /
 /// 圆角 4 / 1px `border_strong` 描边 / card 底；hover = control_hover、
 /// pressed = 底色 gamma 0.8）。返回是否被点击。
@@ -855,6 +834,25 @@ pub(crate) fn fluent_button_small(ui: &mut egui::Ui, text: &str, p: &theme::Pale
 /// （搜索历史「清空」等破坏性但非主操作的动作）。
 pub(crate) fn fluent_button_danger(ui: &mut egui::Ui, text: &str, p: &theme::Palette) -> bool {
     fluent_button_sized(ui, text, p, 24.0, 12.0, 8.0, p.danger_text, p.danger_bg)
+}
+
+/// 标准尺寸（32px）危险次级按钮——恢复默认外观等整行操作：不填充，
+/// 文字 `danger_text` + 描边 `danger_bg`，其余几何同 [`fluent_button`]。
+pub(crate) fn fluent_button_danger_strong(
+    ui: &mut egui::Ui,
+    text: &str,
+    p: &theme::Palette,
+) -> bool {
+    fluent_button_sized(
+        ui,
+        text,
+        p,
+        CONTROL_H,
+        CONTROL_FONT_PT,
+        12.0,
+        p.danger_text,
+        p.danger_bg,
+    )
 }
 
 /// Fluent 2 单行文本框（N1 自定义命令卡；自绘口径同搜索引擎卡「添加自定义

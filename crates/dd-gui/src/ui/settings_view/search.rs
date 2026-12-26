@@ -28,7 +28,7 @@ fn draw_keys_card_header(
     );
 }
 
-/// 设置行左描述块（行名 14/20 semibold + 描述 12/16 text3），固定宽 `left_w`、高 40。
+/// 设置行左描述块（行名 14/20 regular `text` + 描述 12/18 `text3`），固定宽 `left_w`、高 40。
 fn draw_setting_row_desc(
     ui: &mut egui::Ui,
     lang: crate::settings::Lang,
@@ -72,10 +72,11 @@ fn draw_toggle_setting_row(
     on: bool,
 ) -> bool {
     card.add_space(12.0);
-    let left_w = (card.available_width() - 40.0 - 16.0).max(160.0);
     let mut toggled = false;
     card.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(ROW_INDENT);
+        let left_w = (ui.available_width() - 40.0 - 16.0).max(160.0);
         draw_setting_row_desc(ui, lang, p, name_key, desc_key, left_w);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             toggled = draw_switch_fn(ui, on, crate::text::t(lang, switch_label_key), p);
@@ -220,6 +221,14 @@ fn draw_index_scope_row(
         ui.allocate_ui(egui::vec2(left_w, 40.0), |ui| {
             ui.vertical(|ui| {
                 ui.set_min_height(40.0);
+                ui.label(
+                    egui::RichText::new(crate::text::t(lang, "set.search.index.name"))
+                        .size(14.0)
+                        .line_height(Some(20.0))
+                        .font(egui::FontId::proportional(14.0))
+                        .color(p.text),
+                );
+                ui.add_space(2.0);
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(crate::text::t(lang, "set.search.index.desc"))
@@ -502,9 +511,10 @@ pub(super) fn draw_keys_behavior_card(
         draw_keys_card_header(card, lang, p, app.window.backdrop_active);
         // ── 行 1：Esc 键行为（左描述 + 右下拉）──
         card.add_space(12.0);
-        let left_w = (card.available_width() - combo_w - 16.0).max(160.0);
         card.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(ROW_INDENT);
+            let left_w = (ui.available_width() - combo_w - 16.0).max(160.0);
             draw_setting_row_desc(ui, lang, p, "set.esc.name", "set.esc.desc", left_w);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(idx) = draw_fluent_dropdown(ui, selected_idx, &labels, combo_w, p, true)
@@ -792,7 +802,8 @@ fn draw_engine_preset_row(
         ui.label(
             egui::RichText::new(text.add_engine)
                 .size(14.0)
-                .color(p.text2),
+                .line_height(Some(20.0))
+                .color(p.text),
         );
         ui.add_space(12.0);
         ui.spacing_mut().interact_size.y = CONTROL_H; // Fluent 控件高（D42 compact 档）
