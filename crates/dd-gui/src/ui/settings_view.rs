@@ -458,6 +458,10 @@ pub(crate) const NAV_ICON_GAP: f32 = 16.0;
 pub(crate) const NAV_BAR_W: f32 = 4.0;
 pub(crate) const NAV_BAR_H: f32 = 20.0;
 
+/// 设置页顶栏高度：40px 标题行上下各留 12px；比效果页原 72px 收紧 8px，
+/// 避免顶部留白偏多，同时与左栏/内容区的 4px 顶距保持紧凑衔接。
+const TOPBAR_H: f32 = 64.0;
+
 /// 设置页导航项的稳定焦点 id（A-5/A-02）：不随语言/文案漂移。
 fn nav_id(cat: SettingsCategory) -> egui::Id {
     egui::Id::new(("settings-nav", cat as u8))
@@ -473,13 +477,13 @@ fn nav_next_index(cur: usize, delta: i32, n: usize) -> usize {
     (((cur as i32 + delta) % n_i + n_i) % n_i) as usize
 }
 
-/// 设置页（方案 v3.2 效果页）：顶行 72px 三段式（返回 + 标题 + 版本徽标）+
+/// 设置页（方案 v3.2 效果页）：顶行 64px 三段式（返回 + 标题 + 版本徽标）+
 /// `[左栏 168px][间距 24][内容区 flex 1]` 水平两栏。顶栏渐变与 1px 品牌线
 /// 满幅贴窗口边缘；左栏贴左缘，内容区右侧留 24px；无底部页脚（Esc 返回与
 /// 左上返回键仍可用），内容区独立滚动。
 pub(crate) fn draw_settings(app: &mut SettingsUi<'_>, ui: &mut egui::Ui) {
     let p = theme::Palette::of(ui.visuals().dark_mode);
-    // 方案 v3.2 §8：顶栏 72px 品牌渐变氛围（`topbar_wash` → `panel`）+ 1px
+    // 方案 v3.2 §8：顶栏 64px 品牌渐变氛围（`topbar_wash` → `panel`）+ 1px
     // 品牌渐变细线；HC 下 `topbar_wash = None`，不绘制（根页 HC 金图不变）。
     draw_settings_topbar_wash(ui, &p);
     if draw_settings_header(app, ui, &p) {
@@ -516,7 +520,7 @@ pub(crate) fn draw_settings(app: &mut SettingsUi<'_>, ui: &mut egui::Ui) {
     hotkey_dialog::draw_hotkey_capture_dialog(app, ui.ctx(), &p);
 }
 
-/// 设置页顶栏品牌渐变氛围（方案 v3.2 §8）：满幅 72px 竖向渐变 `topbar_wash` →
+/// 设置页顶栏品牌渐变氛围（方案 v3.2 §8）：满幅 64px 竖向渐变 `topbar_wash` →
 /// `panel`；底部 1px 品牌细线（自左 `accent_stroke` 渐隐到 88% 处透明）。
 /// HC 下 `topbar_wash` 为 `None`，整段不绘制。
 fn draw_settings_topbar_wash(ui: &egui::Ui, p: &theme::Palette) {
@@ -525,7 +529,7 @@ fn draw_settings_topbar_wash(ui: &egui::Ui, p: &theme::Palette) {
     let Some(top) = s.topbar_wash else {
         return;
     };
-    const H: f32 = 72.0;
+    const H: f32 = TOPBAR_H;
     let avail = ui.available_rect_before_wrap();
     let rect = egui::Rect::from_min_max(avail.min, egui::pos2(avail.max.x, avail.min.y + H));
     let mut mesh = egui::Mesh::default();
@@ -552,18 +556,15 @@ fn draw_settings_topbar_wash(ui: &egui::Ui, p: &theme::Palette) {
     );
 }
 
-/// 设置页顶行（效果页）：72px 高、左右 20/24px 内边距，40px 行内锚定中心线：
+/// 设置页顶行（效果页）：64px 高、左右 20/24px 内边距，40px 行垂直居中：
 /// 返回按钮 32×32 / 品牌蓝竖条 + 标题 / 版本徽标贴右。返回是否点击了返回。
 fn draw_settings_header(app: &mut SettingsUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) -> bool {
-    const BAR_H: f32 = 72.0;
     let total_w = ui.available_width();
-    let (bar_rect, _) = ui.allocate_exact_size(egui::vec2(total_w, BAR_H), egui::Sense::hover());
+    let (bar_rect, _) = ui.allocate_exact_size(egui::vec2(total_w, TOPBAR_H), egui::Sense::hover());
+    let row_top = bar_rect.top() + (TOPBAR_H - theme::SEARCHBAR_H) / 2.0;
     let row_rect = egui::Rect::from_min_max(
-        egui::pos2(bar_rect.left() + 20.0, bar_rect.top() + 16.0),
-        egui::pos2(
-            bar_rect.right() - 24.0,
-            bar_rect.top() + 16.0 + theme::SEARCHBAR_H,
-        ),
+        egui::pos2(bar_rect.left() + 20.0, row_top),
+        egui::pos2(bar_rect.right() - 24.0, row_top + theme::SEARCHBAR_H),
     );
     let cy = row_rect.center().y;
 
