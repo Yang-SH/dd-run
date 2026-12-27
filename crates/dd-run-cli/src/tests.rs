@@ -153,19 +153,16 @@ fn b5_count_blank_section_shapes() {
     );
 }
 
-/// 加固⑤ 防漂移：门控用的 `FILES_EXT_ID` 必须与仓库内 sidecar 清单
-/// 的 `id` 逐字一致（初版误写 `com.ddrun.search` → 断言恒不触发）。
+/// 加固⑤ 防漂移：门控用的 `FILES_EXT_ID` 必须与内置注册表 `id` 逐字一致
+/// （初版误写 `com.ddrun.search` → 断言恒不触发）。2026-12-25 文件搜索并入
+/// 内置 in-process：Windows 内置表含该 id，其余平台不含。
 #[test]
-fn b5_files_ext_id_matches_sidecar_manifest() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/extensions.d/com.ddrun.filesearch.json"
-    );
-    let text = std::fs::read_to_string(path).expect("sidecar 清单应存在（仓库内）");
-    let v: Value = serde_json::from_str(&text).expect("清单应为合法 JSON");
+fn b5_files_ext_id_matches_builtin_spec() {
+    assert_eq!(FILES_EXT_ID, "com.ddrun.filesearch");
+    let specs = dd_ext::builtins::builtin_specs();
     assert_eq!(
-        v.get("id").and_then(Value::as_str),
-        Some(FILES_EXT_ID),
-        "清单 id 与 conformance 门控常量漂移"
+        specs.iter().any(|s| s.id == FILES_EXT_ID),
+        cfg!(windows),
+        "Windows 内置表应含文件搜索，其余平台不含"
     );
 }

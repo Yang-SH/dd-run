@@ -109,8 +109,10 @@ pub(crate) fn hint_item_with_subtitle(subtitle: &str) -> CommandItem {
 }
 
 /// 本地索引状态 → 空查询副标题文案（方案 §5.7）。
-pub(crate) fn hint_subtitle(status: crate::search_index::LocalStatus) -> &'static str {
-    use crate::search_index::LocalStatus;
+pub(crate) fn hint_subtitle(
+    status: crate::builtins::filesearch::search_index::LocalStatus,
+) -> &'static str {
+    use crate::builtins::filesearch::search_index::LocalStatus;
     match status {
         LocalStatus::Ready => tr("本地索引已就绪", "Local index is ready"),
         LocalStatus::ReadyTruncated => tr(
@@ -308,7 +310,11 @@ pub(crate) fn get_file_items(params: &GetItemsParams) -> GetItemsResult {
         t.kind,
         elapsed_ms(t_start),
         probe_ms,
-        if t.channel.is_empty() { "none" } else { t.channel },
+        if t.channel.is_empty() {
+            "none"
+        } else {
+            t.channel
+        },
         t.query_ms,
         t.score_ms,
         t.icon_ms,
@@ -371,21 +377,29 @@ pub(crate) enum LocalIndexMode {
     Disabled,
     /// 单测：注入预构建索引，不依赖全局状态。
     #[cfg(test)]
-    Prebuilt(Arc<crate::search_index::Index>),
+    Prebuilt(Arc<crate::builtins::filesearch::search_index::Index>),
     /// 单测：强制「构建中」分支。
     #[cfg(test)]
     ForcedBuilding,
 }
 
-pub(crate) fn local_status(mode: &LocalIndexMode) -> crate::search_index::LocalStatus {
+pub(crate) fn local_status(
+    mode: &LocalIndexMode,
+) -> crate::builtins::filesearch::search_index::LocalStatus {
     match mode {
-        LocalIndexMode::Global => crate::search_index::status(),
+        LocalIndexMode::Global => crate::builtins::filesearch::search_index::status(),
         #[cfg(test)]
-        LocalIndexMode::Disabled => crate::search_index::LocalStatus::Disabled,
+        LocalIndexMode::Disabled => {
+            crate::builtins::filesearch::search_index::LocalStatus::Disabled
+        }
         #[cfg(test)]
-        LocalIndexMode::Prebuilt(index) => crate::search_index::status_of(index),
+        LocalIndexMode::Prebuilt(index) => {
+            crate::builtins::filesearch::search_index::status_of(index)
+        }
         #[cfg(test)]
-        LocalIndexMode::ForcedBuilding => crate::search_index::LocalStatus::Loading,
+        LocalIndexMode::ForcedBuilding => {
+            crate::builtins::filesearch::search_index::LocalStatus::Loading
+        }
     }
 }
 
@@ -455,11 +469,15 @@ pub(crate) fn get_file_items_with_sources(
             // matcher / 近期阈值每查询构造一次（原逐条构造，见 score 文档注释）
             let matcher = SkimMatcherV2::default();
             let recency_floor = now_7days_unix();
+            // 2026-12-26 方案 §5.4：仅 Everything 通道剥离 `ext:` / `path:` / `dm:` 等
+            // 语法 token 后再评分（纯语法查询剥离为空 → 全员 0 分，稳定排序保持
+            // Everything 原始返回序）。本地索引分支仍传原 query。
+            let needle = score_needle(query);
             let mut scored: Vec<(f64, FileEntry)> = entries
                 .into_iter()
-                .map(|e| (score(&e, query, &matcher, recency_floor), e))
+                .map(|e| (score(&e, &needle, &matcher, recency_floor), e))
                 .collect();
-            scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            sort_scored(&mut scored);
             let score_ms = elapsed_ms(t_score);
             // 结果项构造（含真实图标取用）单独计时：icon_ms 的引入把「评分」与
             // 「构造/取图」拆开，便于判断图标缓存是否真的生效（2026-09-19）。
@@ -522,7 +540,9 @@ pub(crate) fn guide_result() -> GetItemsResult {
 }
 
 /// 本地索引命中 → `FileEntry`（Unix 秒 → `%Y-%m-%d %H:%M`；0 = 未知留空）。
-pub(crate) fn file_entry_from_hit(hit: crate::search_index::LocalHit) -> FileEntry {
+pub(crate) fn file_entry_from_hit(
+    hit: crate::builtins::filesearch::search_index::LocalHit,
+) -> FileEntry {
     // 缓存是本地可写数据：越界时间不得 panic（评审发现）。SystemTime 在
     // Windows 上会因 FILETIME 上限溢出而返回 None，但 Unix 能表示远超
     // chrono 范围的值，`DateTime::from(SystemTime)` 会 panic——因此先按
@@ -582,18 +602,24 @@ pub(crate) fn index_truncated_item(max_entries: usize) -> CommandItem {
 pub(crate) fn local_items(query: &str, local: &LocalIndexMode) -> GetItemsResult {
     let t_query = Instant::now();
     let result = match local {
-        LocalIndexMode::Global => crate::search_index::search(query),
+        LocalIndexMode::Global => crate::builtins::filesearch::search_index::search(query),
         #[cfg(test)]
-        LocalIndexMode::Disabled => crate::search_index::LocalSearch::Disabled,
+        LocalIndexMode::Disabled => {
+            crate::builtins::filesearch::search_index::LocalSearch::Disabled
+        }
         #[cfg(test)]
-        LocalIndexMode::Prebuilt(index) => crate::search_index::search_in(index, query),
+        LocalIndexMode::Prebuilt(index) => {
+            crate::builtins::filesearch::search_index::search_in(index, query)
+        }
         #[cfg(test)]
-        LocalIndexMode::ForcedBuilding => crate::search_index::LocalSearch::Building,
+        LocalIndexMode::ForcedBuilding => {
+            crate::builtins::filesearch::search_index::LocalSearch::Building
+        }
     };
     let query_ms = elapsed_ms(t_query);
 
     match result {
-        crate::search_index::LocalSearch::Ready {
+        crate::builtins::filesearch::search_index::LocalSearch::Ready {
             hits,
             truncated,
             max_entries,
@@ -610,7 +636,8 @@ pub(crate) fn local_items(query: &str, local: &LocalIndexMode) -> GetItemsResult
                     (value, entry)
                 })
                 .collect();
-            scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+            // 与 Everything 通道共用排序：`(score desc, is_dir desc, 输入序)`。
+            sort_scored(&mut scored);
             let score_ms = elapsed_ms(t_score);
 
             let t_icon = Instant::now();
@@ -642,7 +669,7 @@ pub(crate) fn local_items(query: &str, local: &LocalIndexMode) -> GetItemsResult
                 is_loading: false,
             }
         }
-        crate::search_index::LocalSearch::Building => {
+        crate::builtins::filesearch::search_index::LocalSearch::Building => {
             patch_timing(|t| {
                 t.kind = "loading";
                 t.channel = "local";
@@ -657,7 +684,7 @@ pub(crate) fn local_items(query: &str, local: &LocalIndexMode) -> GetItemsResult
                 is_loading: true,
             }
         }
-        crate::search_index::LocalSearch::Unavailable
-        | crate::search_index::LocalSearch::Disabled => guide_result(),
+        crate::builtins::filesearch::search_index::LocalSearch::Unavailable
+        | crate::builtins::filesearch::search_index::LocalSearch::Disabled => guide_result(),
     }
 }

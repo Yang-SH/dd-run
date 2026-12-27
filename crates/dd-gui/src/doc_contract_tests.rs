@@ -89,6 +89,7 @@ fn inproc_client_with(notification: RawMessage) -> ExtClient {
     ExtClient::InProcess {
         ext: Some(ext),
         timeout: Duration::from_millis(50),
+        get_items_timeout: Duration::from_millis(50),
     }
 }
 

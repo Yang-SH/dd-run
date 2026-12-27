@@ -188,10 +188,12 @@ pub struct PanelState {
     /// ScrollArea 可视高 / 行高（密度三档 `metrics.row_h`）实测回写；未回写时
     /// 默认 10。私有字段，经 [`Self::set_page_step`] 更新。
     page_step: usize,
-    /// §5.1 使用频次排序快照（`usage.json` 的 count 表，`None` = 未启用）：
-    /// 空查询按 count 降序稳定排序、非空查询同分 tiebreak。应用侧经
-    /// [`Self::set_usage`] 注入；`None` 时排序行为与本功能引入前逐字节一致
-    /// （快照金图与既有测试不受影响的关键）。
+    /// §5.1 使用排序快照（`usage.json` 的预计算加成，`None` = 未启用）：
+    /// 空查询中段按 `(raw_boost desc, count desc)` 稳定排序；非空查询命中项
+    /// `nucleo 分 + min(24, raw_boost)`（饱和加，不跨层级）。应用侧经
+    /// [`Self::set_usage`] 注入。`None` 时：空查询与模糊同分保持原序（与引入前
+    /// 一致）；**唯一例外**是标题精确相等的命中项（level 2）仍恒先于其他命中
+    /// ——该提升不依赖 usage（方案 §5.2，2026-12-26）。
     usage: Option<crate::usage::UsageScores>,
     /// N6：标题高亮表——与 `visible` **平行**，每项 = 该行 title 的命中**字符
     /// 下标**（升序去重；空 = 无高亮）。仅在非空查询 + 非 passthrough 的
@@ -202,6 +204,13 @@ pub struct PanelState {
     /// 根页内联文件结果条数（恒位于 `items` 尾部）：不参与模糊评分与排序，
     /// 空查询不显示；由 [`Self::set_inline_items`] 维护。嵌套页恒 0。
     inline_len: usize,
+    /// 空查询首屏受保护区间（命令区 `items[..command_end]` 内，2026-12-26）：
+    /// 头部 `[0, pinned_len)` = 置顶组（添加序），尾部
+    /// `[command_end - recent_len, command_end)` = 最近文件组（mtime 序）。
+    /// 两区间不参与 usage 排序，仅中段按使用加成重排；由聚合重建经
+    /// [`Self::set_root_spans`] 注入（非空查询构建时二者为 0）。
+    pinned_len: usize,
+    recent_len: usize,
 }
 
 impl PanelState {
@@ -242,6 +251,8 @@ impl PanelState {
             // N6：高亮表随查询重算产出；构造点空查询 → None（recompute 收口）。
             title_highlights: None,
             inline_len: 0,
+            pinned_len: 0,
+            recent_len: 0,
         };
         s.recompute_visible();
         s.reset_selection();
@@ -282,9 +293,25 @@ impl PanelState {
         self.clamp_selection();
     }
 
-    /// §5.1：注入使用频次排序快照（应用侧在启动加载 / 记录 / 重置后调用）。
-    /// 快照内容变化才重算——同一 Arc 重复注入是 no-op。空查询分支按 count
-    /// 降序稳定重排；非空查询仅作同分 tiebreak（得分恒优先）。
+    /// 2026-12-26：注入空查询首屏受保护区间（命令区头部的置顶组条数 + 尾部的
+    /// 最近文件组条数；聚合重建在装好置顶/最近项之后调用）。两区间不参与 usage
+    /// 排序，仅中段按使用加成重排。值变化且当前为空查询时立即重算并钉住选中身份。
+    pub fn set_root_spans(&mut self, pinned_len: usize, recent_len: usize) {
+        if self.pinned_len == pinned_len && self.recent_len == recent_len {
+            return;
+        }
+        let anchor = self.selected_identity();
+        self.pinned_len = pinned_len;
+        self.recent_len = recent_len;
+        if self.query.trim().is_empty() {
+            self.recompute_visible();
+            self.restore_identity(anchor);
+        }
+    }
+
+    /// §5.1：注入使用排序快照（应用侧在启动加载 / 记录 / 重置后调用）。
+    /// 快照内容变化才重算——同一 Arc 重复注入是 no-op。空查询中段按
+    /// `(raw_boost desc, count desc)` 稳定重排；非空查询命中项叠加有界加成。
     pub fn set_usage(&mut self, scores: Option<crate::usage::UsageScores>) {
         if self.usage == scores {
             return;
@@ -687,6 +714,43 @@ impl PanelState {
         self.reset_selection();
     }
 
+    /// 空查询可见集：先按首屏视图过滤（WithoutApps = 隐藏「应用」类项，
+    /// 默认功能视图——应用仍可通过输入查询命中）；「搜索应用」关时应用类项
+    /// 在空查询下同样排除（2026-09-12）。再对中段应用使用排序。
+    fn empty_query_visible(&self, command_end: usize) -> Vec<usize> {
+        let mut vis: Vec<usize> = (0..command_end)
+            .filter(|&i| self.apps_shown(i))
+            .filter(|&i| self.steam_shown(i))
+            .filter(|&i| {
+                self.empty_view != EmptyQueryView::WithoutApps || !is_app_item(&self.items[i])
+            })
+            .collect();
+        // §5.1（2026-12-26 排序方案 §5.2）：置顶组（头部）与最近文件组（尾部）
+        // 是受保护区间——保持添加序 / mtime 序，不参与使用排序；仅中段按
+        // `(raw_boost desc, count desc)` 稳定排序（未记录项 = (0,0) 保原序）。
+        if let Some(u) = self.usage.clone() {
+            let recent_start = command_end.saturating_sub(self.recent_len.min(command_end));
+            let pinned_end = self.pinned_len.min(recent_start);
+            let head = vis.iter().take_while(|&&i| i < pinned_end).count();
+            let tail = vis.iter().rev().take_while(|&&i| i >= recent_start).count();
+            let mid_end = vis.len() - tail;
+            let mut mid: Vec<(usize, u32, u32)> = vis[head..mid_end]
+                .iter()
+                .map(|&i| {
+                    let it = &self.items[i];
+                    (i, u.raw_boost_for_item(it), u.count_for_item(it))
+                })
+                .collect();
+            mid.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.2.cmp(&a.2)));
+            let mut sorted = Vec::with_capacity(vis.len());
+            sorted.extend_from_slice(&vis[..head]);
+            sorted.extend(mid.iter().map(|&(i, _, _)| i));
+            sorted.extend_from_slice(&vis[mid_end..]);
+            vis = sorted;
+        }
+        vis
+    }
+
     /// 重算可见索引表（M4 P5/A3-D3-A）：
     /// - 空白查询 → 全部项、原顺序（等价 P5 前的"空查询显示全部"）；
     /// - 非空查询 → nucleo 逐项打分（[`crate::fuzzy`]：多字段取最高），
@@ -708,37 +772,30 @@ impl PanelState {
             return;
         }
         if self.query.trim().is_empty() {
-            // 空查询：按首屏视图过滤（WithoutApps = 隐藏「应用」类项，
-            // 默认功能视图——应用仍可通过输入查询命中）；「搜索应用」关时
-            // 应用类项在空查询下同样排除（2026-09-12）。
-            let mut vis: Vec<usize> = (0..command_end)
-                .filter(|&i| self.apps_shown(i))
-                .filter(|&i| self.steam_shown(i))
-                .filter(|&i| {
-                    self.empty_view != EmptyQueryView::WithoutApps || !is_app_item(&self.items[i])
-                })
-                .collect();
-            // §5.1 frecency：使用计数降序**稳定**排序——未使用项（count=0）
-            // 保持聚合原序，常用项上浮首屏（面板每次打开 reset() 都会走到这里）。
-            if let Some(u) = self.usage.clone() {
-                vis.sort_by(|&a, &b| {
-                    u.get(&crate::usage::usage_key(
-                        &self.items[b].ext_id,
-                        &self.items[b].id,
-                    ))
-                    .cmp(&u.get(&crate::usage::usage_key(
-                        &self.items[a].ext_id,
-                        &self.items[a].id,
-                    )))
-                });
-            }
-            self.visible = vis;
+            self.visible = self.empty_query_visible(command_end);
             self.title_highlights = None;
             return;
         }
+        let query_trim = self.query.trim();
+        let query_lower = query_trim.to_lowercase();
+        let usage = self.usage.clone();
         let mut fm = crate::fuzzy::FuzzyMatcher::new(&self.query);
         // 分数为「层级 << 32 | nucleo 分」的打包值（字段分层见 `fuzzy::FuzzyMatcher::score`）：
         // 标题命中恒先于副标题/标签命中，层内再按匹配质量排。
+        let pack = |it: &PanelItem, packed: u64| -> u64 {
+            let tier = packed >> 32;
+            let raw = packed as u32;
+            // 2026-12-26 方案 §5.2：标题与查询**精确相等**且 nucleo 归为标题层
+            //（tier 1）→ 提到 level 2（恒先于其他命中；不依赖 usage 是否启用）。
+            let level = if tier == 1 && title_exact_match(&it.title, query_trim, &query_lower) {
+                2
+            } else {
+                tier
+            };
+            // 有界加性加成（仅模糊命中的命令行；饱和加在低 32 位，不跨层级）。
+            let boost = usage.as_ref().map_or(0, |u| u.boost_for_item(it));
+            (level << 32) | u64::from(raw.saturating_add(boost))
+        };
         let mut scored: Vec<(usize, u64)> = self
             .items
             .iter()
@@ -748,11 +805,8 @@ impl PanelState {
             // 「搜索 Steam 游戏」关：Steam 游戏项不参与关键词匹配（2026-10-07）
             .filter(|&(i, _)| self.apps_shown(i))
             .filter(|&(i, _)| self.steam_shown(i))
-            .filter_map(|(i, it)| fm.score(it).map(|s| (i, s)))
+            .filter_map(|(i, it)| fm.score(it).map(|s| (i, pack(it, s))))
             .collect();
-        // 得分降序（稳定排序）；§5.1：得分同分时以使用计数降序 tiebreak，
-        // 仍同分保持原始顺序。`usage = None` 时行为与本功能引入前逐字节一致。
-        let usage = self.usage.clone();
         // 内联文件行与命令行**同榜排序**（2026-12-07 用户口径：查询结果是合并的，
         // 不是文件结果到达后单独覆盖/堆在尾部）。文件行仍走同一 `FuzzyMatcher`
         // （标题 → 拼音 → 副标题路径 → 标签逐层），因此「文件名命中」可以与命令
@@ -760,27 +814,18 @@ impl PanelState {
         //
         // 两个必须保住的边界：
         // 1. **不丢行**：Everything 常靠语法命中（`ext:ps1` / `dm:` / 通配符），宿主
-        //    本地模糊可能完全不中——此时给地板分 0 保留在列（排在所有命中之后），
-        //    由扩展返回顺序兜底；
+        //    本地模糊可能完全不中——此时给地板分 0 保留在列（排在所有命中之后，
+        //    且不叠加使用加成），由扩展返回顺序兜底；
         // 2. **稳定序**：同分时命令行在前、文件保持扩展返回顺序（`scored` 先命令
         //    后文件，`sort_by` 是稳定排序）。
         if inline_len > 0 {
-            scored.extend((command_end..n).map(|i| (i, fm.score(&self.items[i]).unwrap_or(0))));
+            scored.extend((command_end..n).map(|i| {
+                let it = &self.items[i];
+                (i, fm.score(it).map(|s| pack(it, s)).unwrap_or(0))
+            }));
         }
-        scored.sort_by(|a, b| {
-            b.1.cmp(&a.1).then_with(|| match &usage {
-                Some(u) => u
-                    .get(&crate::usage::usage_key(
-                        &self.items[b.0].ext_id,
-                        &self.items[b.0].id,
-                    ))
-                    .cmp(&u.get(&crate::usage::usage_key(
-                        &self.items[a.0].ext_id,
-                        &self.items[a.0].id,
-                    ))),
-                None => std::cmp::Ordering::Equal,
-            })
-        });
+        // 得分降序（稳定排序；加成已并入排序键，比较器不查表、不分配）。
+        scored.sort_by_key(|a| std::cmp::Reverse(a.1));
         self.visible = scored.into_iter().map(|(i, _)| i).collect();
         // N6：标题高亮二遍算（仅可见行；评分路径未动）。title 直接命中 →
         // title 字符下标；拼音命中 → 经 `pinyin_spans` 映射回源汉字；附属层
@@ -850,6 +895,21 @@ impl PanelState {
             Selected::Some(_) if n == 0 => Selected::None,
             other => other,
         };
+    }
+}
+
+/// 标题与查询（已去首尾空白）忽略大小写**完全相等**判定（2026-12-26 排序方案
+/// §5.2「精确标题锚定」）。ASCII 快路径零分配；非 ASCII 以 `char::to_lowercase`
+/// 展开流式比较（不逐候选分配 `String`）。
+fn title_exact_match(title: &str, query_trim: &str, query_lower: &str) -> bool {
+    let title = title.trim();
+    if title.is_ascii() && query_trim.is_ascii() {
+        title.eq_ignore_ascii_case(query_trim)
+    } else {
+        title
+            .chars()
+            .flat_map(char::to_lowercase)
+            .eq(query_lower.chars())
     }
 }
 

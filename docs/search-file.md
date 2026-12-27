@@ -1,6 +1,6 @@
 # dd-run 文件搜索执行方案
 
-> **状态**：生效中 ｜ **版本**：v3.24 ｜ **最后更新**：2026-12-14
+> **状态**：生效中 ｜ **版本**：v3.25 ｜ **最后更新**：2026-12-26
 > **关联**：[protocol.md](./protocol.md) · [search.md](./search.md) · [search-file-ctrl-f-icons-plan.md](./archive/search-file-ctrl-f-icons-plan.md)
 
 ---
@@ -14,8 +14,8 @@
 - **用户承诺口径（2026-09-19 定稿）**：A-33-06 已通过 → A-33 承诺红线**仅剩 A-33-08 的跨环境覆盖**；P2-6“IPC 探活真但查询失败且 es 失败”特殊分支已于 2026-11-27 闭环，不再作为未测项。**`es.exe` 前置表述已解除**（用户决策）：`search.md` 改为「**Everything 在运行即可用，`es.exe` 为可选回落通道**」；A-33-08 未覆盖的环境（提升权限 / 命名实例 / Everything 1.5）以「直连不可用时回落」表述承接，**不作全覆盖承诺**；**2026-12-13 维护者决定不测 Windows 10，承诺覆盖范围为 Win11**（Win10 不否定可用，只是不承诺覆盖）。
 - **依赖与超时（唯一正确值，详见 §2）**：`everything-ipc = "=0.1.4"`（`default-features = false`）、`fuzzy-matcher`、`chrono`、`windows-sys 0.61`；**无 `windows 0.62`、无 `reqwest`/`urlencoding`/`tokio`/`async-trait`**；超时统一 `ES_TIMEOUT = 1200ms`（≤ 宿主 `get_items` 2000ms）。
 - **进入方式与图标（v3.7，2026-09-19）**：进入文件搜索共**三条**路径——顶层入口项 / 兜底模板 / **面板内 `Ctrl+F` 一键直达**（任意页生效、栈深恒 2、仅 Root 查询带入、扩展不可用给 Toast）；**原「根页 `f ` 前缀自动进页」已移除**（`f ` 回归普通搜索词，见 §6.1 / [§8（归档）](./archive/search-file-history-2026-12-14.md) v3.7）；文件结果图标由「按扩展名的 12 类 glyph」升级为 **Windows Shell 真实图标**（协议零改动走 `IconKind::Path`，落盘缓存 `file-icons/`），抽取失败回落类别 glyph。细则见 **§10**（含 E1/E2 未达标与处置记录）。
-- **根页内联文件预览（2026-12-03，2026-12-07 改为混排）**：根页输入任意非空查询，停止输入约 250ms 后复用**同一个**文件搜索客户端查询，结果与命令结果**同榜排序**（最多 5 条，过滤目录行），末尾附「查看更多文件结果」入口（Enter = 带当前查询执行 `Ctrl+F`）。同榜口径：文件行与命令行过同一个 `FuzzyMatcher`（标题 → 拼音 → 副标题路径 → 标签逐层），因此文件名命中可以与命令争排序位；本地模糊未中的文件行（Everything 靠 `ext:`/`dm:` 等语法命中）给地板分保留在列、排在命中之后，不丢行；同分时命令行在前、文件保持扩展返回顺序。有查询时列表**扁平渲染**（不再按 section 分组，行右侧类别徽标标识来源），分组标题只留给空查询的首屏启动器。设置页可关闭；扩展禁用或未信任时静默省略；Everything 不可用时，本地索引可用则照常显示（首次建索引期间暂无文件行，下一次输入恢复）。内联请求在途时 `Ctrl+F` 页面请求延迟补发，不报「扩展忙」。**失败处置（2026-12-07）**：`get_items` 超时（2s）先隔 1.5s 自动补发同一查询**一次**；仍失败则在结果区落一条可点提示行「文件搜索没有响应」（Enter 立即重试，改查询也会重新武装），不再把同一查询静默标记为已查过；进程已挂/崩溃仍走崩溃-桩 + 60s 冷却，不参与重试。该预览不显示目录行、不保证路径型图标（exe/lnk 等）即时为真实图标，完整结果与目录浏览仍以 `Ctrl+F` 文件页为准。**兜底并存（2026-12-14）**：当前查询**没有任何命令命中**时，兜底入口（`fallback_commands` 渲染，按输入形态过滤——`fallback:expr` / `fallback:cmd` 机读标签，口径见 [protocol.md](./protocol.md) §6.2 与 [extensions.md](./extensions.md) §5.3）保持显示在列首、内联文件行接在其后——兜底项不参与同榜排序，也不会因为文件结果到达而整段被顶掉；文件行只在**有命令命中**时与命令同榜竞争排序位。
-- **本地索引回落（v3.18，2026-12-04）**：`dd-ext-search` sidecar 内新增只读、范围受限、可落盘缓存的本地索引，**仅当 Everything 的 IPC 与 `es.exe` 都不可用时**接管文件搜索。默认根 = 桌面 / 文档 / 下载，深度 4，条目上限 30,000，缓存 60 分钟；可用 `DDRUN_INDEX_*` 环境变量覆盖，`DDRUN_DISABLE_LOCAL_INDEX=1` 关闭。达到条目上限时结果末尾追加 `files.index_truncated` 提示项。Everything 可用时**不读索引、不扫描、排序不变**。细则见 **§11**。
+- **根页内联文件预览（2026-12-03，2026-12-07 改为混排）**：根页输入任意非空查询，停止输入约 250ms 后复用**同一个**文件搜索客户端查询，结果与命令结果**同榜排序**（最多 10 条，过滤目录行），末尾附「查看更多文件结果」入口（Enter = 带当前查询执行 `Ctrl+F`）。同榜口径：文件行与命令行过同一个 `FuzzyMatcher`（标题 → 拼音 → 副标题路径 → 标签逐层），因此文件名命中可以与命令争排序位；本地模糊未中的文件行（Everything 靠 `ext:`/`dm:` 等语法命中）给地板分保留在列、排在命中之后，不丢行；同分时命令行在前、文件保持扩展返回顺序。有查询时列表**扁平渲染**（不再按 section 分组，行右侧类别徽标标识来源），分组标题只留给空查询的首屏启动器。设置页可关闭；扩展禁用或未信任时静默省略；Everything 不可用时，本地索引可用则照常显示（首次建索引期间暂无文件行，下一次输入恢复）。内联请求在途时 `Ctrl+F` 页面请求延迟补发，不报「扩展忙」。**失败处置（2026-12-07）**：`get_items` 超时（2s）先隔 1.5s 自动补发同一查询**一次**；仍失败则在结果区落一条可点提示行「文件搜索没有响应」（Enter 立即重试，改查询也会重新武装），不再把同一查询静默标记为已查过；进程已挂/崩溃仍走崩溃-桩 + 60s 冷却，不参与重试。该预览不显示目录行、不保证路径型图标（exe/lnk 等）即时为真实图标，完整结果与目录浏览仍以 `Ctrl+F` 文件页为准。**兜底并存（2026-12-14）**：当前查询**没有任何命令命中**时，兜底入口（`fallback_commands` 渲染，按输入形态过滤——`fallback:expr` / `fallback:cmd` 机读标签，口径见 [protocol.md](./protocol.md) §6.2 与 [extensions.md](./extensions.md) §5.3）保持显示在列首、内联文件行接在其后——兜底项不参与同榜排序，也不会因为文件结果到达而整段被顶掉；文件行只在**有命令命中**时与命令同榜竞争排序位。
+- **本地索引回落（v3.18，2026-12-04）**：文件搜索扩展内新增只读、范围受限、可落盘缓存的本地索引（2026-12-25 起随扩展并入内置 in-process 模块 `dd_ext::builtins::filesearch`），**仅当 Everything 的 IPC 与 `es.exe` 都不可用时**接管文件搜索。默认根 = 桌面 / 文档 / 下载，深度 4，条目上限 30,000，缓存 60 分钟；可用 `DDRUN_INDEX_*` 环境变量覆盖，`DDRUN_DISABLE_LOCAL_INDEX=1` 关闭。达到条目上限时结果末尾追加 `files.index_truncated` 提示项。Everything 可用时**不读索引、不扫描、排序不变**。细则见 **§11**。
 - **目录导航（v3.14，2026-11-22，N12）**：搜索框输入「**存在的目录路径**」（尾部 `\` 可省）→ 返回该目录**直接子项**（纯 `read_dir`，条目上限沿用 `RESULT_LIMIT = 30`；目录子项携带 `dir` 标签[协议零改动，tags 既有字段]）。**目录行 `Enter` 语义由「资源管理器打开」改为「进入该目录浏览」**（宿主把路径写入搜索框补尾 `\` 并按去抖重拉）；「打开目录」语义保留于右键「显示所在目录」（`files.reveal.<pid>`）；文件行 `Enter` 打开行为不变。辅助键位（仅文件搜索页生效）：`Ctrl+Backspace` = 搜索框删除最后一段路径（盘符根 / UNC share 根 / 退无可退 → 清空查询）；`Right` = 选中行名追加进搜索框（目录自动补 `\`；仅在路径浏览形态[查询以分隔符结尾]消费，自由文本态 `Right` 保留输入框光标移动）。`Tab` 保持列表导航、`Backspace` 单键保持输入编辑（批次 4.0 决策不动）；`Ctrl+F` 页与常规 Everything 查询行为零变化。
 
 ---
@@ -59,12 +59,19 @@
 - ⚠️ 原文档多处提及的 `pct_encode`（RFC 3986 URL 编码）**在全仓不存在**，相关段落已统一改为 `path_to_file_url`；查询参数对 Everything 为**原样直透**，不经任何 URL 编码（例外：以 `-`/`/` 开头的查询前置 `^` 转义（`search.rs` 的查询转义分支））。
 - ⚠️ **未定义行为补录（2026-09-13）**：查询中的**双引号不转义**、查询**长度无上限**，均直接透传（`search.rs` 查询透传段）——含双引号的语义与超长查询的取舍由 Everything 自身决定，扩展层不做防护。
 
+### 2.4 评分与排序口径（2026-12-26，[排序方案（归档）](./archive/search-ranking-plan-2026-12-26.md)）
+
+- **评分 needle（仅 Everything 通道）**：`score_needle(query)` 按空白切 token，丢弃形如 `[a-z]+:`（ASCII 大小写不敏感、紧跟冒号）的 Everything 语法 token（`ext:` / `path:` / `dm:` / `folder:` / `regex:` 等），其余 token 保序以单空格连接后再参与文件名/路径模糊评分。**豁免**：冒号前是单个 ASCII 字母且冒号后紧跟 `\` 或 `/`（盘符路径 `C:\…`、`D:/x`）、或冒号后紧跟 `//`（URL）的 token 原样保留。剥离后为空（纯语法查询如 `ext:pdf`、`dm:today`）→ 全部 0 分，稳定排序保持 **Everything 当前返回序**（取决于 Everything 自身排序设置，不保证 mtime 降序）。本地索引分支**不剥离**，仍按原始查询评分。
+- **单条评分**：`norm(文件名) × 1.0 + norm(全路径) × 0.3 + 近因（0.1，修改时间在最近 7 天内）`；`norm(skim) = max(skim, 0) / 1000`，**不再截顶到 1.0**、总分**不再 clamp**（强命中保留区分度，近因加分不会被截顶吞掉）。
+- **排序比较器（Everything 与本地索引共用 `sort_scored`）**：`score` 降序 → 同分时目录优先（`is_dir`，仅对正分项、不跨分；全员 0 分如纯语法查询保持输入序）→ 保持输入序（稳定排序：Everything 返回序 / 本地索引候选序）。
+- **宿主侧排序**（根页命令/内联文件合榜）：稳定身份键（应用 `app:{标题}` / 文件 `file:{完整路径}` / 其余 `ext_id␟id`）、有界加性使用加成（`8·ln(1+count)` + 近 7 天 `+5`，搜索态封顶 24、空查询不封顶）、精确标题锚定、空查询置顶/最近文件保护区间与确定性来源序，详见 [`search.md`](./search.md) §3 / §6 与 CHANGELOG。
+
 ---
 
 ## 3. 已落地能力范围（P0/P1/P2 摘要）
 
 - **P0（✅ 已实施）**：占位项专属文案（`files.hint`/`files.guide`/`files.error`）；`files.guide` subtitle 与模块注释对齐 es.exe 通道。
-- **P1（✅ 已实施）**：每结果注册同一 `PATH_INDEX` pid，生成三动作——默认打开 / 显示所在目录（`explorer /select` + `raw_arg`）/ 复制路径（`host/set_clipboard`）；`spec().capabilities` 与 `examples/extensions.d/com.ddrun.filesearch.json` 同时声明 `host/set_clipboard`；宿主已渲染 `more_commands` 并发送 `sender=context_menu` 的 `invoke`（L2 NDJSON 冒烟通过）。
+- **P1（✅ 已实施）**：每结果注册同一 `PATH_INDEX` pid，生成三动作——默认打开 / 显示所在目录（`explorer /select` + `raw_arg`）/ 复制路径（`host/set_clipboard`）；`spec().capabilities` 同时声明 `host/set_clipboard`（原随包 sidecar 清单亦同，清单已随并入内置退役）；宿主已渲染 `more_commands` 并发送 `sender=context_menu` 的 `invoke`（L2 NDJSON 冒烟通过）。
 - **P2（✅ 代码已实施）**：`everything-ipc` 主通道 + `es.exe` 回落；L2 冒烟已验证 IPC 主通道真机返回真实结果。**真机验收 A-33-05…A-33-10 首轮已完成（2026-09-15，见 §4）**。
 - **宿主侧（✅ 已落地）**：§6 页内二次输入 200ms 去抖重拉（`PAGE_QUERY_DEBOUNCE`，定义于 `refresh.rs` :13；调用点 = `refresh.rs` 的 `schedule_page_query_debounce`）、`host/open_url` 经 `ShellExecuteW(verb="open")` 打开（P1.5 修复，与 P2 互不依赖）。
 
@@ -258,7 +265,7 @@
 - **缓存键分级**（`icon_cache_key_for`，纯函数）：目录 → `dir`；`.exe`/`.lnk`/`.msi`/`.url` → **真实路径**（每个程序 / 快捷方式自身图标）；其余 → `ext:<小写扩展名>`；无扩展名（含前导点文件）→ `noext`。进程内另有 `ICON_CACHE`（含**负缓存**），同一进程内同键零磁盘访问。
 - **回落**：抽取 / 编码 / 写盘任一失败 → 既有 12 类 Segoe glyph（`entry_glyph`）；非 Windows 目标编译通过且恒走 glyph。
 - **共享管线（去重）**：`HICON/HBITMAP → PNG`（掩码 alpha、掩码行 DWORD 对齐、`GetDIBits` 负高 top-down）与缓存三函数（目录 / 键 / PNG 魔数自愈）自 `builtins/apps.rs` **上移**为 `dd-ext/src/shell_icon.rs`——app 图标（48px，`IShellItemImageFactory` 优先）与文件图标（32px）共用一份实现；apps 行为逐字段不变（仅可见性与位置变化）。
-- **可观测性**：`get_items` 计时日志新增 `icon={:.2}ms`（结果项构造期，含取图）；`score_ms` 自 v3.6 起**不含**构造期。`tools/search_acceptance.py` 的 `TIMING_RE` 将 `icon=` 设为**可选段**（旧日志仍可解析）。v3.18 起本地索引分支记 `channel=local`（`files.guide` 仍 `channel=none`、`query_ms=0`），日志前缀沿用 `dd-ext-filesearch`。
+- **可观测性**：`get_items` 计时日志新增 `icon={:.2}ms`（结果项构造期，含取图）；`score_ms` 自 v3.6 起**不含**构造期。`TIMING_RE` 将 `icon=` 设为**可选段**（旧日志仍可解析；原 Python 验收脚本已于 2026-12-25 退役）。v3.18 起本地索引分支记 `channel=local`（`files.guide` 仍 `channel=none`、`query_ms=0`），日志前缀沿用 `dd-ext-filesearch`。
 
 > 真机实测、E1/E2 处置过程、零依赖 PNG 编码器与 E2E 首屏插桩细节见 [`docs/archive/search-file-history-2026-12-14.md`](./archive/search-file-history-2026-12-14.md)；**现行口径看 §10.1 / §10.2 / §10.8**。
 
@@ -310,8 +317,8 @@
 
 - 本地索引是 **Everything 的回落**：`everything-available()` 为真（IPC 或 `es.exe` 任一可用）时**完全不读索引、不扫描、不改变既有排序与通道**；仅在不可用时接管 `files.results` 与根页内联文件分组。
 - **两种「不可用」**：① 环境里没有可用的 Everything（未安装 / 未运行 / 两通道都探不通）；② 用户在「设置 → 搜索」关掉「Everything 搜索」——宿主注入 `DDRUN_DISABLE_EVERYTHING=1`，`everything_available()` 顶部闸门直接返回 `false`（不探测、不缓存、不调 IPC/es）。两者对下游完全等价，`search` / 根页内联 / 构建取消探针共用这一个闸门。
-- 实现为 `dd-ext-search` sidecar 私有模块 `search_index`（经 `#[path]` 编入 bin），**不进 dd-ext lib、不增大宿主 exe**；零协议方法 / 字段 / 错误码改动，零清单与能力声明改动，零 `Cargo.toml` / `Cargo.lock` 改动。
-- 运行期：sidecar 启动即 `warm_start()`（先探活 Everything，可用则 `Deferred`；不可用再加载缓存或扫描）。索引构建与缓存读写只发生在 loader / 扫描线程；`search` / `status` 在主线程只读内存。
+- 实现为 `dd-ext` 内置模块 `builtins::filesearch::search_index`（2026-12-25 由原 `dd-ext-search` sidecar 迁入，原「不进 dd-ext lib、不增大宿主 exe」取舍随之失效）；零协议方法 / 字段 / 错误码改动，零清单与能力声明改动，零新增第三方依赖。
+- 运行期：扩展启动（宿主聚合线程在启动/配置变化时调用 `warm_start()`，幂等）即预热（先探活 Everything，可用则 `Deferred`；不可用再加载缓存或扫描）。索引构建与缓存读写只发生在 loader / 扫描线程；`search` / `status` 在主线程只读内存。
 
 ### 11.2 状态机
 
@@ -353,13 +360,13 @@
 
 - 查询 `trim` 后截断到 256 字符并小写；去双引号后按空白分词，去重、最多 8 个 token，多词为 AND。
 - 单次长串扫描命中，候选上限 `CANDIDATE_LIMIT = 3000`；超过上限时按「完全匹配 / 名称开头 / 分隔符后 / 其他位置 + 长度惩罚」四档便宜预排，`rank desc, id asc` 确定性截断；不超过 3000 不预排，交给与 Everything 相同的 `score()`。
-- 结果复用既有 `score()` 与 `to_command_item()`，最多 30 条文件项，路径注册与右键 reveal / copy 行为不变。
+- 结果复用与 Everything 通道**同一个 `score()` 与 `sort_scored()`**（2026-12-26 起本地索引分支传**原始查询**，不剥离 `ext:`/`path:` 等语法 token；评分不截顶、排序口径见 §2.4）与 `to_command_item()`，最多 30 条文件项，路径注册与右键 reveal / copy 行为不变。
 - 达条目上限时，在文件项之后追加 `files.index_truncated`（不计入 30 条上限）：title「本地索引已达条目上限」、subtitle 含当前上限；`Invoke` 弹 Toast 提示用 `DDRUN_INDEX_MAX_ENTRIES` 调大后重启。宿主根页内联会静默过滤该提示项（只保留 `files.open.*`）。
 - 回落只做普通关键词匹配，不识别 `ext:` / `path:` / 通配符 / 正则，不做父目录路径匹配与拼音。
 
 ### 11.6 环境变量
 
-表：本地索引环境变量（sidecar 启动时读取，修改后重启 dd-run 生效）。
+表：本地索引环境变量（2026-12-25 起文件搜索为内置 in-process 扩展：宿主经内存覆盖表下发配置，覆盖表优先于进程环境变量；进程环境变量仍作独立运行 / `dd-run-cli --conformance` 兜底。设置页保存后经重聚合即时生效，无需重启）。
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
@@ -370,7 +377,7 @@
 | `DDRUN_INDEX_MAX_ENTRIES` / `DD_EXT_CFG_INDEX_MAX_ENTRIES` | 30000 | 钳制 1,000–200,000 |
 | `DDRUN_INDEX_REFRESH_MINUTES` / `DD_EXT_CFG_INDEX_REFRESH_MINUTES` | 60 | 钳制 5–10,080 |
 | `DDRUN_INDEX_EXCLUDE` / `DD_EXT_CFG_INDEX_EXCLUDE` | 默认表 | `;` 分隔目录名，最多 32 项、每项 ≤64 字符；`none` 表示不排除 |
-| `DDRUN_DISABLE_EVERYTHING` | 未设 | 置 `1`（也接受 `true`/`yes`/`on`）跳过 Everything 全部探活与查询，直接走内置索引。**宿主总是显式注入 `0`/`1`**（设置页「Everything 搜索」为唯一事实源）；仅在命令行/CI 直接跑 sidecar 时由环境独立控制 |
+| `DDRUN_DISABLE_EVERYTHING` | 未设 | 置 `1`（也接受 `true`/`yes`/`on`）跳过 Everything 全部探活与查询，直接走内置索引。**宿主总是显式下发 `0`/`1`**（in-process 经内存覆盖表；设置页「Everything 搜索」为唯一事实源）；仅在命令行/CI 直接跑 `dd-run-cli --conformance` 或单测时由进程环境独立控制 |
 
 > `DD_EXT_CFG_INDEX_*` 为宿主预留通道，优先级高于 `DDRUN_INDEX_*`。**2026-12-08 起宿主按下发范围写 `INDEX_SCOPE`**（默认 `default`），因此显式设置过 `DDRUN_INDEX_ROOTS` 的高级用户升级后会被默认档覆盖——需在设置页改用「自定义」录入同一批目录（口径见 [file-search-index-scope-plan-2026-12-08.md](./archive/file-search-index-scope-plan-2026-12-08.md) §3.8）。
 
@@ -395,18 +402,18 @@
 | 层级 | 覆盖 | 结果 |
 | --- | --- | --- |
 | P1 索引内核 | 配置 / 根解析、扫描、缓存往返与坏样本、候选筛选与预排、状态机 / 并发 / 通知、边界闭合 | `search_index::` 73 条全绿 |
-| P2 接线 | `search.rs` 模式注入、空查询副标题、本地结果渲染、截断提示、回落矩阵、计时 `channel=local` | `dd-ext-search` bin **144/0/0** |
+| P2 接线 | `search.rs` 模式注入、空查询副标题、本地结果渲染、截断提示、回落矩阵、计时 `channel=local` | `dd-ext`（`builtins::filesearch`）lib 单测全绿 |
 | 宿主测试 | 根页内联过滤 `files.index_truncated` | `cargo test -p dd-gui inline_items` 5/0/0 |
 | 全量 | `cargo test --workspace` | **917/0/13**（T0 基线 827） |
 | 工具口径 | conformance / fault 注入 `DDRUN_DISABLE_LOCAL_INDEX=1`，保持「无 Everything → 空页 / guide」观察口径 | 通过（本机 mingw 空格路径阻塞，MSVC 等效验证） |
 | 真机矩阵（T13） | 隔离 APPDATA / 当前 release 产物 15 腿：Everything 运行态零回归、无缓存写入、目录导航、右键菜单、真实图标、根页内联；退出态骨架 / 缓存命中与重建 / 中文多词 / 30 条上限 / 受限根 / 禁用引导 / 3 万截断 / 特殊文件名 | **15/15 通过**：腿 14 复测发现边车重生时首请求可能先于缓存加载返回 `Building`，缓存命中路径补 `notify_page()` 后页面自动刷新（新增回归测试） |
-| 体积 | sidecar `dd-ext-search.exe` ≈848 KB → ≈1,016 KB（+171,520 B ≈ 167.5 KB） | ⚠️ **例外接受**：超 64 KB 硬门，归因显示模块自身 61.5 KB 已接近整个预算，维护者决定另立项优化 |
+| 体积 | 历史记录：sidecar `dd-ext-search.exe` ≈848 KB → ≈1,016 KB | ⚠️ 例外接受（已随 sidecar 退役失效；2026-12-25 并入内置 in-process，不再单独计量） |
 
 > 测试确定性：单测只使用注入临时根与显式路径，不读真实桌面 / 文档 / 下载，不依赖本机 Everything / `es.exe`，不写真实 APPDATA。
 
 ### 11.10 性能实测（T14，2026-12-04）
 
-> 口径：`perf_` 系列为 `#[ignore]` 测试，默认不进 CI；release 合成 3 万条 + 真机 30,010 文件扫描。命令：`cargo test --release -p dd-ext-search perf_ -- --ignored --nocapture`。
+> 口径：`perf_` 系列为 `#[ignore]` 测试，默认不进 CI；release 合成 3 万条 + 真机 30,010 文件扫描。命令：`cargo test --release -p dd-ext --lib perf_ -- --ignored --nocapture`（2026-12-25 文件搜索并入 `dd-ext` 内置模块后的命令；原 `-p dd-ext-search` 已失效）。
 
 | 指标 | 目标 | 实测 | 结论 |
 | --- | ---: | ---: | --- |
@@ -419,7 +426,7 @@
 | 首次查询（无缓存） | ≤300 ms 返回 Building | **130 ms** | ✅ |
 | 首次查询（有缓存） | ≤300 ms 返回结果 | GUI 重启首查正常；边车直驱首查可因加载竞态先返回 `Building`，随后 `items_changed` 触发重拉，**页面自动刷新** | ✅ |
 | 全命中候选截断 | 3000 | **3000**（release 7.89 ms） | ✅ |
-| sidecar 体积增量 | ≤64 KB 硬门 | **+171,520 B**（例外接受，另立项优化） | ⚠️ 例外 |
+| sidecar 体积增量 | ≤64 KB 硬门 | 已随 sidecar 退役（2026-12-25 并入内置 in-process） | 关闭 |
 
 > 门禁：`cargo test --workspace` **全绿（16 ignored）**（含 3 条性能测试）；fmt / clippy / docscan 全绿。
 

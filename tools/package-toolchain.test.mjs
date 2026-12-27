@@ -140,81 +140,6 @@ test("package output is cleaned before a new build", () => {
   }
 });
 
-test("signing key accepts 64-character hex content without logging it", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ddrun-package-key-"));
-  const seed = "ab".repeat(32);
-  try {
-    const result = runBash(
-      `${packageFunction("prepare_signing_key")}\nprepare_signing_key\nIFS= read -r material < "$SIGN_KEY_FILE"\nrm -f "$SIGN_KEY_FILE"\nprintf '%s' "$material"`,
-      { cwd: dir, env: { DDRUN_SIGN_KEY: seed } },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout, seed);
-    assert.equal(result.stderr.includes(seed), false);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("signing key accepts an existing seed file", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ddrun-package-key-file-"));
-  const seed = "cd".repeat(32);
-  const keyFile = join(dir, "seed.hex");
-  writeFileSync(keyFile, seed);
-  try {
-    const result = runBash(
-      `${packageFunction("prepare_signing_key")}\nprepare_signing_key\nprintf '%s' "$SIGN_KEY_FILE"`,
-      { cwd: dir, env: { DDRUN_SIGN_KEY: keyFile } },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout.trim(), keyFile);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("formal packaging fails when the signing key is missing", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ddrun-package-key-required-"));
-  try {
-    const result = runBash(
-      `${packageFunction("prepare_signing_key")}\nprepare_signing_key`,
-      { cwd: dir, env: { DDRUN_PACKAGE_REQUIRE_SIGNATURE: "1" } },
-    );
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /正式发布缺少签名密钥/);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("optional packaging allows a missing signing key", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ddrun-package-key-optional-"));
-  try {
-    const result = runBash(
-      `${packageFunction("prepare_signing_key")}\nprepare_signing_key\nprintf '%s' "$SIGN_KEY_FILE"`,
-      { cwd: dir },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout, "");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("invalid signing key material fails closed", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ddrun-package-key-invalid-"));
-  try {
-    const result = runBash(
-      `${packageFunction("prepare_signing_key")}\nprepare_signing_key`,
-      { cwd: dir, env: { DDRUN_SIGN_KEY: "not-a-seed" } },
-    );
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /DDRUN_SIGN_KEY/);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 test("release workflow uploads and attests each platform candidate", () => {
   const workflow = readFileSync(join(toolsDir, "../.github/workflows/release.yml"), "utf8").replace(/\r\n/g, "\n");
   for (const job of ["release", "release-linux", "release-macos"]) {
@@ -230,7 +155,7 @@ test("release workflow uploads and attests each platform candidate", () => {
   }
   assert.match(workflow, /candidate-sums:/);
   assert.match(workflow, /github\.event_name == 'workflow_dispatch'/);
-  assert.match(packageScript, /--verify-ext-sig/);
+  assert.doesNotMatch(packageScript, /dd-ext-search/);
 });
 
 test("tag release is drafted and published only after all platforms succeed", () => {
@@ -245,29 +170,7 @@ test("tag release is drafted and published only after all platforms succeed", ()
   assert.match(body, /gh attestation verify/);
   assert.match(body, /draft: true/);
   assert.match(body, /gh release edit .*--draft=false/);
-  assert.match(body, /DDRUN_SIGN_KEY/);
-});
-
-test("signing secret is scoped away from non-Windows and summary jobs", () => {
-  const workflow = readFileSync(join(toolsDir, "../.github/workflows/release.yml"), "utf8").replace(/\r\n/g, "\n");
-  const jobsStart = workflow.indexOf("\njobs:");
-  assert.notEqual(jobsStart, -1);
-  assert.doesNotMatch(workflow.slice(0, jobsStart), /DDRUN_SIGN_KEY/);
-  for (const job of ["release-linux", "release-macos", "candidate-sums"]) {
-    const start = workflow.indexOf(`  ${job}:`);
-    const rest = workflow.slice(start + `  ${job}:`.length);
-    const nextJob = rest.search(/\n  [A-Za-z0-9_-]+:\n/);
-    const body = rest.slice(0, nextJob === -1 ? undefined : nextJob);
-    assert.doesNotMatch(body, /DDRUN_SIGN_KEY/, `${job} 不应继承私钥`);
-  }
-  for (const job of ["release", "publish"]) {
-    const start = workflow.indexOf(`  ${job}:`);
-    const rest = workflow.slice(start + `  ${job}:`.length);
-    const nextJob = rest.search(/\n  [A-Za-z0-9_-]+:\n/);
-    const body = rest.slice(0, nextJob === -1 ? undefined : nextJob);
-    assert.doesNotMatch(body.split("steps:")[0], /DDRUN_SIGN_KEY/, `${job} 原始 secret 不应在 job 级`);
-    assert.match(body, /name: Require signing key for tagged release[\s\S]*?env:\s+DDRUN_SIGN_KEY/);
-  }
+  assert.doesNotMatch(workflow, /DDRUN_SIGN_KEY/, "随包 sidecar 退役后发布不再要求扩展签名密钥");
 });
 
 test("candidate summary verifies upstream attestations before hashing", () => {
@@ -280,84 +183,22 @@ test("candidate summary verifies upstream attestations before hashing", () => {
   assert.match(body, /sha256sum -c SHA256SUMS\.txt/);
 });
 
-test("temporary signing key is removed by the real EXIT trap", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ddrun-package-key-cleanup-"));
-  try {
-    const result = runBash(
-      `SIGN_KEY_FILE=""\nSIGN_KEY_TEMP=""\n${packageFunction("cleanup_signing_key")}\n${packageFunction("prepare_signing_key")}\ntrap cleanup_signing_key EXIT\nprepare_signing_key\ntest -f "$SIGN_KEY_FILE"`,
-      { cwd: dir, env: { DDRUN_SIGN_KEY: "ef".repeat(32) } },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(readdirSync(dir), []);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("signing key hex boundaries and uppercase are handled", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ddrun-package-key-boundary-"));
-  try {
-    for (const seed of ["AB".repeat(32), "ab".repeat(32)]) {
-      const result = runBash(
-        `${packageFunction("prepare_signing_key")}\nprepare_signing_key\ntest -f "$SIGN_KEY_FILE"`,
-        { cwd: dir, env: { DDRUN_SIGN_KEY: seed } },
-      );
-      assert.equal(result.status, 0, result.stderr);
-    }
-    for (const seed of ["ab".repeat(31), "ab".repeat(33), "g".repeat(64)]) {
-      const result = runBash(
-        `${packageFunction("prepare_signing_key")}\nprepare_signing_key`,
-        { cwd: dir, env: { DDRUN_SIGN_KEY: seed } },
-      );
-      assert.equal(result.status, 1, seed);
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("signing key file paths with spaces are preserved", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ddrun package key "));
-  const keyFile = join(dir, "seed with spaces.hex");
-  writeFileSync(keyFile, "cd".repeat(32));
-  try {
-    const result = runBash(
-      `${packageFunction("prepare_signing_key")}\nprepare_signing_key\ntest "$SIGN_KEY_FILE" = "$DDRUN_SIGN_KEY"`,
-      { cwd: dir, env: { DDRUN_SIGN_KEY: keyFile } },
-    );
-    assert.equal(result.status, 0, result.stderr);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("only Windows packaging prepares a signing key", () => {
-  const normalized = packageScript.replace(/\r\n/g, "\n");
-  const windowsBranch = normalized.indexOf('if [ "$OS_NAME" = "Linux" ]');
-  const prepareCall = normalized.indexOf("\nprepare_signing_key\n");
-  assert.notEqual(windowsBranch, -1);
-  assert.ok(prepareCall > windowsBranch, "非 Windows 分支必须在校验密钥前 exit");
-  assert.match(normalized, /DDRUN_REQUIRE_ZIP/);
-  assert.match(normalized, /DDRUN_REQUIRE_ZIP:-0\}" = "1"[\s\S]*?exit 1/);
-});
-
-test("portable zip uses an explicit member allowlist and verifies signatures", () => {
+test("portable zip ships only the host exe and rejects leftover sidecar directories", () => {
   const script = readFileSync(join(toolsDir, "portable_zip.ps1"), "utf8");
-  assert.match(script, /com\.ddrun\.filesearch\.json/);
-  assert.match(script, /dd-ext-search\.exe/);
-  assert.match(script, /unexpected|不允许|未知成员/);
-  assert.match(script, /--verify-ext-sig/);
+  assert.doesNotMatch(script, /dd-ext-search/);
+  assert.doesNotMatch(script, /com\.ddrun\.filesearch\.json/);
+  assert.match(script, /extensions\.d/);
+  assert.match(script, /Entries\.Count -ne 1/);
 });
 
-test("release notes and sidecar hint match the current builtin set", () => {
+test("release notes and packaging texts match the current builtin set", () => {
   const root = join(toolsDir, "..");
   const builtins = readFileSync(join(root, "crates/dd-ext/src/builtins/mod.rs"), "utf8");
   const builtinCount = (builtins.match(/^\s+\w+::spec\(\),$/gm) || []).length;
   assert.equal(builtinCount, 5);
-  assert.match(packageScript, /5 个已启用内置扩展/);
+  assert.match(builtins, /#\[cfg\(windows\)\][\s\S]*?builtin_specs[\s\S]*?filesearch::spec\(\)|filesearch::spec\(\)/, "Windows 内置表追加文件搜索");
+  assert.match(packageScript, /6 个已启用内置扩展/);
   const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8");
-  assert.match(workflow, /5 个已启用内置扩展/);
-  const manifest = readFileSync(join(root, "examples/extensions.d/com.ddrun.filesearch.json"), "utf8");
-  assert.match(manifest, /Ctrl\+F/);
-  assert.doesNotMatch(manifest, /Type 'f '/);
+  assert.match(workflow, /6 个已启用内置扩展/);
+  assert.match(packageScript, /文件搜索.*内置/);
 });

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 export function integrationSteps(platform) {
-  if (platform === "windows") return ["build-search", "search-conformance"];
+  if (platform === "windows") return ["search-conformance"];
   if (platform === "linux") {
     return ["calc-conformance", "build-sample", "roundtrip", "scaffold-new", "scaffold-conformance"];
   }
@@ -68,25 +68,15 @@ export async function main() {
   const tempDir = mkdtempSync(join(tmpdir(), "ddrun-cli-integration-"));
   try {
     if (platform === "windows") {
-      const buildStatus = await runStep("build-search", ["build", "-p", "dd-ext-search"]);
-      if (buildStatus !== 0) return buildStatus;
-      const sidecar = join(resolveDebugDir(ROOT, process.env), "dd-ext-search.exe");
-      if (!existsSync(sidecar)) {
-        console.error(`[cli-integration] missing search sidecar: ${sidecar}`);
-        return 2;
-      }
-      const extensionsDir = join(tempDir, "extensions.d");
-      mkdirSync(extensionsDir, { recursive: true });
-      copyFileSync(join(ROOT, "examples", "extensions.d", "com.ddrun.filesearch.json"), join(extensionsDir, "com.ddrun.filesearch.json"));
-      copyFileSync(sidecar, join(extensionsDir, "dd-ext-search.exe"));
-      // 本地索引回落启用后，无 Everything 环境会返回本地结果而非空页；
-      // 显式关闭以保持 conformance「无 Everything → 页面为空」的既有观察口径。
+      // 2026-12-25：文件搜索已并入内置 in-process（Windows 的 `builtin_specs()`
+      // 含 `com.ddrun.filesearch`），`--conformance --ext-id` 直接走 `serve_line`，
+      // 不再需要构建/装配 sidecar 目录与清单。`DDRUN_DISABLE_LOCAL_INDEX=1` 保留
+      // 为进程环境兜底，维持「无 Everything → 页面为空」的既有观察口径。
       return await runStep(
         "search-conformance",
         [
           "run", "-p", "dd-run-cli", "--",
           "--conformance",
-          "--extensions-dir", extensionsDir,
           "--ext-id", "com.ddrun.filesearch",
         ],
         { env: { ...process.env, DDRUN_DISABLE_LOCAL_INDEX: "1" } },

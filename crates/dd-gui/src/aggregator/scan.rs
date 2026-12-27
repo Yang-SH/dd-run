@@ -115,11 +115,12 @@ fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
 /// 扫描扩展目录并**合并内置扩展**（M4 P4 → M9 in-process）。
 ///
 /// 返回 [`ExtensionSources`]（S-05 起）：
-/// - **扩展列表**：已启用内置 5 个（**恒注册，不依赖磁盘 exe**）+ 扩展目录中的第三方
-///   清单（同 id 以内置优先，`merge_builtins` 去重）。停用的 bookmarks / system ID
-///   在扫描阶段过滤，旧清单不能重新启用。列表用于 UI 展示与 id/名称查询；内置项的
-///   `command` 为名义路径，**不会被 spawn**。
-/// - **规格表**：`id → ExtensionSpec`，仅已启用内置 5 个。宿主据此以 in-process 方式
+/// - **扩展列表**：已启用内置（**恒注册，不依赖磁盘 exe**；Windows 含内置文件
+///   搜索）+ 扩展目录中的第三方清单（同 id 以内置优先，`merge_builtins` 去重）。
+///   停用的 bookmarks / system ID 在扫描阶段过滤，旧清单不能重新启用。已晋升内置
+///   的历史随包 id（`com.ddrun.filesearch`）的残留清单静默跳过。列表用于 UI
+///   展示与 id/名称查询；内置项的 `command` 为名义路径，**不会被 spawn**。
+/// - **规格表**：`id → ExtensionSpec`，仅已启用内置项。宿主据此以 in-process 方式
 ///   驱动内置扩展（[`crate::ext_client::ExtClient::open_builtin`]）。
 /// - **信任判定表**：每个扩展一条（内置判为 `Builtin` → 自动信任）。
 /// - **备注**：仅在异常时非空（目录不可读），供 UI 提示。M9 起内置恒可用，
@@ -219,11 +220,12 @@ fn load_extension_sources_from_dirs(
 }
 
 /// 覆盖**宿主自有扩展**的显示名（本地化）。
-///
-/// - **已启用内置 5 个**：用扩展自述的 `display_name`（`dd_ext::builtins::builtin_specs()`
-///   已按生效语言构造）——宿主不重复维护名称（单一事实来源）。
-/// - **随包 sidecar**（非内置，如文件搜索 `com.ddrun.filesearch`）：清单 `name`
-///   无 i18n 字段（manifest-schema v1.0 冻结），故对宿主自有 id 用宿主文案表覆盖。
+/// - **已启用内置项**（Windows 含文件搜索）：用扩展自述的 `display_name`
+///   （`dd_ext::builtins::builtin_specs()` 已按生效语言构造）——宿主不重复维护
+///   名称（单一事实来源）。
+/// - **历史随包 sidecar id**（非内置时，如非 Windows 或旧夹具的
+///   `com.ddrun.filesearch`）：清单 `name` 无 i18n 字段（manifest-schema v1.0
+///   冻结），故对宿主自有 id 用宿主文案表覆盖。
 /// - **第三方清单名按作者提供原样**——宿主不臆测翻译。
 pub(super) fn apply_owned_names(
     exts: &mut [LoadedExtension],
@@ -239,7 +241,9 @@ pub(super) fn apply_owned_names(
     }
 }
 
-/// 宿主自有 sidecar（随包分发、非内置）的本地化名文案键。
+/// 宿主自有 sidecar（历史随包分发、已不再随包）的本地化名文案键。
+/// 保留为历史兼容（旧用户数据目录残留 / 非 Windows 夹具）；扫描层已静默跳过
+/// 该 id 的残留清单。
 pub(super) fn owned_sidecar_name_key(id: &str) -> Option<&'static str> {
     match id {
         "com.ddrun.filesearch" => Some("ext.name.filesearch"),
@@ -333,7 +337,18 @@ pub(super) fn merge_sidecar_scan(
                 .collect(),
         );
     }
+    // 2026-12-25：已晋升内置的扩展 id（原随包 sidecar `com.ddrun.filesearch`）：
+    // 老版本残留的 `extensions.d/com.ddrun.filesearch.json` 在升级后 exe 已被
+    // 清理，若进入扫描会在 manifest 规则 8 判成 `EntryNotExecutable`（错误跳过 →
+    // 设置页警告行）。内建注册表已提供同 id 内置项，这里静默丢弃非内置来源的
+    // 残留清单（类似停用内置非错误跳过），`merge_builtins` 去重仍是第二道。
+    scanned.retain(|(e, _)| !is_promoted_builtin_residual(&e.manifest.id));
     scanned
+}
+
+/// 已由随包 sidecar 晋升为内置扩展的历史 id：非内置来源的磁盘清单一律静默忽略。
+pub(super) fn is_promoted_builtin_residual(id: &str) -> bool {
+    matches!(id, "com.ddrun.filesearch")
 }
 
 pub(super) fn scan_enabled_extensions(

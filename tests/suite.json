@@ -123,7 +123,7 @@
       },
       "exitCodeMap": { "0": "PASS", "1": "FAIL", "2": "BLOCKED", "101": "FAIL" },
       "legacyRefs": [
-        "Conformance smoke (search sidecar, assembled)",
+        "Conformance smoke (filesearch, in-process)",
         "Conformance smoke (calc, in-process)",
         "Roundtrip smoke (spawn, sample extension)",
         "Scaffold end-to-end (--ext-new → --conformance)"
@@ -147,22 +147,6 @@
           "program": "cargo",
           "args": ["test", "-p", "dd-gui", "--lib", "snapshot", "--", "--ignored"],
           "env": { "CARGO_INCREMENTAL": "0" }
-        }
-      ]
-    },
-    {
-      "id": "search-acceptance",
-      "kind": "command",
-      "required": false,
-      "sideEffects": true,
-      "platforms": ["windows"],
-      "exitCodeMap": { "0": "PASS", "1": "FAIL", "2": "BLOCKED" },
-      "requirementRefs": ["search:A-33-05", "search:A-33-06", "search:A-33-07", "search:A-33-10"],
-      "commands": [
-        {
-          "id": "bench",
-          "program": "python",
-          "args": ["tools/search_acceptance.py", "bench", "-n", "1000"]
         }
       ]
     },
@@ -204,7 +188,7 @@
   "views": {
     "core": { "suites": ["rust-workspace", "node-tools"] },
     "integration": { "suites": ["cli-integration"] },
-    "acceptance": { "suites": ["search-acceptance", "gui-acceptance"] },
+    "acceptance": { "suites": ["gui-acceptance"] },
     "pr-common": { "suites": ["quality", "rust-workspace", "node-tools", "cli-integration"] },
     "pr-windows": { "extends": ["pr-common"], "suites": ["visual"] },
     "pr-linux": { "extends": ["pr-common"], "suites": ["deps"] },

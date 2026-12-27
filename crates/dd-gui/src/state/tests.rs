@@ -553,26 +553,60 @@ fn query_keeps_original_order_on_tie() {
     assert_eq!(titles, vec!["Open A", "Open B"], "同分应保持原始顺序");
 }
 
-// ── §5.1 frecency（2026-10-25）──────────────────────────────────────
+// ── §5.1 frecency / 2026-12-26 排序方案 ────────────────────────────────
 
-/// 空查询：使用计数降序**稳定**排序——常用项上浮首屏，未使用项（count=0）
-/// 保持聚合原序。
+/// 快照基准时刻（测试夹具统一口径：`last_ts = 0` 均不在 7 天近因窗口内）。
+const USAGE_NOW: u64 = 1_800_000_000;
+
+fn usage_item(ext_id: &str, id: &str, title: &str, subtitle: &str) -> PanelItem {
+    let mut it = PanelItem::new(title);
+    it.ext_id = ext_id.into();
+    it.id = id.into();
+    it.subtitle = subtitle.into();
+    it
+}
+
+fn usage_snapshot_generic(entries: &[(&str, &str, u32, u64)]) -> crate::usage::UsageScores {
+    let map: std::collections::BTreeMap<String, crate::usage::UsageEntry> = entries
+        .iter()
+        .map(|&(ext, id, count, last_ts)| {
+            (
+                crate::usage::usage_key(ext, id),
+                crate::usage::UsageEntry { count, last_ts },
+            )
+        })
+        .collect();
+    std::sync::Arc::new(crate::usage::UsageRanking::from_entries(&map, USAGE_NOW))
+}
+
+fn usage_snapshot_keys(entries: &[(&str, u32, u64)]) -> crate::usage::UsageScores {
+    let map: std::collections::BTreeMap<String, crate::usage::UsageEntry> = entries
+        .iter()
+        .map(|&(key, count, last_ts)| {
+            (key.to_string(), crate::usage::UsageEntry { count, last_ts })
+        })
+        .collect();
+    std::sync::Arc::new(crate::usage::UsageRanking::from_entries(&map, USAGE_NOW))
+}
+
+/// 空查询：中段按 `(raw_boost desc, count desc)` **稳定**排序——常用项上浮首屏，
+/// 未使用项（0）保持聚合原序。
 #[test]
 fn empty_query_orders_by_usage_count_desc() {
     let mut s = PanelState::new(sample_items());
-    let mut map = std::collections::BTreeMap::new();
-    map.insert(crate::usage::usage_key("ext.a", "copy"), 5u32);
-    map.insert(crate::usage::usage_key("ext.a", "file"), 2u32);
-    s.set_usage(Some(std::sync::Arc::new(map)));
+    s.set_usage(Some(usage_snapshot_generic(&[
+        ("ext.a", "copy", 5, 0),
+        ("ext.a", "file", 2, 0),
+    ])));
     let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
     assert_eq!(
         order,
         vec!["copy", "file", "settings"],
-        "count 降序：copy(5) > file(2) > settings(0，未使用保持原序)"
+        "加成降序：copy(count5 raw14) > file(count2 raw9) > settings(0，未使用保持原序)"
     );
 }
 
-/// 有查询：得分恒优先，**同分**才以使用计数降序 tiebreak（仍同分保原序）。
+/// 有查询：模糊命中的同分候选以有界加成上浮（仍同分保原序）。
 #[test]
 fn equal_score_tiebreak_by_usage() {
     let mut items = sample_items();
@@ -580,8 +614,6 @@ fn equal_score_tiebreak_by_usage() {
     twin.id = "settings2".into();
     items.push(twin);
     let mut s = PanelState::new(items);
-    let mut map = std::collections::BTreeMap::new();
-    map.insert(crate::usage::usage_key("ext.a", "settings2"), 7u32);
     s.set_query("open");
     let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
     assert_eq!(
@@ -589,23 +621,26 @@ fn equal_score_tiebreak_by_usage() {
         Some(&"settings"),
         "无使用记录时同分保原序（settings 在前）"
     );
-    s.set_usage(Some(std::sync::Arc::new(map)));
+    s.set_usage(Some(usage_snapshot_generic(&[(
+        "ext.a",
+        "settings2",
+        7,
+        0,
+    )])));
     let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
     assert_eq!(
         order.first(),
         Some(&"settings2"),
-        "同分 tiebreak：高使用项应上浮"
+        "同分加成：高使用项应上浮（count7 → boost 17）"
     );
 }
 
-/// `set_usage(None)` 回退：快照撤除后排序行为与本功能引入前逐字节一致
+/// `set_usage(None)` 回退：空查询快照撤除后排序回到聚合原序
 ///（重置使用数据 / 快照金图零影响的回归锚）。
 #[test]
 fn unsetting_usage_restores_pre_frecency_order() {
     let mut s = PanelState::new(sample_items());
-    let mut map = std::collections::BTreeMap::new();
-    map.insert(crate::usage::usage_key("ext.a", "copy"), 5u32);
-    s.set_usage(Some(std::sync::Arc::new(map)));
+    s.set_usage(Some(usage_snapshot_generic(&[("ext.a", "copy", 5, 0)])));
     s.set_usage(None);
     let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
     assert_eq!(order, vec!["settings", "file", "copy"], "应回到聚合原序");
@@ -620,9 +655,7 @@ fn usage_resort_keeps_selected_identity() {
     s.move_down(); // settings(0) → file(1)
     assert_eq!(s.selected_item().map(|it| it.id.as_str()), Some("file"));
 
-    let mut map = std::collections::BTreeMap::new();
-    map.insert(crate::usage::usage_key("ext.a", "copy"), 9u32);
-    s.set_usage(Some(std::sync::Arc::new(map)));
+    s.set_usage(Some(usage_snapshot_generic(&[("ext.a", "copy", 9, 0)])));
 
     let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
     assert_eq!(order, vec!["copy", "settings", "file"], "copy 升到首行");
@@ -638,15 +671,267 @@ fn usage_resort_keeps_selected_identity() {
 #[test]
 fn passthrough_ignores_usage() {
     let mut s = PanelState::new(sample_items());
-    let mut map = std::collections::BTreeMap::new();
-    map.insert(crate::usage::usage_key("ext.a", "copy"), 5u32);
     s.set_passthrough();
-    s.set_usage(Some(std::sync::Arc::new(map)));
+    s.set_usage(Some(usage_snapshot_generic(&[("ext.a", "copy", 5, 0)])));
     let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
     assert_eq!(
         order,
         vec!["settings", "file", "copy"],
         "直通模式保持扩展序"
+    );
+}
+
+// ── 2026-12-26 排序方案 §5.2：精确标题锚定 / 有界加成 / 受保护区间 ────────
+
+#[test]
+fn title_exact_match_handles_case_whitespace_and_unicode() {
+    assert!(super::title_exact_match("  Open  ", "open", "open"));
+    assert!(super::title_exact_match("Notepad", "notepad", "notepad"));
+    assert!(!super::title_exact_match("Notepad++", "notepad", "notepad"));
+    assert!(super::title_exact_match("计算器", "计算器", "计算器"));
+    assert!(super::title_exact_match("ÄÖ", "äö", "äö"));
+    assert!(!super::title_exact_match("", "x", "x"));
+}
+
+/// 精确标题（level 2）恒先于高位使用加成的模糊命中（即便对手满加成 24）。
+#[test]
+fn exact_title_beats_heavily_used_fuzzy_hit() {
+    let items = vec![
+        usage_item("ext.a", "settings", "Open Settings", ""),
+        usage_item("ext.a", "open", "Open", ""),
+    ];
+    let mut s = PanelState::new(items);
+    // count=50 + 近因 → 搜索态满加成 24，仍不得越过精确标题。
+    s.set_usage(Some(usage_snapshot_generic(&[(
+        "ext.a", "settings", 50, USAGE_NOW,
+    )])));
+    s.set_query("open");
+    let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
+    assert_eq!(
+        order.first(),
+        Some(&"open"),
+        "精确标题（level 2）恒先于带使用加成的模糊命中：{order:?}"
+    );
+}
+
+/// level 2 不依赖 usage：usage=None 时精确标题仍排在同层（甚至更高原始分）
+/// 的模糊命中之前。
+#[test]
+fn exact_title_level_applies_without_usage() {
+    let items = vec![
+        usage_item("ext.a", "settings", "Open Settings", ""),
+        usage_item("ext.a", "open", "Open", ""),
+    ];
+    // 前提锚定：两项同属标题层（tier 1），且模糊原始分不高于精确项时稳定排序
+    // 本会把先出现的 settings 留在前面；level 2 才把它翻过来。
+    let mut fm = crate::fuzzy::FuzzyMatcher::new("open");
+    let competitor = fm.score(&items[0]).expect("Open Settings 应命中");
+    let exact = fm.score(&items[1]).expect("Open 应命中");
+    assert_eq!(competitor >> 32, 1);
+    assert_eq!(exact >> 32, 1);
+    assert!(
+        competitor >= exact,
+        "前提：若无 level 2，settings 原始分不低于 open 且先出现（{competitor:#x} vs {exact:#x}）"
+    );
+    let mut s = PanelState::new(items);
+    s.set_query("open");
+    let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
+    assert_eq!(
+        order.first(),
+        Some(&"open"),
+        "usage=None 时精确标题仍恒先：{order:?}"
+    );
+}
+
+/// 加成饱和加在低 32 位，不跨层级：标题层低分项仍先于满加成的副标题层命中。
+#[test]
+fn usage_boost_does_not_cross_title_over_subtitle_tier() {
+    let items = vec![
+        usage_item("ext.a", "sub", "Other", "abc abc abc"),
+        usage_item("ext.a", "title", "abc helper", ""),
+    ];
+    let mut s = PanelState::new(items);
+    s.set_usage(Some(usage_snapshot_generic(&[(
+        "ext.a", "sub", 50, USAGE_NOW,
+    )])));
+    s.set_query("abc");
+    let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
+    assert_eq!(order, vec!["title", "sub"], "标题层恒先于副标题层");
+}
+
+/// 搜索态加成封顶 24、空查询 raw 不封顶：同分双胞胎 A/B——
+/// A=count50+近因（raw 36 / boost 24），B=count100 无近因（raw 37 / boost 24）。
+/// 搜索查询下二者 boost 同为 24 → 同分稳定排序保 A 在前；空查询按 raw 37>36 → B 在前。
+#[test]
+fn usage_cap_applies_only_to_search_query() {
+    let items = vec![
+        usage_item("ext.a", "a", "Alpha", ""),
+        usage_item("ext.a", "b", "Alpha", ""),
+    ];
+    let mut s = PanelState::new(items);
+    s.set_query("alp");
+    s.set_usage(Some(usage_snapshot_generic(&[
+        ("ext.a", "a", 50, USAGE_NOW),
+        ("ext.a", "b", 100, 0),
+    ])));
+    let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
+    assert_eq!(
+        order,
+        vec!["a", "b"],
+        "搜索态双 cap=24 同分，稳定排序保原序（未封顶则 B(37) 会越过 A(36)）"
+    );
+    s.set_query("");
+    let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
+    assert_eq!(order, vec!["b", "a"], "空查询 raw 不封顶：B(37) > A(36)");
+}
+
+/// 内联地板行（模糊未命中 → 0 分）不叠加使用加成：满加成的第二条文件行
+/// 不会越过同分的第一条文件行；模糊命中的命令行仍恒在其前。
+#[test]
+fn floor_inline_rows_get_no_boost() {
+    let mut s = PanelState::new(vec![usage_item("ext.a", "settings", "Open Settings", "")]);
+    let file_a = usage_item(
+        "com.ddrun.filesearch",
+        "files.open.1",
+        "alpha.txt",
+        "C:\\alpha.txt",
+    );
+    let file_b = usage_item(
+        "com.ddrun.filesearch",
+        "files.open.2",
+        "beta.txt",
+        "C:\\beta.txt",
+    );
+    s.set_usage(Some(usage_snapshot_keys(&[(
+        "file:C:\\beta.txt",
+        50,
+        USAGE_NOW,
+    )])));
+    // 查询变化会清空旧内联结果（set_query 内 truncate_inline_items）——按真实
+    // 流程先键入查询、再收文件行。
+    s.set_query("settings");
+    s.set_inline_items(vec![file_a, file_b]);
+    let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
+    assert_eq!(
+        order,
+        vec!["settings", "files.open.1", "files.open.2"],
+        "地板行不加成：beta 满加成也保持扩展原序在 alpha 之后"
+    );
+}
+
+/// 模糊命中的内联文件行正常叠加使用加成（可越过同层命令行）。
+#[test]
+fn matched_inline_row_gets_boost() {
+    let mut s = PanelState::new(vec![usage_item("ext.a", "cmd", "alpha helper", "")]);
+    let file = usage_item(
+        "com.ddrun.filesearch",
+        "files.open.1",
+        "alpha.txt",
+        "C:\\alpha.txt",
+    );
+    s.set_usage(Some(usage_snapshot_keys(&[(
+        "file:C:\\alpha.txt",
+        50,
+        USAGE_NOW,
+    )])));
+    // 先键入查询、再收内联文件行（set_query 会清空旧内联结果）。
+    s.set_query("alpha");
+    s.set_inline_items(vec![file]);
+    let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
+    assert_eq!(
+        order.first(),
+        Some(&"files.open.1"),
+        "命中文件行叠加满加成 24 后上浮：{order:?}"
+    );
+}
+
+/// 空查询受保护区间：置顶组（头）/ 最近文件组（尾）不参与 usage 排序；
+/// 仅中段按 (raw_boost desc, count desc) 稳定重排；投屏层过滤照常生效。
+#[test]
+fn pinned_and_recent_groups_are_protected_from_usage_sort() {
+    let items = vec![
+        usage_item("ext.a", "pin1", "Pin One", ""),
+        usage_item("ext.a", "pin2", "Pin Two", ""),
+        usage_item("ext.a", "m1", "Middle One", ""),
+        usage_item("ext.a", "m2", "Middle Two", ""),
+        usage_item("ext.a", "m3", "Middle Three", ""),
+        usage_item(
+            crate::aggregator::HOST_CUSTOM_EXT_ID,
+            "recent:C:\\r1.lnk",
+            "Recent One",
+            "2026-12-26",
+        ),
+        usage_item(
+            crate::aggregator::HOST_CUSTOM_EXT_ID,
+            "recent:C:\\r2.lnk",
+            "Recent Two",
+            "2026-12-25",
+        ),
+    ];
+    let mut s = PanelState::new(items);
+    s.set_root_spans(2, 2); // 头 2 = 置顶组；尾 2 = 最近文件组
+    s.select_by_identity("ext.a", "m1");
+    s.set_usage(Some(usage_snapshot_generic(&[
+        ("ext.a", "pin2", 50, USAGE_NOW),
+        ("ext.a", "m2", 5, 0),
+        ("ext.a", "m3", 3, 0),
+        ("com.ddrun.host", "recent:C:\\r2.lnk", 100, USAGE_NOW),
+    ])));
+    let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
+    assert_eq!(
+        order,
+        vec![
+            "pin1",
+            "pin2",
+            "m2",
+            "m3",
+            "m1",
+            "recent:C:\\r1.lnk",
+            "recent:C:\\r2.lnk",
+        ],
+        "置顶保持添加序、最近保持 mtime 序，仅中段按加成排序（m2 raw14 > m3 raw11 > m1 0）"
+    );
+    assert_eq!(
+        s.selected_item().map(|it| it.id.as_str()),
+        Some("m1"),
+        "中段重排后选中仍钉在身份 m1 上"
+    );
+}
+
+/// 空查询置顶/最近保护与既有过滤（apps_hidden / steam_hidden / empty_view）兼容。
+#[test]
+fn protected_groups_still_respect_empty_query_filters() {
+    let mut pin_app = usage_item("com.ddrun.apps", "app-1", "Notepad", "");
+    pin_app.result_category = Some("apps".into());
+    let mut middle = usage_item("ext.a", "steam-game", "Game", "");
+    middle.tags = vec!["steam".into()];
+    let recent = usage_item(
+        crate::aggregator::HOST_CUSTOM_EXT_ID,
+        "recent:C:\\r1.lnk",
+        "Recent One",
+        "2026-12-26",
+    );
+    let items = vec![
+        pin_app,
+        usage_item("ext.a", "plain", "Plain", ""),
+        middle,
+        recent,
+    ];
+    let mut s = PanelState::new(items);
+    s.set_root_spans(1, 1);
+    s.set_usage(Some(usage_snapshot_generic(&[("ext.a", "plain", 5, 0)])));
+    let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
+    assert_eq!(
+        order,
+        vec!["app-1", "plain", "recent:C:\\r1.lnk"],
+        "默认 steam_hidden 过滤掉中段 Steam 项，置顶与最近照常保留"
+    );
+    s.set_apps_hidden(true);
+    let order: Vec<&str> = s.filtered().map(|(_, it)| it.id.as_str()).collect();
+    assert_eq!(
+        order,
+        vec!["plain", "recent:C:\\r1.lnk"],
+        "apps_hidden 时置顶应用项被过滤，其余不变"
     );
 }
 

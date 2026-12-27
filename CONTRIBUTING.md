@@ -23,14 +23,13 @@
 
    CI 的 Windows runner 预装 mingw-w64，因此这条只影响本地。
 
-4. **要跑真机 / 手动走查**时用 `cargo dev`（`cargo +stable-x86_64-pc-windows-gnu dev`），它构建 `dd-run` + `dd-ext-search` 之后把 sidecar 与清单同步进 `target/<profile>/extensions.d/`：
+4. **要跑真机 / 手动走查**时构建宿主单文件即可：文件搜索已并入内置 in-process（2026-12-25），不再有 sidecar 需要同步进 `target/<profile>/extensions.d/`（原 `cargo dev` / `crates/dd-dev` 已删除）：
 
    ```bash
-   cargo dev              # 构建 + 同步（默认动作）
-   cargo dev --no-build   # 只同步，不构建
+   cargo +stable-x86_64-pc-windows-gnu build -p dd-gui --bin dd-run
    ```
 
-   Cargo 没有构建后钩子，`build.rs` 只能看见上一轮产物，所以「构建完自动拷贝」被收进这个入口；纯 `cargo build` 不会动 `extensions.d`。sidecar 字节一变，信任台账里钉的哈希就失配，宿主首次拉起会判「待批准」——设置页「扩展」点一次允许即可（重新进入该栏会自动刷新判定）。
+   若本地 `target/<profile>/extensions.d/` 还留着旧包复制进来的 `dd-ext-search.exe` / `com.ddrun.filesearch.json`，直接删掉目录即可（宿主扫描层也会静默忽略该历史内置 id 的残留清单，不产生警告行）。
 
 
 ## 测试入口（与 CI 同一注册表）

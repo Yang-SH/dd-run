@@ -1,9 +1,9 @@
 name: Release
 
 # 批次 7.5：tag → 三平台构建/attest → 最终 draft/publish GitHub Release。
-# 分发形态（2026-09-08 定案，M9 起更新）：仅免安装单文件——dist/dd-run-<ver>.exe
-# （5 内置扩展 in-process 内置于宿主进程，不再内嵌 exe）+ dist/extensions.d/（file-search
-# sidecar），整体 zip，无安装器。
+# 分发形态（2026-09-08 定案，2026-12-25 更新）：仅免安装单文件——dist/dd-run-<ver>.exe
+# （6 个已启用内置扩展 in-process 内置于宿主进程，Windows 含文件搜索；不再内嵌 exe，
+# 也不再随包携带 sidecar/extensions.d），整体 zip，无安装器。
 on:
   push:
     tags: ['v*']
@@ -43,7 +43,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      # tag（vX.Y.Z）必须与根 Cargo.toml 的 workspace version 一致（5 个产品 crate 经
+      # tag（vX.Y.Z）必须与根 Cargo.toml 的 workspace version 一致（产品 crate 经
       # version.workspace 继承，此处即全部产品版本），防错发。
       - name: Verify tag matches Cargo.toml version
         if: github.event_name == 'push'
@@ -99,48 +99,21 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Require signing key for tagged release
-        if: github.event_name == 'push'
-        env:
-          DDRUN_SIGN_KEY: ${{ secrets.DDRUN_SIGN_KEY }}
-        shell: bash
-        run: |
-          if [ -z "${DDRUN_SIGN_KEY:-}" ]; then
-            echo "::error::正式发布缺少签名密钥 DDRUN_SIGN_KEY，拒绝构建"
-            exit 1
-          fi
-          echo "DDRUN_PACKAGE_REQUIRE_SIGNATURE=1" >> "$GITHUB_ENV"
-
-      # O14 密钥仪式配套（核对产出修正）：secret DDRUN_SIGN_KEY 存的是 64 字符
-      # hex 种子**内容**，而 package.sh §6.5 签名钩子按**文件路径**消费（-f 判定
-      # + --key 传参）——故先把 secret 落为 RUNNER_TEMP 下的临时文件（随 runner
-      # 自动清理，不入产物、不打日志），再把 DDRUN_SIGN_KEY 重指为该路径。
-      # secret 未配置时此步为空操作（手动候选可跳签；tag 发布已在前面失败）。
-      - name: Materialize signing key (secret content → temp file)
-        env:
-          DDRUN_SIGN_KEY: ${{ secrets.DDRUN_SIGN_KEY }}
-        shell: bash
-        run: |
-          if [ -n "${DDRUN_SIGN_KEY:-}" ]; then
-            KEY_FILE="${RUNNER_TEMP}/ddrun-sign-key.hex"
-            printf '%s' "${DDRUN_SIGN_KEY}" > "${KEY_FILE}"
-            echo "DDRUN_SIGN_KEY=${KEY_FILE}" >> "$GITHUB_ENV"
-          fi
-
       # §5.7：config.toml 不再钉扎 target——构建 target = RUSTUP_TOOLCHAIN 宿主
       # 三元组（windows-gnu）；gnu 工具链自带 self-contained 链接器（package.sh
       # 对 self-contained 仅作 PATH 兜底追加）。
       # dist/dev/ 下的 dd-run-cli/dd-ext-sample 是本机自检工具，不进发布 zip。
+      # 2026-12-25：文件搜索并入内置 in-process，随包 sidecar 与扩展签名步骤已退役
+      # （发布不再需要扩展签名密钥；第三方扩展签名工具仍在 dd-run-cli 中保留）。
       - name: Build & package
         shell: bash
         run: bash tools/package.sh
 
-      # zip 布局（解压即用）：dd-run-<ver>.exe + extensions.d/（清单 ${EXT_DIR}
-      # 解析到本目录，自动定位 dd-ext-search.exe）。
+      # zip 布局（解压即用，2026-12-25 起单文件）：仅 dd-run-<ver>.exe。
       # 2026-10-17 收口批：内联 pwsh 逻辑抽出为**单一来源** tools/portable_zip.ps1
       # （package.sh Windows 分支亦调用它）——消除「本地只出 exe、zip 靠 CI 补」的
       # 成员集合漂移。条目名一律正斜杠（脚本内 .NET ZipArchive 显式指定，并自带
-      # 反斜杠条目断言）。CI 保留显式一步，避免依赖 package.sh 内的 pwsh 探测。
+      # 反斜杠条目断言与单成员校验）。CI 保留显式一步，避免依赖 package.sh 内的 pwsh 探测。
       - name: Zip portable bundle
         shell: pwsh
         run: pwsh -NoProfile -File tools/portable_zip.ps1
@@ -158,15 +131,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Remove signing key temp file
-        if: always()
-        shell: bash
-        run: rm -f "${RUNNER_TEMP}/ddrun-sign-key.hex"
-
   # O6 批次四（2026-10-11）：Linux/macOS 发布产物——免安装单二进制 tar.gz
-  # （optimization-plan §2.6.3）。filesearch sidecar 为 Windows 专属不随包
-  # → 无签名面（package.sh 签名钩子仅 Windows 分支）。手动触发上传候选
-  # artifact；公开 Release 统一由最终 publish job 处理。
+  # （optimization-plan §2.6.3）。文件搜索为 Windows 专属内置（in-process，
+  # `#[cfg(windows)]` 注册），非 Windows 内置表不含它（聚合层优雅降级）。
+  # 手动触发上传候选 artifact；公开 Release 统一由最终 publish job 处理。
   release-linux:
     name: build + tar.gz (linux) + candidate artifact
     runs-on: ubuntu-latest
@@ -331,16 +299,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Require signing key for tagged release
-        env:
-          DDRUN_SIGN_KEY: ${{ secrets.DDRUN_SIGN_KEY }}
-        shell: bash
-        run: |
-          if [ -z "${DDRUN_SIGN_KEY:-}" ]; then
-            echo "::error::正式发布缺少签名密钥 DDRUN_SIGN_KEY，拒绝发布"
-            exit 1
-          fi
-
       - name: Download candidate artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -383,8 +341,7 @@ jobs:
 
           **本次亮点（发版时人工更新）**
 
-          - 解压后直接运行 `dd-run-<版本>.exe`（单文件，5 个已启用内置扩展以 in-process 方式内置于宿主进程（书签与系统扩展保留代码但已停用），无安装器）
-          - `extensions.d/` 为文件搜索扩展 sidecar：与 exe 保持相对位置即可被自动发现（需本机装有 [Everything](https://www.voidtools.com/)）
+          - 解压后直接运行 `dd-run-<版本>.exe`（单文件，6 个已启用内置扩展以 in-process 方式内置于宿主进程，Windows 含文件搜索（需本机装有 [Everything](https://www.voidtools.com/) 或自动回落本地索引）；书签与系统扩展保留代码但已停用，无安装器）
           - 数据目录：`%APPDATA%\dd-run\`（设置 / 扩展清单 / 缓存 / 日志）；开机自启在应用内设置页开启
           - 完整变更台账见仓库 [CHANGELOG.md](https://github.com/Yang-SH/dd-run/blob/main/CHANGELOG.md)
           BODY

@@ -188,7 +188,7 @@ pub(crate) fn spawn_and_initialize_with(
             return Err(dd_host::error::LoadError::Initialize {
                 reason: e.to_string(),
                 detail: detail_suffix(spawned.failure_detail()),
-            })
+            });
         }
     };
     Ok((spawned, init))
@@ -233,7 +233,7 @@ pub(super) fn load_one(
                 id,
                 name,
                 error: e.to_string(),
-            }
+            };
         }
     };
     // §6.3：含兜底能力者一律视为 fresh——不落桩；若历史桩存在则清除，

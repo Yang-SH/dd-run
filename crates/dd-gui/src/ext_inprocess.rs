@@ -28,7 +28,9 @@
 //! 该次调用返回 `ProtocolError::Rpc(INTERNAL_ERROR)`，宿主存活、可重试（M9 R2：
 //! catch_unwind 仅挡 unwinding panic；内置同源可信）。
 
+use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
+use std::sync::{LazyLock, Mutex};
 
 use dd_ext::{serve_line, ExtensionSpec};
 use dd_host::manifest::{current_platform, HOST_CAPABILITIES};
@@ -275,6 +277,58 @@ impl InProcessExtension {
             })),
         }
     }
+}
+
+/// in-process 扩展**异步通知队列**（2026-12-25，文件搜索并入后新增）。
+///
+/// 同步调用（`serve_line`）产生的通知仍走 [`InProcessExtension::notifications`]；
+/// 后台线程（索引加载完成 / 图标补齐 / 状态机变化）通过
+/// [`dd_ext::builtins::filesearch::install_host_notifier`] 推送到本队列，
+/// 由 [`crate::ext_client::ExtClient::poll_notifications`] 按扩展 id 排空。
+/// 有界（[`INPROC_NOTIFY_CAP`]，超容丢最旧）且相邻同键合并，避免长时间无人
+/// 轮询时无界增长或重复触发。
+pub(crate) const INPROC_NOTIFY_CAP: usize = 64;
+
+type NotifyEntry = (String, Option<String>);
+type NotifyQueue = VecDeque<NotifyEntry>;
+
+static INPROC_NOTIFY: LazyLock<Mutex<NotifyQueue>> = LazyLock::new(|| Mutex::new(VecDeque::new()));
+
+/// 推送一条 in-process 异步通知。
+pub fn push_notification(ext_id: &str, page_id: Option<String>) {
+    let mut q = INPROC_NOTIFY.lock().unwrap_or_else(|e| e.into_inner());
+    let key = (ext_id.to_string(), page_id);
+    if q.back() == Some(&key) {
+        return;
+    }
+    if q.len() >= INPROC_NOTIFY_CAP {
+        q.pop_front();
+    }
+    q.push_back(key);
+}
+
+/// 取走并清空指定扩展的异步通知（保持发生顺序）。
+pub fn drain_notifications(ext_id: &str) -> Vec<Option<String>> {
+    let mut q = INPROC_NOTIFY.lock().unwrap_or_else(|e| e.into_inner());
+    let mut out = Vec::new();
+    let mut kept = VecDeque::with_capacity(q.len());
+    for (id, page_id) in q.drain(..) {
+        if id == ext_id {
+            out.push(page_id);
+        } else {
+            kept.push_back((id, page_id));
+        }
+    }
+    *q = kept;
+    out
+}
+
+/// 为内置文件搜索安装宿主通知出口（幂等）。文案/索引状态机通知由此入队，
+/// 不再写 stdout；调用方在聚合启动前与打开内置客户端时均可调用。
+pub fn install_filesearch_notifier() {
+    dd_ext::builtins::filesearch::install_host_notifier(|page_id| {
+        push_notification(crate::app::FILE_SEARCH_EXT_ID, page_id);
+    });
 }
 
 /// `catch_unwind` 包装的 [`serve_line`]：返回 `Ok((消息, 退出标志))` 或 `Err(panic 信息)`。

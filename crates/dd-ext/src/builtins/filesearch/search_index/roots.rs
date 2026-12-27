@@ -325,7 +325,7 @@ pub(crate) fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
 
     // SAFETY: 所有指针由本函数拥有；`p` 仅在 API 成功后非空，并在返回前成对释放。
     unsafe {
-        let _shell = dd_ext::shell_icon::shell_icon_guard();
+        let _shell = crate::shell_icon::shell_icon_guard();
         let hr = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
         if hr < 0 && hr != RPC_E_CHANGED_MODE {
             return None;

@@ -707,30 +707,30 @@ mod size_tests {
     }
 }
 
-/// 2026-11-22（真机腿抓出的第二处同类缺陷）：`FILE_SEARCH_EXT_ID` 必须与仓库内
-/// sidecar 清单 `id` 逐字一致——N12 的宿主键位门控与 conformance 的 `section`
+/// 2026-11-22（真机腿抓出的第二处同类缺陷）：`FILE_SEARCH_EXT_ID` 必须与内置
+/// 注册表的 `id` 逐字一致——N12 的宿主键位门控与 conformance 的 `section`
 /// 断言都曾误写成不存在的 `com.ddrun.search`，导致整条链路静默失效。
+/// 2026-12-25：文件搜索并入内置 in-process，事实源改为 `dd_ext::builtins::builtin_specs()`
+/// （Windows 注册、其余平台不注册）。
 #[cfg(test)]
 mod file_search_id_tests {
     use super::super::*;
 
     #[test]
-    fn file_search_ext_id_matches_sidecar_manifest() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../examples/extensions.d/com.ddrun.filesearch.json"
-        );
-        let text = std::fs::read_to_string(path).expect("sidecar 清单应存在（仓库内）");
-        let v: serde_json::Value = serde_json::from_str(&text).expect("清单应为合法 JSON");
-        assert_eq!(
-            v.get("id").and_then(|x| x.as_str()),
-            Some(FILE_SEARCH_EXT_ID),
-            "清单 id 与 dd-gui 门控常量漂移"
-        );
+    fn file_search_ext_id_matches_builtin_spec() {
+        assert_eq!(FILE_SEARCH_EXT_ID, "com.ddrun.filesearch");
         assert_eq!(
             FILE_SEARCH_PAGE_ID, "files.results",
-            "页 id 与 search.rs 对齐"
+            "页 id 与 builtins::filesearch 对齐"
         );
+        let specs = dd_ext::builtins::builtin_specs();
+        let found = specs.iter().find(|s| s.id == FILE_SEARCH_EXT_ID);
+        if cfg!(windows) {
+            let spec = found.expect("Windows 内置表应含文件搜索");
+            assert!(spec.pages.is_some(), "文件搜索须带 get_items 页面");
+        } else {
+            assert!(found.is_none(), "非 Windows 内置表不含文件搜索");
+        }
     }
 
     /// 2026-12-08 走查缺陷：`pool.trust` 是聚合期快照，sidecar 在池外被替换后

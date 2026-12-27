@@ -105,7 +105,7 @@ function analyzeRust(file) {
   }
 }
 
-for (const crate of ["dd-gui", "dd-host", "dd-ext", "dd-ext-search", "dd-protocol", "dd-run-cli"]) {
+for (const crate of ["dd-gui", "dd-host", "dd-ext", "dd-protocol", "dd-run-cli"]) {
   for (const file of walk(join(ROOT, "crates", crate, "src"))) analyzeRust(file);
 }
 

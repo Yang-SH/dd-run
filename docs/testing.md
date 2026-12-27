@@ -51,7 +51,6 @@ POSIX 运行期持续追踪后代，并通过继承的运行标记识别 reparen
 | `node-tools` | command | 是 | windows/linux/macos | 否 | ci:node-tool-tests |
 | `cli-integration` | command | 是 | windows/linux/macos | 否 | — |
 | `visual` | command | 是 | windows | 否 | altrun:P2-4 |
-| `search-acceptance` | command | 否 | windows | 是 | search:A-33-05, search:A-33-06, search:A-33-07, search:A-33-10 |
 | `gui-acceptance` | manual | 否 | windows | 是 | walkthrough:A19, stability:V-14 |
 | `bench` | workflow | 否 | linux | 否 | — |
 | `fuzz` | workflow | 否 | linux | 否 | — |
@@ -63,7 +62,7 @@ POSIX 运行期持续追踪后代，并通过继承的运行标记识别 reparen
 |---|---|---|
 | `core` | — | rust-workspace, node-tools |
 | `integration` | — | cli-integration |
-| `acceptance` | — | search-acceptance, gui-acceptance |
+| `acceptance` | — | gui-acceptance |
 | `pr-common` | — | quality, rust-workspace, node-tools, cli-integration |
 | `pr-windows` | pr-common | visual |
 | `pr-linux` | pr-common | deps |

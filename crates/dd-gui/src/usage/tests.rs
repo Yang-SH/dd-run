@@ -121,3 +121,183 @@ fn frecency_observation_top5_boundary_and_jsonl_roundtrip() {
 
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+// ── 2026-12-26 排序方案：稳定身份键 + 有界加性加成 ─────────────────────────
+
+const NOW: u64 = 1_800_000_000;
+
+fn key_entries(pairs: &[(&str, u32, u64)]) -> BTreeMap<String, UsageEntry> {
+    pairs
+        .iter()
+        .map(|&(k, count, last_ts)| (k.to_string(), UsageEntry { count, last_ts }))
+        .collect()
+}
+
+fn entry_of(count: u32, last_ts: u64, now: u64) -> BoostEntry {
+    let map = key_entries(&[("k\u{1f}x", count, last_ts)]);
+    let ranking = UsageRanking::from_entries(&map, now);
+    ranking
+        .entry_for_key(Some(RankingKey::Generic("k", "x")))
+        .expect("entry")
+}
+
+#[test]
+fn ranking_identity_keys_are_stable() {
+    let mut app = PanelItem::new("Notepad");
+    app.id = "app-enum-42".into();
+    app.ext_id = "com.ddrun.apps".into();
+    assert_eq!(ranking_identity(&app).as_deref(), Some("app:Notepad"));
+    assert_eq!(ranking_key(&app), Some(RankingKey::App("Notepad")));
+
+    let mut file = PanelItem::new("report.pdf");
+    file.id = "files.open.7".into();
+    file.ext_id = "com.ddrun.filesearch".into();
+    file.subtitle = "C:\\docs\\report.pdf".into();
+    assert_eq!(
+        ranking_identity(&file).as_deref(),
+        Some("file:C:\\docs\\report.pdf")
+    );
+    // id 随序号漂移不影响身份（同一路径 → 同一键）。
+    let mut same_path = file.clone();
+    same_path.id = "files.open.99".into();
+    assert_eq!(ranking_identity(&same_path), ranking_identity(&file));
+
+    // filesearch 入口/提示/错误行：不是 files.open.* → 通用键。
+    let mut hint = PanelItem::new("hint");
+    hint.id = "files.hint".into();
+    hint.ext_id = "com.ddrun.filesearch".into();
+    hint.subtitle = "C:\\not-a-path".into();
+    assert_eq!(
+        ranking_identity(&hint).as_deref(),
+        Some("com.ddrun.filesearch\u{1f}files.hint")
+    );
+    // files.open.* 但副标题为空 → 通用键。
+    let mut no_path = file.clone();
+    no_path.subtitle.clear();
+    assert_eq!(
+        ranking_identity(&no_path).as_deref(),
+        Some("com.ddrun.filesearch\u{1f}files.open.7")
+    );
+
+    // 窗口切换器不参与。
+    let mut win = PanelItem::new("cmd");
+    win.id = "hwnd:1".into();
+    win.ext_id = "com.ddrun.windows".into();
+    assert_eq!(ranking_key(&win), None);
+    assert_eq!(ranking_identity(&win), None);
+
+    // 宿主虚拟条目：内联文件提示行 / 最近文件不参与；custom 走通用键。
+    for id in ["inlinefiles:more", "inlinefiles:failed", "recent:C:\\a.lnk"] {
+        let mut it = PanelItem::new("x");
+        it.id = id.into();
+        it.ext_id = crate::aggregator::HOST_CUSTOM_EXT_ID.into();
+        assert_eq!(ranking_identity(&it), None, "{id} 不应参与使用排序");
+        assert_eq!(ranking_key(&it), None);
+    }
+    let mut custom = PanelItem::new("直达");
+    custom.id = "custom:kw".into();
+    custom.ext_id = crate::aggregator::HOST_CUSTOM_EXT_ID.into();
+    assert_eq!(
+        ranking_identity(&custom).as_deref(),
+        Some("com.ddrun.host\u{1f}custom:kw")
+    );
+
+    // 通用扩展键。
+    let mut generic = PanelItem::new("Open");
+    generic.id = "cmd1".into();
+    generic.ext_id = "ext.a".into();
+    assert_eq!(
+        ranking_identity(&generic).as_deref(),
+        Some("ext.a\u{1f}cmd1")
+    );
+}
+
+#[test]
+fn boost_formula_pins_plan_numbers() {
+    let once = entry_of(1, 0, NOW);
+    assert_eq!((once.count, once.raw_boost, once.boost), (1, 6, 6));
+    let once_recent = entry_of(1, NOW, NOW);
+    assert_eq!((once_recent.raw_boost, once_recent.boost), (11, 11));
+    let five = entry_of(5, 0, NOW);
+    assert_eq!((five.raw_boost, five.boost), (14, 14));
+    let five_recent = entry_of(5, NOW, NOW);
+    assert_eq!((five_recent.raw_boost, five_recent.boost), (19, 19));
+    let seventeen = entry_of(17, 0, NOW);
+    assert_eq!(seventeen.boost, 23, "count=17 无近因未达封顶");
+    let eighteen = entry_of(18, 0, NOW);
+    assert_eq!(eighteen.boost, 24, "count=18 无近因即达封顶 24");
+    let ten_recent = entry_of(10, NOW, NOW);
+    assert_eq!(ten_recent.boost, 24, "近 7 天用过 count=10 即达封顶 24");
+    let fifty = entry_of(50, 0, NOW);
+    assert_eq!(
+        (fifty.raw_boost, fifty.boost),
+        (31, 24),
+        "空查询 raw 不封顶；搜索态 boost 封顶 24"
+    );
+    let fifty_recent = entry_of(50, NOW, NOW);
+    assert_eq!((fifty_recent.raw_boost, fifty_recent.boost), (36, 24));
+}
+
+#[test]
+fn recency_bonus_window_boundaries() {
+    assert_eq!(
+        entry_of(1, NOW, NOW).boost,
+        11,
+        "last_ts == now 计入近因（+5）"
+    );
+    assert_eq!(
+        entry_of(1, NOW - RECENT_WINDOW_SECS, NOW).boost,
+        11,
+        "恰好 7 天边界计入近因"
+    );
+    assert_eq!(
+        entry_of(1, NOW - RECENT_WINDOW_SECS - 1, NOW).boost,
+        6,
+        "超过 7 天无近因"
+    );
+    assert_eq!(
+        entry_of(1, NOW + 1, NOW).boost,
+        6,
+        "last_ts 晚于 now（时钟回拨）不计近因"
+    );
+}
+
+#[test]
+fn ranking_snapshot_splits_key_families_and_ignores_malformed() {
+    let map = key_entries(&[
+        ("app:Notepad", 3, 0),
+        ("file:C:\\a.txt", 2, 0),
+        ("ext.a\u{1f}cmd1", 4, 0),
+        ("malformed-key", 9, 0),
+    ]);
+    let r = UsageRanking::from_entries(&map, NOW);
+    assert_eq!(r.boost_for_key(Some(RankingKey::App("Notepad"))), 11);
+    assert_eq!(r.boost_for_key(Some(RankingKey::File("C:\\a.txt"))), 9);
+    assert_eq!(
+        r.boost_for_key(Some(RankingKey::Generic("ext.a", "cmd1"))),
+        13
+    );
+    assert_eq!(r.count_for_key(Some(RankingKey::App("Notepad"))), 3);
+    assert_eq!(r.boost_for_key(Some(RankingKey::App("Other"))), 0);
+    assert_eq!(r.raw_boost_for_key(None), 0);
+    // 无 \u{1f} 的异常键被忽略（不属于任何族）。
+    assert!(!r.is_empty());
+    let only_malformed = key_entries(&[("malformed-key", 9, 0)]);
+    assert!(UsageRanking::from_entries(&only_malformed, NOW).is_empty());
+}
+
+#[test]
+fn record_key_and_scores_use_stable_key_and_now() {
+    let mut u = Usage::default();
+    u.record_key("app:Notepad", NOW - 10);
+    u.record_key("app:Notepad", NOW);
+    assert_eq!(u.entries["app:Notepad"].count, 2);
+    assert_eq!(u.entries["app:Notepad"].last_ts, NOW);
+    let snapshot = u.scores(NOW);
+    let mut item = PanelItem::new("Notepad");
+    item.ext_id = "com.ddrun.apps".into();
+    assert_eq!(snapshot.count_for_item(&item), 2);
+    // count=2 → round(8·ln3)=9；近因 +5 → 14。
+    assert_eq!(snapshot.raw_boost_for_item(&item), 14);
+    assert_eq!(snapshot.boost_for_item(&item), 14);
+}

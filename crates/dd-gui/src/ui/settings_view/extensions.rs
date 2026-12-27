@@ -131,25 +131,19 @@ fn draw_extensions_header(
     card.add_space(4.0);
     // S-05 提示区：待批准汇总 / 台账损坏（均只在需要时出现，不占常态版面）
     if ledger_corrupt {
-        card.label(
-            egui::RichText::new(crate::text::t(lang, "set.ext.ledger_corrupt"))
-                .size(12.0)
-                .line_height(Some(16.0))
-                .color(p.danger_text),
-        );
+        card.horizontal(|ui| {
+            ui.add_space(ROW_INDENT);
+            ui.label(
+                egui::RichText::new(crate::text::t(lang, "set.ext.ledger_corrupt"))
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.danger_text),
+            );
+        });
         card.add_space(4.0);
     }
     if pending > 0 {
-        card.label(
-            egui::RichText::new(
-                crate::text::t(lang, "set.ext.pending_summary")
-                    .replace("{n}", &pending.to_string()),
-            )
-            .size(12.0)
-            .line_height(Some(16.0))
-            .color(p.accent_stroke),
-        );
-        card.add_space(4.0);
+        draw_pending_notice(card, lang, p, pending);
     }
     // R-20：清单解析失败的扩展不再无声消失——扩展卡顶部警告行
     // （路径 + 原因；复用 Failed 行的 danger 样式）。只读、不可 Retry
@@ -159,28 +153,95 @@ fn draw_extensions_header(
         let line = crate::text::t(lang, "set.ext.skipped_warn")
             .replace("{path}", path)
             .replace("{reason}", reason);
-        let resp = card.add(
-            egui::Label::new(
-                egui::RichText::new(line)
-                    .size(12.0)
-                    .line_height(Some(16.0))
-                    .color(p.danger_text),
-            )
-            .truncate(),
-        );
-        if crate::ui::focus::hover_ok(card, resp.rect) {
-            resp.show_tooltip_text(format!("{path}\n{reason}"));
-        }
+        card.horizontal(|ui| {
+            ui.add_space(ROW_INDENT);
+            let resp = ui.add(
+                egui::Label::new(
+                    egui::RichText::new(line)
+                        .size(12.0)
+                        .line_height(Some(16.0))
+                        .color(p.danger_text),
+                )
+                .truncate(),
+            );
+            if crate::ui::focus::hover_ok(ui, resp.rect) {
+                resp.show_tooltip_text(format!("{path}\n{reason}"));
+            }
+        });
         card.add_space(4.0);
     }
     if rows_empty {
-        card.label(
-            egui::RichText::new(crate::text::t(lang, "set.ext.empty"))
-                .size(12.0)
-                .line_height(Some(16.0))
-                .color(p.text3),
-        );
+        card.horizontal(|ui| {
+            ui.add_space(ROW_INDENT);
+            ui.label(
+                egui::RichText::new(crate::text::t(lang, "set.ext.empty"))
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.text3),
+            );
+        });
     }
+}
+
+/// 扩展卡顶部「待批准」汇总提示盒（效果页 `.notice`）：左缩进 40、wash 底 +
+/// card 描边、16px 信息图标（页橙）+ 12/18 文本（text2）。HC 回退现行纯文本
+/// （无底块/描边，保持高对比度金图不变）。
+fn draw_pending_notice(
+    card: &mut egui::Ui,
+    lang: crate::settings::Lang,
+    p: &theme::Palette,
+    pending: usize,
+) {
+    let text = crate::text::t(lang, "set.ext.pending_summary").replace("{n}", &pending.to_string());
+    let dark = card.visuals().dark_mode;
+    let s = theme::SurfacePalette::of(dark);
+    if s.hc {
+        card.horizontal(|ui| {
+            ui.add_space(ROW_INDENT);
+            ui.label(
+                egui::RichText::new(text)
+                    .size(12.0)
+                    .line_height(Some(16.0))
+                    .color(p.accent_stroke),
+            );
+        });
+        card.add_space(4.0);
+        return;
+    }
+    card.add_space(8.0);
+    card.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(ROW_INDENT);
+        let outer_w = ui.available_width();
+        egui::Frame::new()
+            .fill(s.wash_soft_on_panel)
+            .stroke(egui::Stroke::new(1.0, s.card_stroke))
+            .corner_radius(egui::CornerRadius::same(4))
+            .inner_margin(egui::Margin::symmetric(12, 7))
+            .show(ui, |ui| {
+                // Frame 内宽 = 外层可用宽 − 左右内边距 24 − 1px 描边 ×2。
+                ui.set_width((outer_w - 26.0).max(120.0));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.label(
+                        egui::RichText::new('\u{E946}')
+                            .size(16.0)
+                            .line_height(Some(16.0))
+                            .color(s.hue_fg(theme::PageHue::Extensions)),
+                    );
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(text)
+                                .size(12.0)
+                                .line_height(Some(18.0))
+                                .color(p.text2),
+                        )
+                        .wrap(),
+                    );
+                });
+            });
+    });
+    card.add_space(4.0);
 }
 
 /// 扩展单行：左列信息 + 右列控件与开关（1-D：自 draw_extensions_card 拆出）。

@@ -730,7 +730,7 @@ impl PaletteApp {
         // T9（2026-10-05）：背景图生效 → 材质链路整体按「无材质」走（互斥语义
         // ——设置值保持不动，清图后经 apply_background_path 重调本函数即恢复
         // 原材质），本函数内一律以 effective 判定。
-        let effective = if self.draft.settings.background_image_path.is_some() {
+        let effective = if self.draft.settings.active_background_image_path().is_some() {
             crate::settings::Backdrop::None
         } else {
             self.draft.settings.backdrop
@@ -1056,17 +1056,30 @@ impl PaletteApp {
         ctx.request_repaint();
     }
 
-    /// 把文件搜索的运行期配置写进池内清单快照：索引范围（`DD_EXT_CFG_*`）+
-    /// 语言 + Everything 开关（`DDRUN_DISABLE_EVERYTHING`）。Meta / Full 覆盖
-    /// `pool.exts` 后都要补一次，否则 warm 复热会回到扫描时的旧配置。
+    /// 把文件搜索的运行期配置写进池内清单快照与内置扩展：`ext_settings`（含
+    /// 索引范围/排除）经 `inject_ext_settings` 落 `pool.exts` 内存副本（其余
+    /// 扩展 warm 复热仍靠 `entry.env`）；文件搜索本身已是内置 in-process，另经
+    /// [`crate::aggregator::apply_filesearch_host_config`] 下发内存覆盖表
+    /// （Everything 开关 + `DD_EXT_CFG_*`），同一份配置重复下发为空操作。
+    /// Meta / Full 覆盖 `pool.exts` 后都要补一次，保证冷启/复热同口径。
     /// （方法名沿用「index」的历史来源：初版只注入索引范围。）
     pub(crate) fn inject_filesearch_index_on_pool(&mut self) {
         let cfg = self.draft.settings.ext_settings_with_index_scope();
         crate::aggregator::inject_ext_settings(&mut self.pool.exts, &cfg);
-        let lang = self.view.lang_effective.as_str().to_string();
+        // 用户停用文件搜索时不下发/不预热（避免停用期间后台扫描建索引；重新
+        // 启用后的聚合会按最新配置下发并预热）。
+        let filesearch_enabled = !self
+            .draft
+            .settings
+            .disabled_extensions
+            .iter()
+            .any(|id| id == crate::app::FILE_SEARCH_EXT_ID);
+        if !filesearch_enabled {
+            return;
+        }
         let use_everything = self.draft.settings.file_search_use_everything;
-        for ext in &mut self.pool.exts {
-            crate::aggregator::inject_filesearch_env(ext, &lang, use_everything);
+        if crate::aggregator::apply_filesearch_host_config(&cfg, use_everything) {
+            log::debug!("[dd-gui] 文件搜索运行期配置已下发（Memory 通道）");
         }
     }
 

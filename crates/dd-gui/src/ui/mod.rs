@@ -11,6 +11,7 @@ pub(crate) mod focus;
 pub(crate) mod icons;
 pub(crate) mod panel;
 pub(crate) mod row;
+pub(crate) mod searchbar_underline;
 pub(crate) mod settings_view;
 pub(crate) mod states;
 pub(crate) mod toast;

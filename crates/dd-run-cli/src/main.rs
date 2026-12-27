@@ -43,9 +43,10 @@ const PROTOCOL_VERSION: &str = "1.0";
 const HOST_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 仓库内示例扩展目录（M0 默认；发布后回落到 §2 的平台目录）。
 const SAMPLE_DIR: &str = "examples/extensions.d";
-/// 首方文件搜索扩展的实际 id（sidecar 清单 `com.ddrun.filesearch.json` 与
-/// `search.rs` 的 `EXT_ID` 一致）。加固⑤ 的 `section` 机检按此门控；单测
-/// `b5_files_ext_id_matches_sidecar_manifest` 锚定清单防漂移（初版曾误写
+/// 首方文件搜索扩展的实际 id（2026-12-25 并入内置 in-process 后与
+/// `dd_ext::builtins::filesearch` 的 `EXT_ID` 及 `builtin_specs()` 一致，仅
+/// Windows 注册）。加固⑤ 的 `section` 机检按此门控；单测
+/// `b5_files_ext_id_matches_builtin_spec` 锚定内置表防漂移（初版曾误写
 /// 为不存在的 `com.ddrun.search`，断言恒不触发）。
 const FILES_EXT_ID: &str = "com.ddrun.filesearch";
 /// §8.3 `CommandResult` 的 8 种 `kind`（`--conformance` 据此校验 `invoke` 返回值）。
@@ -1131,14 +1132,13 @@ fn conformance_top_level(
         }
     }
     // 加固⑤（2026-11-22）：文件类扩展顶层命令 `section` 机检——N10 真机走查
-    // 踩坑固化（sidecar 只设 section、宿主类别门控曾失配；断言反向锁数据
+    // 踩坑固化（扩展只设 section、宿主类别门控曾失配；断言反向锁数据
     // 质量：宿主 fallback 兜底仅容错、非契约）。**id 口径修正（2026-11-22
     // 核对轮）**：首方文件搜索扩展的实际 id 是 `com.ddrun.filesearch`
-    // （sidecar manifest 与 `search.rs` 的 `EXT_ID` 一致）；初版误写成
-    // `com.ddrun.search`（不存在）→ 断言恒不触发。调用方式（需先装配扩展
-    // 目录，search 是 sidecar 不在 `builtin_specs`）：
-    // `--conformance --extensions-dir <dir> --ext-id com.ddrun.filesearch`。
-    // CI conformance smoke 未含 search 腿（装配链随收口评估）。
+    // （`EXT_ID` 与 manifest-时代同名）。2026-12-25 文件搜索并入内置
+    // in-process 后，Windows 的 `builtin_specs()` 直接含该 id，调用方式为
+    // `--conformance --ext-id com.ddrun.filesearch`（无需装配 sidecar 目录）。
+    // CI（`tools/cli-integration.mjs`）Windows 腿即跑此口径。
     if expected_id == FILES_EXT_ID {
         let no_section = count_blank_section(&commands);
         if no_section > 0 {

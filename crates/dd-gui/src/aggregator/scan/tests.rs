@@ -98,7 +98,8 @@ fn disabled_manifests_never_enter_real_source_assembly() {
         .exts
         .iter()
         .any(|ext| ext.manifest.id == "com.third.party"));
-    assert_eq!(sources.inproc_specs.len(), 5);
+    let expected_inproc = if cfg!(windows) { 6 } else { 5 };
+    assert_eq!(sources.inproc_specs.len(), expected_inproc);
     assert!(sources
         .inproc_specs
         .keys()

@@ -133,6 +133,43 @@ fn bench_set_query(c: &mut Criterion) {
     });
 }
 
+/// 2026-12-26 排序方案 §5.2 回归面：带 usage 快照的 `set_query`（命中项借键查表
+/// 叠加有界加成 + 精确标题判定；比较器不查表只比打包分）。
+/// - `set_query_2000_heavy`：同查询序列、**不注入 usage** 的对照；
+/// - `set_query_2000_with_usage`：注入 usage 快照（每 7 项有记录）。
+///   两者查询/数据一致，差值即快照借键查表在击键热路径上的增量成本。
+fn bench_set_query_with_usage(c: &mut Criterion) {
+    let queries = ["app", "application"];
+    let mut state = PanelState::new(bench_items(2000));
+    let mut turn = 0usize;
+    c.bench_function("set_query_2000_heavy", |b| {
+        b.iter(|| {
+            let q = queries[turn % 2];
+            turn += 1;
+            black_box(state.set_query(q))
+        })
+    });
+
+    let now = 1_800_000_000u64;
+    let mut usage = dd_gui::usage::Usage::default();
+    for i in (0..2000).step_by(7) {
+        for _ in 0..(i % 5 + 1) {
+            usage.record(&format!("ext.{}", i % 5), &format!("item-{i}"), now - 3_600);
+        }
+    }
+    let scores = usage.scores(now);
+    let mut state = PanelState::new(bench_items(2000));
+    state.set_usage(Some(scores));
+    let mut turn = 0usize;
+    c.bench_function("set_query_2000_with_usage", |b| {
+        b.iter(|| {
+            let q = queries[turn % 2];
+            turn += 1;
+            black_box(state.set_query(q))
+        })
+    });
+}
+
 fn bench_flatten(c: &mut Criterion) {
     let per_ext = bench_per_ext();
     c.bench_function("flatten_5ext", |b| {
@@ -334,6 +371,7 @@ criterion_group!(
     hot_paths,
     bench_fuzzy_score,
     bench_set_query,
+    bench_set_query_with_usage,
     bench_flatten,
     bench_panel_draw,
     bench_panel_draw_gpu,

@@ -27,15 +27,84 @@ fn reset_usage_data_clears_and_unsets_snapshot() {
     let mut app = make_app();
     let mut item = PanelItem::new("cmd1");
     item.ext_id = "ext.a".into();
-    app.view.stack.root_mut().list = PanelState::new(vec![item]);
-    app.record_usage("ext.a", "cmd1");
+    app.view.stack.root_mut().list = PanelState::new(vec![item.clone()]);
+    app.record_usage_for_item(&item);
     assert!(app.view.usage_scores.is_some());
 
     app.reset_usage_data();
 
     assert!(app.pool.usage.is_empty(), "重置应清空记录");
     assert!(app.view.usage_scores.is_none(), "重置后快照应回 None");
-    assert!(app.pool.usage.scores().is_empty());
+    assert!(app.pool.usage.scores(0).is_empty());
+}
+
+/// 2026-12-26 排序方案 §5.1：激活记录用稳定身份键——应用按标题、文件按完整路径；
+/// 窗口切换器 / 内联提示行 / 最近文件等无稳定身份条目不记录。
+#[test]
+fn confirm_selected_records_stable_identity_keys() {
+    let mut app = make_app();
+    // 应用：应用枚举 id 漂移仍归同一 `app:{标题}` 键。
+    for id in ["apps-enum-1", "apps-enum-7"] {
+        let mut item = PanelItem::new("Notepad");
+        item.id = id.into();
+        item.ext_id = "com.ddrun.apps".into();
+        app.view.stack.root_mut().list = PanelState::new(vec![item]);
+        app.confirm_selected(&ctx());
+    }
+    assert_eq!(app.pool.usage.count_key("app:Notepad"), 2);
+
+    // 文件：id（files.open.<序号>）漂移仍归同一 `file:{完整路径}` 键。
+    for id in ["files.open.1", "files.open.9"] {
+        let mut item = PanelItem::new("report.pdf");
+        item.id = id.into();
+        item.ext_id = "com.ddrun.filesearch".into();
+        item.subtitle = "C:\\docs\\report.pdf".into();
+        app.view.stack.root_mut().list = PanelState::new(vec![item]);
+        app.confirm_selected(&ctx());
+    }
+    assert_eq!(app.pool.usage.count_key("file:C:\\docs\\report.pdf"), 2);
+
+    // 窗口切换器 / 内联提示行 / 最近文件：不记录。
+    let skipped: Vec<(&str, &str, &str)> = vec![
+        ("com.ddrun.windows", "hwnd:1", "cmd"),
+        (
+            crate::aggregator::HOST_CUSTOM_EXT_ID,
+            "inlinefiles:more",
+            "more",
+        ),
+        (
+            crate::aggregator::HOST_CUSTOM_EXT_ID,
+            "recent:C:\\a.lnk",
+            "a",
+        ),
+    ];
+    for (ext_id, id, title) in skipped {
+        let mut item = PanelItem::new(title);
+        item.id = id.into();
+        item.ext_id = ext_id.into();
+        app.view.stack.root_mut().list = PanelState::new(vec![item]);
+        app.confirm_selected(&ctx());
+    }
+    assert_eq!(
+        app.pool
+            .usage
+            .count_key(&crate::usage::usage_key("com.ddrun.windows", "hwnd:1")),
+        0
+    );
+    assert_eq!(
+        app.pool.usage.count_key(&crate::usage::usage_key(
+            crate::aggregator::HOST_CUSTOM_EXT_ID,
+            "inlinefiles:more"
+        )),
+        0
+    );
+    assert_eq!(
+        app.pool.usage.count_key(&crate::usage::usage_key(
+            crate::aggregator::HOST_CUSTOM_EXT_ID,
+            "recent:C:\\a.lnk"
+        )),
+        0
+    );
 }
 
 #[test]

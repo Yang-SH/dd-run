@@ -197,7 +197,7 @@ fn counting_notifier() -> (Arc<AtomicUsize>, NotifierPages) {
     let pages = Arc::new(Mutex::new(Vec::new()));
     let count2 = Arc::clone(&count);
     let pages2 = Arc::clone(&pages);
-    dd_ext::install_notifier(move |page| {
+    crate::builtins::filesearch::install_host_notifier(move |page| {
         count2.fetch_add(1, Ordering::SeqCst);
         pages2
             .lock()

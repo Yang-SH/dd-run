@@ -643,6 +643,9 @@ fn fluent_c_geometry_constants() {
     assert_eq!(ULTRA_FAST, 0.05, "F-05 三档");
     assert_eq!(FASTER, 0.10);
     assert_eq!(NORMAL, 0.20);
+    assert_eq!(SEARCHBAR_FOCUS_ENV, 0.16, "搜索框聚焦底边包络 160ms");
+    assert_eq!(SEARCHBAR_BREATH_PERIOD, 2.4, "搜索框底边呼吸周期 2.4s");
+    assert_eq!(SEARCHBAR_BREATH_MIN, 0.32, "搜索框底边呼吸下限 32%");
     assert_eq!(FOCUS_RING_W, 2.0, "焦点环外层 2px（A-01）");
 }
 

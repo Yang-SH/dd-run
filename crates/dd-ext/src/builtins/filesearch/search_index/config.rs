@@ -164,13 +164,11 @@ where
     }
 }
 
-/// 生产入口：读取进程环境 + 系统已知文件夹。只允许在 loader/扫描线程调用。
+/// 生产入口：读取进程环境 + 宿主注入覆盖表 + 系统已知文件夹。只允许在 loader/扫描线程调用。
 pub(crate) fn config_from_env() -> Config {
     let home = home_dir();
     let known = resolve_known_folders(&home);
-    let pairs: Vec<(String, String)> = std::env::vars_os()
-        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-        .collect();
+    let pairs = crate::builtins::filesearch::runtime::merged_env_pairs();
     let refs: Vec<(&str, &str)> = pairs
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))

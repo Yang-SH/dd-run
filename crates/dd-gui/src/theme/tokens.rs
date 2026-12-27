@@ -317,6 +317,14 @@ pub const ULTRA_FAST: f32 = 0.05;
 pub const FASTER: f32 = 0.10;
 /// 常规档：浮层进场（F-04）、较大区域状态切换。
 pub const NORMAL: f32 = 0.20;
+
+// ── 搜索框聚焦底边动效（中心展开 + 余弦呼吸）────────────────────────────
+/// 聚焦底边包络（从中心展开 / 收回）时长（秒，cubic-out）。
+pub const SEARCHBAR_FOCUS_ENV: f32 = 0.16;
+/// 保持聚焦时呼吸周期（秒，余弦满宽 ↔ 收缩下限）。
+pub const SEARCHBAR_BREATH_PERIOD: f32 = 2.4;
+/// 呼吸收缩下限（相对搜索框宽度）。
+pub const SEARCHBAR_BREATH_MIN: f32 = 0.32;
 /// 齿轮 glyph（Segoe Fluent/MDL2 "Settings" U+E713）。
 pub const GEAR_GLYPH: char = '\u{E713}';
 

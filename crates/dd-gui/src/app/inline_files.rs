@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 pub(crate) const INLINE_DEBOUNCE: Duration = Duration::from_millis(250);
 
 /// 根页内联文件结果条数上限（「查看更多」不计入）。
-pub(crate) const INLINE_RESULT_LIMIT: usize = 5;
+pub(crate) const INLINE_RESULT_LIMIT: usize = 10;
 
 /// spawn/初始化失败后的静默冷却：避免每次输入都重复尝试拉起 sidecar。
 const INLINE_SPAWN_COOLDOWN: Duration = Duration::from_secs(60);
@@ -207,16 +207,11 @@ pub(crate) fn sync_inline_files_in(
         return;
     }
     log::debug!("[dd-gui] 内联文件：发起查询 query={query:?}");
-    dispatch_inline_query_in(ctx, view.lang_effective, pool, &query);
+    dispatch_inline_query_in(ctx, pool, &query);
 }
 
 /// 发起一次内联 `get_items`：warm 直发；不在池内则后台复热。
-fn dispatch_inline_query_in(
-    ctx: &egui::Context,
-    lang: Lang,
-    pool: &mut crate::app::ExtPool,
-    query: &str,
-) {
+fn dispatch_inline_query_in(ctx: &egui::Context, pool: &mut crate::app::ExtPool, query: &str) {
     let generation = pool.inline_files.generation;
     pool.inline_files.due = None;
     let q = query.to_string();
@@ -243,7 +238,7 @@ fn dispatch_inline_query_in(
         ctx.request_repaint();
         return;
     }
-    let Some(mut ext) = pool
+    let Some(ext) = pool
         .exts
         .iter()
         .find(|e| e.manifest.id == FILE_SEARCH_EXT_ID)
@@ -252,14 +247,12 @@ fn dispatch_inline_query_in(
         pool.inflight.remove(FILE_SEARCH_EXT_ID);
         return;
     };
-    // 复热路径显式注入生效语言（与聚合期 active 集合同口径）。
-    ext.manifest
-        .entry
-        .env
-        .insert("DDRUN_LANG".to_string(), lang.as_str().to_string());
+    // 文件搜索已内置 in-process（2026-12-25）：复热按内置规格重建（不再走子进程
+    // spawn，也不再需要向 entry.env 注入语言——文案取 `dd_ext::i18n` 进程级语言）。
+    let spec = pool.inproc_specs.get(FILE_SEARCH_EXT_ID).cloned();
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        let mut proc = match crate::ext_client::open(None, Some(&ext)) {
+        let mut proc = match crate::ext_client::open(spec, Some(&ext)) {
             Ok((p, _init)) => p,
             Err(e) => {
                 let _ = tx.send(InlineOutcome {

@@ -28,6 +28,27 @@ pub(crate) fn paint_focus_ring(
     );
 }
 
+/// 结果列表行的键盘焦点环（品牌蓝轻环）：内缩 1px 的 2px `accent_stroke`
+/// 单环（亮 `#0F6CBD` / 暗 `#479EF5`），与选中行左侧蓝条同色，去掉黑白
+/// 粗双环；HC 模式仍回落到原高对比双色焦点环。
+pub(crate) fn paint_row_focus_ring(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    radius: egui::CornerRadius,
+    p: &theme::Palette,
+) {
+    if theme::high_contrast().is_some() {
+        paint_focus_ring(painter, rect, radius, p);
+        return;
+    }
+    painter.rect_stroke(
+        rect.shrink(1.0),
+        radius,
+        egui::Stroke::new(theme::FOCUS_RING_W, p.accent_stroke),
+        egui::StrokeKind::Inside,
+    );
+}
+
 /// 控件获得焦点时，Space/Enter 触发一次激活（消费按键，避免继续冒泡）。
 ///
 /// 调用方仍需叠加控件自身的 `enabled` / `dim` / `save_enabled` 状态。

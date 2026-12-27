@@ -161,7 +161,7 @@ pub(crate) fn handle_invoke(params: &InvokeParams) -> (CommandResult, Vec<Effect
             Vec::new(),
         ),
         "files.index_truncated" => {
-            let max = crate::search_index::configured_max_entries();
+            let max = crate::builtins::filesearch::search_index::configured_max_entries();
             (
                 CommandResult::ShowToast {
                     message: tr(
