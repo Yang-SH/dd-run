@@ -459,7 +459,7 @@ test("dry-run includes legacy CI references for parity review", () => {
   assert.ok(rust.legacyRefs.includes("Test (workspace)"));
   assert.ok(node.legacyRefs.includes("Node tool tests"));
   assert.ok(visual.legacyRefs.includes("Snapshot tests (golden comparison)"));
-  assert.ok(cli.legacyRefs.includes("Conformance smoke (search sidecar, assembled)"));
+  assert.ok(cli.legacyRefs.includes("Conformance smoke (filesearch, in-process)"));
 });
 
 test("Linux proc stat parsing uses field 22 as the process identity", async () => {
@@ -1240,7 +1240,6 @@ test("CLI acceptance view is not applicable outside Windows without side-effect 
     assert.equal(summary.status, "PASS");
     const artifact = JSON.parse(readFileSync(summary.artifacts.summaryPath, "utf8"));
     assert.deepEqual(artifact.suites, [
-      { id: "search-acceptance", required: true, status: "NOT_APPLICABLE" },
       { id: "gui-acceptance", required: true, status: "NOT_APPLICABLE" },
     ]);
   } finally {

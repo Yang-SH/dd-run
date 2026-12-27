@@ -71,6 +71,17 @@ impl PaletteApp {
             if !self.pool.processes.iter().any(|(pid, _)| pid == &id) {
                 continue; // 在途请求（进程已 take 出保活集）：等归还后再判
             }
+            // 2026-12-25：in-process 内置（Windows 含文件搜索）无子进程内存可回收；
+            // 空闲驱逐还会回落 stub 并触发 `inline_source_removed` 清空根页文件行，
+            // 白白打断已预热的索引与内联客户端——空闲回收只针对子进程扩展。
+            if self
+                .pool
+                .processes
+                .iter()
+                .any(|(pid, p)| pid == &id && p.is_in_process())
+            {
+                continue;
+            }
             let idle = self
                 .pool
                 .lru

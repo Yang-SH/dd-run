@@ -30,23 +30,75 @@ pub const FILESEARCH_EXT_ID: &str = "com.ddrun.filesearch";
 /// 与 `DDRUN_DISABLE_LOCAL_INDEX` 同一命名口径；sidecar 启动时只读一次。
 pub const ENV_DISABLE_EVERYTHING: &str = "DDRUN_DISABLE_EVERYTHING";
 
-/// 文件搜索的运行期环境注入：语言 + Everything 开关（2026-12-07）。
+/// 文件搜索的运行期配置（2026-12-25 并入 in-process 后的内存通道）。
 ///
-/// 只触碰 filesearch，其余扩展零改动。冷启动聚合与池内清单快照（复热）
-/// 共用本函数，保证 sidecar 无论冷启还是复热都拿到同一份运行期配置。
-pub fn inject_filesearch_env(ext: &mut LoadedExtension, lang: &str, use_everything: bool) {
-    if ext.manifest.id != FILESEARCH_EXT_ID {
-        return;
-    }
-    ext.manifest
-        .entry
-        .env
-        .insert("DDRUN_LANG".to_string(), lang.to_string());
+/// 独立 sidecar 时代宿主经 `entry.env` 注入 `DDRUN_LANG` /
+/// `DDRUN_DISABLE_EVERYTHING` 与 `DD_EXT_CFG_*`；文件搜索成为内置扩展后无子进程、
+/// 进程环境不生效，改为把同一份配置（Everything 开关 + `ext_settings` 中
+/// `com.ddrun.filesearch` 的条目，映射规则与 [`inject_ext_settings`] 一致）交给
+/// [`apply_filesearch_host_config`]，由扩展侧覆盖表（优先级高于进程环境变量）
+/// 承接。保留 `DDRUN_DISABLE_EVERYTHING` / `DD_EXT_CFG_*` 进程环境变量兜底给
+/// 独立运行与 `dd-run-cli --conformance`。
+pub fn filesearch_host_env(
+    cfg: &BTreeMap<String, BTreeMap<String, String>>,
+    use_everything: bool,
+) -> Vec<(String, String)> {
     let disable = if use_everything { "0" } else { "1" };
-    ext.manifest
-        .entry
-        .env
-        .insert(ENV_DISABLE_EVERYTHING.to_string(), disable.to_string());
+    let mut env = vec![(ENV_DISABLE_EVERYTHING.to_string(), disable.to_string())];
+    let Some(kv) = cfg.get(FILESEARCH_EXT_ID) else {
+        return env;
+    };
+    for (key, value) in kv {
+        let Some(name) = ext_cfg_env_name(key) else {
+            log::warn!(
+                "[dd-gui] 扩展配置键 {key:?} 非法（仅限字母/数字/下划线，1–32），已跳过（ext={FILESEARCH_EXT_ID}）"
+            );
+            continue;
+        };
+        if dd_host::process::PROTECTED_ENV_KEYS
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(&name))
+        {
+            log::warn!(
+                "[dd-gui] 扩展配置键 {key:?} 映射到受保护环境变量 {name}，已跳过（S-10 纵深防御，ext={FILESEARCH_EXT_ID}）"
+            );
+            continue;
+        }
+        env.push((name, value.clone()));
+    }
+    env
+}
+
+/// 把文件搜索运行期配置下发给 in-process 内置扩展（聚合线程与设置变更共用入口）。
+///
+/// 返回 `true` 表示配置确有变化（扩展侧重置索引状态机并预热）；相同配置重复
+/// 下发返回 `false`，不打断已就绪的索引。非 Windows 平台内置表不含文件搜索，
+/// 本函数为空操作。
+pub fn apply_filesearch_host_config(
+    cfg: &BTreeMap<String, BTreeMap<String, String>>,
+    use_everything: bool,
+) -> bool {
+    #[cfg(windows)]
+    {
+        let env = filesearch_host_env(cfg, use_everything);
+        // 单测环境不得启动真实索引（会探测本机 Everything / 扫描真实用户目录 /
+        // 写真实 APPDATA）；纯映射由单测覆盖，状态机由 `dd-ext` 注入临时根的
+        // 单测覆盖。进程内集成/出包构建（`cfg(not(test))`）走真实下发。
+        #[cfg(test)]
+        {
+            let _ = env;
+            false
+        }
+        #[cfg(not(test))]
+        {
+            dd_ext::builtins::filesearch::apply_host_config(env)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (cfg, use_everything);
+        false
+    }
 }
 
 /// N2（2026-10-04）：扩展用户可调配置的环境变量名前缀——`DD_EXT_CFG_<KEY>`。

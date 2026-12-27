@@ -143,55 +143,171 @@ fn guess_is_dir_falls_back_when_attributes_missing() {
     assert!(!guess_is_dir("README", 1, ""));
 }
 
+fn scored_entry(name: &str, dir: &str, is_dir: bool, modified: i64) -> FileEntry {
+    FileEntry {
+        name: name.into(),
+        dir: dir.into(),
+        size: 0,
+        modified,
+        modified_raw: String::new(),
+        is_dir,
+    }
+}
+
 #[test]
 fn score_normalizes_and_ranks_name_over_path() {
     let q = "dd";
-    let name_hit = FileEntry {
-        name: "dd-run".into(),
-        dir: "C:\\x".into(),
-        size: 0,
-        modified: 0,
-        modified_raw: String::new(),
-        is_dir: false,
-    };
-    let path_only = FileEntry {
-        name: "readme".into(),
-        dir: "C:\\dd-run".into(),
-        size: 0,
-        modified: 0,
-        modified_raw: String::new(),
-        is_dir: false,
-    };
+    let name_hit = scored_entry("dd-run", "C:\\x", false, 0);
+    let path_only = scored_entry("readme", "C:\\dd-run", false, 0);
     let matcher = SkimMatcherV2::default();
     let floor = now_7days_unix();
     let s_name = score(&name_hit, q, &matcher, floor);
     let s_path = score(&path_only, q, &matcher, floor);
-    assert!((0.0..=1.0).contains(&s_name));
-    assert!((0.0..=1.0).contains(&s_path));
+    // 2026-12-26 方案 §5.4：去掉 0~1 截断后值域不再有上界；非负且文件名命中更高。
+    assert!(s_name > 0.0);
+    assert!(s_path > 0.0);
     assert!(s_name > s_path, "文件名命中应高于仅路径命中");
 }
 
 #[test]
 fn score_recency_bonus_for_recent() {
-    let recent = FileEntry {
-        name: "x".into(),
-        dir: String::new(),
-        size: 0,
-        modified: now_7days_unix() + 3600,
-        modified_raw: String::new(),
-        is_dir: false,
-    };
-    let old = FileEntry {
-        name: "x".into(),
-        dir: String::new(),
-        size: 0,
-        modified: now_7days_unix() - 3600,
-        modified_raw: String::new(),
-        is_dir: false,
-    };
+    let floor = now_7days_unix();
+    let recent = scored_entry("x", "", false, floor + 3600);
+    let old = scored_entry("x", "", false, floor - 3600);
+    let matcher = SkimMatcherV2::default();
+    assert!(score(&recent, "x", &matcher, floor) > score(&old, "x", &matcher, floor));
+}
+
+/// 2026-12-26 方案 §5.4：剥离 Everything 语法 token；盘符路径 / URL 豁免；
+/// 纯语法剥离为空。
+#[test]
+fn score_needle_strips_everything_syntax_and_keeps_paths_and_urls() {
+    assert_eq!(score_needle("ext:pdf report"), "report");
+    assert_eq!(score_needle("ext:pdf report dm:today path:docs"), "report");
+    assert_eq!(score_needle("EXT:pdf report"), "report", "语法大小写不敏感");
+    assert_eq!(score_needle("ext:pdf"), "", "纯语法剥离为空");
+    assert_eq!(
+        score_needle("C:\\Users\\me\\report*.txt"),
+        "C:\\Users\\me\\report*.txt",
+        "盘符路径（单字母 + 反斜杠）豁免"
+    );
+    assert_eq!(
+        score_needle("D:/docs/report.txt"),
+        "D:/docs/report.txt",
+        "盘符路径（单字母 + 斜杠）豁免"
+    );
+    assert_eq!(
+        score_needle("https://example.com/a report"),
+        "https://example.com/a report",
+        "URL（冒号后 //）豁免"
+    );
+    assert_eq!(
+        score_needle("  ext:pdf   report  "),
+        "report",
+        "token 以单空格连接"
+    );
+}
+
+/// `ext:pdf report` 与裸 `report` 评分一致；纯语法查询全员 0 分并保持输入序。
+#[test]
+fn score_uses_stripped_needle_and_keeps_everything_order_for_syntax_only() {
+    let entry = scored_entry("report.pdf", "C:\\docs", false, 0);
     let matcher = SkimMatcherV2::default();
     let floor = now_7days_unix();
-    assert!(score(&recent, "x", &matcher, floor) > score(&old, "x", &matcher, floor));
+    let stripped = score_needle("ext:pdf report");
+    assert_eq!(stripped, "report");
+    assert_eq!(
+        score(&entry, &stripped, &matcher, floor),
+        score(&entry, "report", &matcher, floor),
+        "语法 token 不参与评分"
+    );
+    let syntax_only = score_needle("ext:pdf");
+    let mut scored = vec![
+        (
+            score(&entry, &syntax_only, &matcher, floor),
+            scored_entry("report.pdf", "C:\\docs", false, 0),
+        ),
+        (
+            score(
+                &scored_entry("other_dir", "C:\\docs", true, 0),
+                &syntax_only,
+                &matcher,
+                floor,
+            ),
+            scored_entry("other_dir", "C:\\docs", true, 0),
+        ),
+    ];
+    assert!(scored.iter().all(|(s, _)| *s == 0.0), "纯语法查询全员 0 分");
+    // 全员 0 分不套用同分目录优先：文件在前、目录在后也必须保持原输入序。
+    sort_scored(&mut scored);
+    let order: Vec<&str> = scored.iter().map(|(_, e)| e.name.as_str()).collect();
+    assert_eq!(
+        order,
+        vec!["report.pdf", "other_dir"],
+        "全员同分保 Everything 原始序（目录/文件混合也不重排）"
+    );
+}
+
+/// 排序比较器：score 降序 → is_dir 优先（仅同分）→ 输入序（稳定）。
+#[test]
+fn sort_scored_orders_by_score_then_dir_then_input() {
+    let mut scored = vec![
+        (1.0, scored_entry("a_file.txt", "C:\\", false, 0)),
+        (2.0, scored_entry("b_dir", "C:\\", true, 0)),
+        (1.0, scored_entry("a_dir", "C:\\", true, 0)),
+        (1.0, scored_entry("b_file.txt", "C:\\", false, 0)),
+        (1.5, scored_entry("c_file.txt", "C:\\", false, 0)),
+    ];
+    sort_scored(&mut scored);
+    let order: Vec<&str> = scored.iter().map(|(_, e)| e.name.as_str()).collect();
+    assert_eq!(
+        order,
+        vec!["b_dir", "c_file.txt", "a_dir", "a_file.txt", "b_file.txt"],
+        "高分优先；同分目录在前；同分同类型保输入序；is_dir 不跨分"
+    );
+}
+
+/// 不截顶：强命中（长查询连续匹配）原始分可 > 1.0，近因 +0.1 不被截断吞掉。
+#[test]
+fn score_is_not_clamped_and_recency_survives_strong_match() {
+    let q = "a".repeat(60);
+    let floor = now_7days_unix();
+    let recent = scored_entry(&q, "", false, floor + 3600);
+    let old = scored_entry(&q, "", false, floor - 3600);
+    let matcher = SkimMatcherV2::default();
+    let s_recent = score(&recent, &q, &matcher, floor);
+    let s_old = score(&old, &q, &matcher, floor);
+    assert!(
+        s_old > 1.0,
+        "强命中不截顶（旧实现 .min(1.0) 会压到 1.0）：{s_old}"
+    );
+    assert!(
+        (s_recent - s_old - 0.1).abs() < 1e-9,
+        "近因 +0.1 在强命中时不因截顶被吞：{s_recent} vs {s_old}"
+    );
+}
+
+/// 文件名优先口径锚定（去掉截顶后仍是文件名主序）：
+/// 强文件名命中 > 弱文件名 + 强路径命中（路径权重 0.3 不越主序）。
+#[test]
+fn score_filename_priority_anchor_over_strong_path() {
+    let q = "report";
+    let matcher = SkimMatcherV2::default();
+    let floor = now_7days_unix();
+    let strong_name = scored_entry("report.txt", "C:\\x", false, 0);
+    let weak_name_strong_path = scored_entry("r_e_p_o_r_t.txt", "C:\\report\\report", false, 0);
+    let path_only = scored_entry("zzz.txt", "C:\\report\\report", false, 0);
+    let s_strong = score(&strong_name, q, &matcher, floor);
+    let s_weak = score(&weak_name_strong_path, q, &matcher, floor);
+    let s_path = score(&path_only, q, &matcher, floor);
+    assert!(
+        s_strong > s_weak,
+        "强文件名应高于弱文件名+强路径：{s_strong} vs {s_weak}"
+    );
+    assert!(
+        s_weak > s_path,
+        "弱文件名命中仍加在路径之上：{s_weak} vs {s_path}"
+    );
 }
 
 #[test]
@@ -685,23 +801,19 @@ fn invoke_reveal_rejects_stale_pid_and_invalid_path_without_effects() {
 }
 
 #[test]
-fn spec_manifest_capabilities_consistent() {
-    // A-33-04：spec 与 manifest 能力集合完全相等（能力前置 §7.4 的契约锚点）
-    let manifest = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/extensions.d/com.ddrun.filesearch.json"
-    ));
-    let v: serde_json::Value = serde_json::from_str(manifest).expect("manifest JSON 合法");
-    let mut declared: Vec<String> = v["capabilities"]
-        .as_array()
-        .expect("manifest 带 capabilities")
-        .iter()
-        .map(|c| c.as_str().expect("字符串能力").to_string())
-        .collect();
+fn spec_capabilities_match_expected_host_methods() {
+    // 能力前置游标 §7.4：复制路径 / 显示目录 / 打开依赖的三项 host/* 能力必须声明
+    //（宿主 `BUILTINS` 注册表与本 spec 的跨 crate 对齐由 `dd-gui` 单测锚定）。
     let mut spec_caps: Vec<String> = spec().capabilities.iter().map(|s| s.to_string()).collect();
-    declared.sort();
     spec_caps.sort();
-    assert_eq!(declared, spec_caps, "manifest 与 spec 能力集合必须一致");
+    assert_eq!(
+        spec_caps,
+        vec![
+            "host/open_url".to_string(),
+            "host/set_clipboard".to_string(),
+            "host/show_status".to_string(),
+        ]
+    );
 }
 
 // ─── T-16 CommandItem 映射 ───────────────────────────────────

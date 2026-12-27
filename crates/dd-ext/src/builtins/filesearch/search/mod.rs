@@ -1,7 +1,7 @@
 //! 文件搜索 sidecar 的业务实现（1-E：由原 `main.rs` 纯搬移拆分）。
 
+use crate::{i18n::tr, shell_icon, Effect, ExtensionSpec};
 use chrono::{DateTime, Local, Utc};
-use dd_ext::{i18n::tr, shell_icon, Effect, ExtensionSpec};
 use dd_protocol::messages::{GetItemsParams, GetItemsResult, InvokeParams};
 use dd_protocol::methods::{
     METHOD_HOST_OPEN_URL, METHOD_HOST_SET_CLIPBOARD, METHOD_HOST_SHOW_STATUS,
@@ -31,7 +31,7 @@ mod invoke;
 mod items;
 mod paths;
 
-pub(crate) use dd_ext::file_url::path_to_file_url;
+pub(crate) use crate::file_url::path_to_file_url;
 pub(crate) use es_fallback::*;
 pub(crate) use everything::*;
 pub(crate) use icons::*;

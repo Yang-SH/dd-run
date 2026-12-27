@@ -8,8 +8,8 @@ import { loadSuite, resolveView } from "./test-suite.mjs";
 
 const root = join(fileURLToPath(new URL("..", import.meta.url)));
 
-test("Windows CLI integration builds and checks the search sidecar", () => {
-  assert.deepEqual(integrationSteps("windows"), ["build-search", "search-conformance"]);
+test("Windows CLI integration checks the built-in file search conformance", () => {
+  assert.deepEqual(integrationSteps("windows"), ["search-conformance"]);
 });
 
 test("Unix CLI integration preserves the existing platform coverage", () => {

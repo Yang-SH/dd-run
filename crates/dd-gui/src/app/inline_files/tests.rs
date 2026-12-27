@@ -31,11 +31,11 @@ fn result(items: Vec<CommandItem>) -> GetItemsResult {
     }
 }
 
-/// 只保留真实文件行、过滤目录与提示行、截断 5 条并追加「查看更多」。
+/// 只保留真实文件行、过滤目录与提示行、截断 10 条并追加「查看更多」。
 #[test]
 fn inline_items_filter_truncate_and_more_row() {
     let mut items = Vec::new();
-    for i in 0..7 {
+    for i in 0..13 {
         items.push(file_cmd(
             &format!("files.open.{i}"),
             &format!("f{i}.txt"),
@@ -46,7 +46,7 @@ fn inline_items_filter_truncate_and_more_row() {
     items.push(file_cmd("files.open.99", "dir", r"C:\dir", true));
     items.push(file_cmd("files.hint", "输入关键词", "", false));
     let out = inline_items_from_result(&result(items), Lang::ZhCn);
-    assert_eq!(out.len(), INLINE_RESULT_LIMIT + 1, "5 条文件 + 查看更多");
+    assert_eq!(out.len(), INLINE_RESULT_LIMIT + 1, "10 条文件 + 查看更多");
     assert!(out[..INLINE_RESULT_LIMIT]
         .iter()
         .all(|it| it.id.starts_with("files.open.")));

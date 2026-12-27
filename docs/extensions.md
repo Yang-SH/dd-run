@@ -400,7 +400,7 @@ send({"jsonrpc":"2.0","id":1,"method":"host/set_clipboard","params":{"text":"hel
 
 | 情形 | 结果 |
 |---|---|
-| 扩展**随包分发**（清单位于 `dd-run.exe` 同目录的 `extensions.d/`）**且** id 在宿主首方白名单内 | 自动信任（当前白名单仅 `com.ddrun.filesearch`） |
+| 扩展**随包分发**（清单位于 `dd-run.exe` 同目录的 `extensions.d/`，目前无官方随包 sidecar） | 走随包首方钉扎/同意流；历史随包文件搜索（`com.ddrun.filesearch`）已并入内置 in-process，不再随包分发 |
 | 扩展放在**用户数据目录**（`%APPDATA%\dd-run\extensions.d\`） | **首次需用户在「设置 › 扩展」里点「允许」**；批准前不会 spawn |
 | 你改动了已批准扩展的**清单或 exe 内容** | 回到「待批准」（批准绑定到内容哈希，改动即失效） |
 | 用户点了「阻止」 | 持久阻止，需再次「允许」才恢复 |

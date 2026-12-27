@@ -74,6 +74,10 @@ pub enum ExtClient {
     InProcess {
         ext: Option<InProcessExtension>,
         timeout: Duration,
+        /// §6.3 `get_items` 专用超时：文件搜索沿用子进程时代 `TIMEOUT_GET_ITEMS`
+        /// （2000ms）以保留「超时 → 1.5s 后自动重试」的既有节奏；其余内置沿用
+        /// [`INPROCESS_CALL_TIMEOUT`]。
+        get_items_timeout: Duration,
     },
 }
 
@@ -91,6 +95,15 @@ impl ExtClient {
     pub fn open_builtin(
         spec: ExtensionSpec,
     ) -> Result<(Self, InitializeResult), dd_host::error::LoadError> {
+        // 文件搜索（in-process）的图标/索引状态机通知需经宿主队列送达轮询方。
+        if spec.id == crate::app::FILE_SEARCH_EXT_ID {
+            crate::ext_inprocess::install_filesearch_notifier();
+        }
+        let get_items_timeout = if spec.id == crate::app::FILE_SEARCH_EXT_ID {
+            TIMEOUT_GET_ITEMS
+        } else {
+            INPROCESS_CALL_TIMEOUT
+        };
         let ext = InProcessExtension::new(spec);
         let id = ext.id().to_string();
         // R-04：initialize 同口径包超时（内置握手虽轻，统一防线）——构造即超时
@@ -119,6 +132,7 @@ impl ExtClient {
             Self::InProcess {
                 ext: Some(ext),
                 timeout: INPROCESS_CALL_TIMEOUT,
+                get_items_timeout,
             },
             init,
         ))
@@ -143,7 +157,7 @@ impl ExtClient {
     ) -> Result<InitializeResult, ProtocolError> {
         match self {
             Self::Subprocess(p) => p.initialize(protocol_version, host_version),
-            Self::InProcess { ext, timeout } => {
+            Self::InProcess { ext, timeout, .. } => {
                 let pv = protocol_version.to_string();
                 let hv = host_version.to_string();
                 Self::inproc_call(ext, *timeout, METHOD_INITIALIZE, move |ext| {
@@ -157,7 +171,7 @@ impl ExtClient {
     pub fn top_level_commands(&mut self) -> Result<Vec<CommandItem>, ProtocolError> {
         match self {
             Self::Subprocess(p) => p.top_level_commands(),
-            Self::InProcess { ext, timeout } => {
+            Self::InProcess { ext, timeout, .. } => {
                 Self::inproc_call(ext, *timeout, METHOD_TOP_LEVEL_COMMANDS, |ext| {
                     ext.top_level_commands()
                 })
@@ -169,7 +183,7 @@ impl ExtClient {
     pub fn fallback_commands(&mut self) -> Result<Vec<CommandItem>, ProtocolError> {
         match self {
             Self::Subprocess(p) => p.fallback_commands(),
-            Self::InProcess { ext, timeout } => {
+            Self::InProcess { ext, timeout, .. } => {
                 Self::inproc_call(ext, *timeout, METHOD_FALLBACK_COMMANDS, |ext| {
                     ext.fallback_commands()
                 })
@@ -181,7 +195,7 @@ impl ExtClient {
     pub fn get_command(&mut self, id: &str) -> Result<Option<CommandItem>, ProtocolError> {
         match self {
             Self::Subprocess(p) => p.get_command(id),
-            Self::InProcess { ext, timeout } => {
+            Self::InProcess { ext, timeout, .. } => {
                 let id = id.to_string();
                 Self::inproc_call(ext, *timeout, METHOD_GET_COMMAND, move |ext| {
                     ext.get_command(&id)
@@ -194,7 +208,7 @@ impl ExtClient {
     pub fn invoke(&mut self, params: &InvokeParams) -> Result<CommandResult, ProtocolError> {
         match self {
             Self::Subprocess(p) => p.invoke(params),
-            Self::InProcess { ext, timeout } => {
+            Self::InProcess { ext, timeout, .. } => {
                 let params = params.clone();
                 Self::inproc_call(ext, *timeout, METHOD_INVOKE, move |ext| ext.invoke(&params))
             }
@@ -219,9 +233,13 @@ impl ExtClient {
                 let value = p.call(METHOD_GET_ITEMS, value, TIMEOUT_GET_ITEMS)?;
                 Ok(serde_json::from_value(value)?)
             }
-            Self::InProcess { ext, timeout } => {
+            Self::InProcess {
+                ext,
+                get_items_timeout,
+                ..
+            } => {
                 let page_id = page_id.to_string();
-                Self::inproc_call(ext, *timeout, METHOD_GET_ITEMS, move |ext| {
+                Self::inproc_call(ext, *get_items_timeout, METHOD_GET_ITEMS, move |ext| {
                     ext.get_items(&page_id, search_text.as_deref())
                 })
             }
@@ -229,13 +247,18 @@ impl ExtClient {
     }
 
     /// §7.1 通知轮询（非阻塞）：返回本次 `items_changed` 的 `page_id`。
+    /// in-process 额外排空后台线程（图标补齐 / 索引状态机）经宿主队列送来的通知。
     pub fn poll_notifications(&mut self) -> Vec<Option<String>> {
         match self {
             Self::Subprocess(p) => p.poll_notifications(),
-            Self::InProcess { ext, .. } => ext
-                .as_mut()
-                .map(|p| p.poll_notifications())
-                .unwrap_or_default(),
+            Self::InProcess { ext, .. } => {
+                let Some(p) = ext.as_mut() else {
+                    return Vec::new();
+                };
+                let mut changed = p.poll_notifications();
+                changed.extend(crate::ext_inprocess::drain_notifications(p.id()));
+                changed
+            }
         }
     }
 

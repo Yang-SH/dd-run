@@ -163,7 +163,11 @@ fn restore_panel_focus(app: &mut PanelUi<'_>, ui: &mut egui::Ui) {
 /// T9（2026-10-05）：背景图层（互斥语义）——帧首先把图铺满整窗，页脚 /
 /// CentralPanel 的 Frame 填充在背景图生效时置透明让图层透出。返回背景图是否生效。
 fn draw_panel_backdrop(app: &mut PanelUi<'_>, ui: &mut egui::Ui, p: &theme::Palette) -> bool {
-    let bg_path = app.draft.settings.background_image_path.clone();
+    let bg_path = app
+        .draft
+        .settings
+        .active_background_image_path()
+        .map(str::to_string);
     let bg_tex = bg_path.and_then(|path| {
         app.view
             .backdrop_cache

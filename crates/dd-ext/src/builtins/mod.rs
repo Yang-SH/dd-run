@@ -14,6 +14,9 @@ pub mod apps;
 #[cfg(feature = "retired-builtins")]
 pub mod bookmarks;
 pub mod calc;
+/// 2026-12-25：文件搜索扩展由独立 sidecar（`dd-ext-search`）迁入内置 in-process
+/// （仅 in-process、无独立 bin；仅 Windows 在注册表启用，模块本体保持全平台可编译）。
+pub mod filesearch;
 pub mod shell;
 #[cfg(feature = "retired-builtins")]
 pub mod system;
@@ -25,13 +28,19 @@ pub mod windows;
 /// 运行期构造已启用的内置扩展规格（按生效语言 `DDRUN_LANG` 选文案）。
 /// Bookmarks / System 的实现与单测保留，但不在产品中注册。
 pub fn builtin_specs() -> Vec<ExtensionSpec> {
-    vec![
+    let mut specs = vec![
         apps::spec(),
         calc::spec(),
         websearch::spec(),
         shell::spec(),
         windows::spec(),
-    ]
+    ];
+    // 文件搜索为 Windows 专属（Everything / Shell 图标 / 本地索引均 Windows 语义）；
+    // 非 Windows 产品保持「文件搜索缺席」，模块与单测仍随 crate 全平台编译。
+    if cfg!(windows) {
+        specs.push(filesearch::spec());
+    }
+    specs
 }
 
 #[cfg(test)]

@@ -1,25 +1,25 @@
 ﻿# 便携包（portable zip）构建——**单一来源**。
 #
 # 背景（2026-10-17 收口批）：zip 此前只存在于 release.yml 的 pwsh 内联步骤里，
-# 本地 `bash tools/package.sh` 只产出 exe + sidecar，导致「本地重打包」与
-# 「Release 附件」成员集合不一致，每次都要手工补 zip。本脚本把该逻辑抽为
-# 单一来源，package.sh（Windows 分支）与 release.yml 都调它。
+# 本地 `bash tools/package.sh` 只产出 exe，导致「本地重打包」与「Release 附件」
+# 成员集合不一致，每次都要手工补 zip。本脚本把该逻辑抽为单一来源，
+# package.sh（Windows 分支）与 release.yml 都调它。
 #
-# 布局（解压即用）：
+# 布局（解压即用，2026-12-25 起单文件）：
 #   dd-run-<ver>.exe
-#   extensions.d/<清单>.json
-#   extensions.d/dd-ext-search.exe
-#   extensions.d/<清单>.json.sig   ← 若随包签名已生成（package.sh §6.5）
+#
+# 文件搜索并入内置 in-process 后，随包 sidecar（`extensions.d/` 清单与 sidecar
+# 可执行文件）已退役，便携包只含宿主单 exe；第三方扩展由用户自行放进
+# 数据目录或 exe 同目录的 `extensions.d/`。
 #
 # ⚠️ 条目名一律**正斜杠**：`Compress-Archive` 写反斜杠会被解压工具当成文件名
-# 字符（出现 `extensions.d\com.ddrun.filesearch.json` 这类条目），故显式用
-# .NET `ZipArchive::CreateEntryFromFile`。
+# 字符，故显式用 .NET `ZipArchive::CreateEntryFromFile`。
 #
 # 用法：
 #   pwsh -NoProfile -File tools/portable_zip.ps1            # 版本取自 Cargo.toml
 #   pwsh -NoProfile -File tools/portable_zip.ps1 -Version 0.2.1
 #   pwsh -NoProfile -File tools/portable_zip.ps1 -Quiet      # 只产包不回显条目
-# 退出码：0 成功；1 缺 exe 或缺 sidecar 目录等前置不满足。
+# 退出码：0 成功；1 缺宿主 exe 等前置不满足。
 [CmdletBinding()]
 param(
   [string]$Version,
@@ -40,27 +40,15 @@ try {
 
   $exe = "dist/dd-run-$Version.exe"
   $sidecarDir = "dist/extensions.d"
-  $manifest = "$sidecarDir/com.ddrun.filesearch.json"
-  $sidecar = "$sidecarDir/dd-ext-search.exe"
-  $sig = "$manifest.sig"
   $zip = "dist/dd-run-$Version-portable.zip"
 
-  foreach ($required in @($exe, $manifest, $sidecar)) {
-    if (-not (Test-Path $required -PathType Leaf)) { throw "缺必需成员：$required（先跑 tools/package.sh）" }
+  if (-not (Test-Path $exe -PathType Leaf)) {
+    throw "缺必需成员：$exe（先跑 tools/package.sh）"
   }
-
-  $allowed = @("com.ddrun.filesearch.json", "com.ddrun.filesearch.json.sig", "dd-ext-search.exe")
-  $unexpected = @(Get-ChildItem $sidecarDir | Where-Object { $allowed -notcontains $_.Name })
-  if ($unexpected.Count -gt 0) {
-    throw "extensions.d 含未知成员，拒绝打包：$($unexpected.Name -join ', ')"
-  }
-  $members = @(Get-ChildItem $sidecarDir -File | Where-Object { $allowed -contains $_.Name } | Sort-Object Name)
-
-  if (Test-Path $sig -PathType Leaf) {
-    $cli = "dist/dev/dd-run-cli.exe"
-    if (-not (Test-Path $cli -PathType Leaf)) { throw "存在 .sig 但缺验签 CLI：$cli" }
-    & $cli --verify-ext-sig --manifest $manifest --exe $sidecar
-    if ($LASTEXITCODE -ne 0) { throw "随包 .sig 验签失败，拒绝打包" }
+  # extensions.d 已不随包分发：若 dist 里仍有残留目录（旧构建/手工放置），拒绝打包，
+  # 避免把不明成员悄悄带进便携包。
+  if (Test-Path $sidecarDir) {
+    throw "dist 中残留 $sidecarDir（随包 sidecar 已退役），请清理后重跑 tools/package.sh"
   }
 
   if (Test-Path $zip) { Remove-Item $zip -Force }
@@ -71,11 +59,6 @@ try {
     [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
       $archive, $exe, "dd-run-$Version.exe",
       [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
-    foreach ($f in $members) {
-      [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-        $archive, $f.FullName, "extensions.d/$($f.Name)",
-        [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
-    }
   } finally {
     $archive.Dispose()
   }
@@ -91,6 +74,10 @@ try {
       # 逆斜杠条目 = 解压错位隐患，直接失败
       $bad = @($z.Entries | Where-Object { $_.FullName.Contains('\') })
       if ($bad.Count) { throw "zip 含反斜杠条目名（$($bad.Count) 个）" }
+      # 2026-12-25：单文件布局，只允许宿主 exe 一个条目。
+      if ($z.Entries.Count -ne 1 -or $z.Entries[0].FullName -ne "dd-run-$Version.exe") {
+        throw "便携包含非预期成员：$($z.Entries.FullName -join ', ')"
+      }
     } finally {
       $z.Dispose()
     }

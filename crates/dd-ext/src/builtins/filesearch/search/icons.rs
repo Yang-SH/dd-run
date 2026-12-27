@@ -302,7 +302,7 @@ pub(crate) fn notify_icons_ready() {
         }
     };
     if fire {
-        dd_ext::notify_items_changed(Some(PAGE_ID.to_string()));
+        crate::builtins::filesearch::runtime::notify_changed(Some(PAGE_ID.to_string()));
     }
 }
 

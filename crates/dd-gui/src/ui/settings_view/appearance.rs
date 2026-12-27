@@ -94,7 +94,7 @@ pub(super) fn draw_material_card(
     let material_active = app.window.backdrop_active;
     // T9（2026-10-05）：背景图生效 → 材质行整体置灰（互斥语义——材质 /
     // 着色 / 边框链路暂停生效），卡头下提示恢复条件。
-    let bg_set = app.draft.settings.background_image_path.is_some();
+    let bg_set = app.draft.settings.active_background_image_path().is_some();
     // 开关状态在闭包外读取、闭包内只收集点击结果（避免闭包内 &mut self 冲突）。
     let mut picked_material: Option<crate::settings::Backdrop> = None;
     let mut opacity_tmp = app.draft.settings.material_opacity;
@@ -540,7 +540,7 @@ pub(super) fn draw_background_image_card(
 ) {
     let dark = ui.visuals().dark_mode;
     let lang = app.view.lang_effective;
-    let bg_set = app.draft.settings.background_image_path.is_some();
+    let bg_set = app.draft.settings.active_background_image_path().is_some();
     // 运行期解码失败（负缓存命中且路径与当前设置一致）→ 错误行提示
     let decode_failed = app
         .view

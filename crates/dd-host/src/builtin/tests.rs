@@ -28,51 +28,55 @@ fn touch(path: &Path) {
 #[test]
 fn registry_matches_dd_ext_specs() {
     let ids: Vec<&str> = BUILTINS.iter().map(|s| s.id).collect();
-    assert_eq!(
-        ids,
-        vec![
-            "com.ddrun.apps",
-            "com.ddrun.calc",
-            "com.ddrun.websearch",
-            "com.ddrun.shell",
-            "com.ddrun.windows"
-        ]
-    );
-    // Apps / Windows fresh，其余 3 个自述“顶层固定可缓存”。
+    let mut expected_ids = vec![
+        "com.ddrun.apps",
+        "com.ddrun.calc",
+        "com.ddrun.websearch",
+        "com.ddrun.shell",
+        "com.ddrun.windows",
+    ];
+    if cfg!(windows) {
+        expected_ids.push("com.ddrun.filesearch");
+    }
+    assert_eq!(ids, expected_ids);
+    // Apps / Windows / FileSearch fresh，其余 3 个自述“顶层固定可缓存”。
     let frozen_map: Vec<(&str, bool)> = BUILTINS.iter().map(|s| (s.id, s.frozen)).collect();
-    assert_eq!(
-        frozen_map,
-        vec![
-            ("com.ddrun.apps", false),
-            ("com.ddrun.calc", true),
-            ("com.ddrun.websearch", true),
-            ("com.ddrun.shell", true),
-            ("com.ddrun.windows", false),
-        ]
-    );
+    let mut expected_frozen = vec![
+        ("com.ddrun.apps", false),
+        ("com.ddrun.calc", true),
+        ("com.ddrun.websearch", true),
+        ("com.ddrun.shell", true),
+        ("com.ddrun.windows", false),
+    ];
+    if cfg!(windows) {
+        expected_frozen.push(("com.ddrun.filesearch", false));
+    }
+    assert_eq!(frozen_map, expected_frozen);
     // 兜底能力与 crates/dd-ext 各 spec().has_fallback 对齐
     let fallback_ids: Vec<&str> = BUILTINS
         .iter()
         .filter(|s| s.has_fallback)
         .map(|s| s.id)
         .collect();
-    assert_eq!(
-        fallback_ids,
-        vec!["com.ddrun.calc", "com.ddrun.websearch", "com.ddrun.shell"]
-    );
+    let mut expected_fallback = vec!["com.ddrun.calc", "com.ddrun.websearch", "com.ddrun.shell"];
+    if cfg!(windows) {
+        expected_fallback.push("com.ddrun.filesearch");
+    }
+    assert_eq!(fallback_ids, expected_fallback);
     // 宿主缓存策略 host_frozen：含兜底 → false（fresh，§6.3）；无兜底按自述。
     let host_frozen_map: Vec<(&str, bool)> =
         BUILTINS.iter().map(|s| (s.id, s.host_frozen())).collect();
-    assert_eq!(
-        host_frozen_map,
-        vec![
-            ("com.ddrun.apps", false),
-            ("com.ddrun.calc", false),      // 含兜底 → 不落桩（fresh）
-            ("com.ddrun.websearch", false), // 含兜底 → fresh
-            ("com.ddrun.shell", false),     // 含兜底 → fresh
-            ("com.ddrun.windows", false),   // 自述 fresh（窗口列表随时可变）
-        ]
-    );
+    let mut expected_host_frozen = vec![
+        ("com.ddrun.apps", false),
+        ("com.ddrun.calc", false),      // 含兜底 → 不落桩（fresh）
+        ("com.ddrun.websearch", false), // 含兜底 → fresh
+        ("com.ddrun.shell", false),     // 含兜底 → fresh
+        ("com.ddrun.windows", false),   // 自述 fresh（窗口列表随时可变）
+    ];
+    if cfg!(windows) {
+        expected_host_frozen.push(("com.ddrun.filesearch", false));
+    }
+    assert_eq!(host_frozen_map, expected_host_frozen);
     // §6.3：含兜底能力者一律 fresh
     assert!(
         BUILTINS
@@ -123,25 +127,31 @@ fn ensure_builtins_empty_dir_yields_empty() {
     assert!(exts.is_empty(), "目录无 exe → 不注册任何内置扩展");
 }
 
-/// M9：in-process 注册**不依赖**磁盘 exe——始终返回全部 5 个已启用内置。
+/// M9：in-process 注册**不依赖**磁盘 exe——始终返回全部已启用内置（Windows 6 / 其余 5）。
 #[test]
 fn builtin_registrations_needs_no_exe() {
     let exts = builtin_registrations();
     let ids: Vec<&str> = exts.iter().map(|e| e.manifest.id.as_str()).collect();
+    let mut expected = vec![
+        "com.ddrun.apps",
+        "com.ddrun.calc",
+        "com.ddrun.websearch",
+        "com.ddrun.shell",
+        "com.ddrun.windows",
+    ];
+    if cfg!(windows) {
+        expected.push("com.ddrun.filesearch");
+    }
     assert_eq!(
-        ids,
-        vec![
-            "com.ddrun.apps",
-            "com.ddrun.calc",
-            "com.ddrun.websearch",
-            "com.ddrun.shell",
-            "com.ddrun.windows",
-        ],
-        "in-process 注册恒返回全部 5 个已启用内置（无需 exe 存在）"
+        ids, expected,
+        "in-process 注册恒返回全部已启用内置（无需 exe 存在）"
     );
     // 宿主缓存策略口径不变：含兜底者 fresh（§6.3）
     let frozen: Vec<bool> = exts.iter().map(|e| e.manifest.frozen).collect();
-    assert_eq!(frozen, vec![false, false, false, false, false]);
+    assert!(
+        frozen.iter().all(|f| !f),
+        "全部内置按 fresh 注册（含兜底/随时变化项）"
+    );
     // command 为名义路径（不会被 spawn），与 BUILTINS[*].exe 对齐
     for (ext, spec) in exts.iter().zip(BUILTINS) {
         assert_eq!(

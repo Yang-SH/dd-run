@@ -155,24 +155,12 @@ fn inject_index_scope_updates_pool_snapshot_only() {
         app.draft.settings.ext_settings.is_empty(),
         "池快照注入不写回持久化配置"
     );
-    // 2026-12-07：同一入口也补文件搜索后端开关——默认开 → `0`；
-    // 关掉后重注入 → `1`（warm 复热不得回到 Everything）。
-    assert_eq!(
-        env.get("DDRUN_DISABLE_EVERYTHING").map(String::as_str),
-        Some("0"),
-        "默认开 Everything → 0"
-    );
-    app.draft.settings.file_search_use_everything = false;
-    app.inject_filesearch_index_on_pool();
-    assert_eq!(
-        app.pool.exts[0]
-            .manifest
-            .entry
-            .env
-            .get("DDRUN_DISABLE_EVERYTHING")
-            .map(String::as_str),
-        Some("1"),
-        "关闭 Everything → 1"
+    // 2026-12-25：文件搜索并入 in-process 后，Everything 开关与 `DD_EXT_CFG_*`
+    // 改走扩展侧内存覆盖表（`apply_filesearch_host_config`），不再写
+    // `entry.env`（进程环境对 in-process 无效）。
+    assert!(
+        !env.contains_key("DDRUN_DISABLE_EVERYTHING"),
+        "in-process 后 entry.env 不再承载 Everything 开关"
     );
 }
 

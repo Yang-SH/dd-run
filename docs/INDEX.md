@@ -1,6 +1,6 @@
 # dd-run 文档索引
 
-> **状态**：生效中 ｜ **版本**：v2.0 ｜ **最后更新**：2026-12-20
+> **状态**：生效中 ｜ **版本**：v2.2 ｜ **最后更新**：2026-12-25
 > **用途**：**活跃文档**的唯一导航。这里只放"现在仍要照着做/验收"的东西；已落地方案、时点报告与历史台账见 §4 归档，不再占用上下文。
 > **纪律**：文档里不写测试计数、发版字节数、行数与 SHA（`node tools/agent-context.mjs check` 拒绝）；这类事实以 CI 产物、Release 与 `CHANGELOG.md` 为准。
 
@@ -32,6 +32,7 @@
 |---|---|---|---|
 | [`implementation.md`](./implementation.md) | 生效中 | 维护者 | 目标与范围、A1–A12 验收映射、ADR-1~4、风险表。里程碑过程已迁至归档 |
 | [`user-feature-importance-overview.md`](./user-feature-importance-overview.md) | 生效中 | 用户与维护者 | 用户可见功能按重要性排序；含停用能力与恢复条件 |
+| [`settings-palette-plan-2026-12-25.md`](./settings-palette-plan-2026-12-25.md) | 规划中 | 维护者 | 设置页与启动面板配色优化方案（v3.1，已对照代码核对修订）：Brand Wash、L0–L3 文字层级、彩色图标徽章体系、卡头补齐与四页排列优化、匹配高亮 `row_sel_highlight` |
 
 ### C. 开发指南与用户文档
 

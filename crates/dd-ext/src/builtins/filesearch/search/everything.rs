@@ -19,12 +19,16 @@ pub(crate) fn parse_disable_everything(raw: Option<&str>) -> bool {
     )
 }
 
-/// 进程级缓存：环境在 sidecar 生命周期内不变，只读一次。
+/// 每次读取宿主覆盖表（in-process 可运行期切换），覆盖表缺失时回落进程环境变量。
 pub(crate) fn everything_disabled() -> bool {
-    static DISABLED: LazyLock<bool> = LazyLock::new(|| {
-        parse_disable_everything(std::env::var(ENV_DISABLE_EVERYTHING).ok().as_deref())
-    });
-    *DISABLED
+    parse_disable_everything(
+        crate::builtins::filesearch::runtime::host_var(ENV_DISABLE_EVERYTHING).as_deref(),
+    )
+}
+
+/// 清空探活缓存（Everything 开关 / 索引配置切换后立即失效）。
+pub(crate) fn clear_avail_cache() {
+    *AVAIL.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// Everything 是否可用（带 TTL 缓存，避免每次按键都探测）。
@@ -273,31 +277,73 @@ pub(crate) fn search(q: &str, limit: usize) -> anyhow::Result<Vec<FileEntry>> {
     out
 }
 
-// ─── 评分（归一化到 0~1）────────────────────────────────────────────
-/// 把 skim 原始分（i64，量级数百~数千）归一化到 0~1。
+// ─── 评分（2026-12-26 排序方案 §5.4：文件名主序 + 路径辅助 + 近因微调，不截顶）──
+/// 把 skim 原始分（i64，量级数百~数千）归一化为 `skim / 1000`（**不截顶到 1.0**：
+/// 强命中（长查询）保留区分度，避免截顶后近因 +0.1 被吞掉；负分/零 → 0）。
 pub(crate) fn norm(skim: i64) -> f64 {
     if skim <= 0 {
         0.0
     } else {
-        (skim as f64 / 1000.0).min(1.0)
+        skim as f64 / 1000.0
     }
+}
+
+/// 剥离 Everything 搜索语法 token 后的评分 needle（仅用于 [`score`]，不改查询本身）。
+///
+/// 形如 `[a-z]+:`（ASCII 大小写不敏感，紧跟冒号）的空白分隔 token 视为语法
+/// （`ext:pdf` / `path:foo` / `dm:today` / `regex:` 等）并丢弃；其余 token 保序以单空格
+/// 连接。**豁免**：冒号前为单个 ASCII 字母且冒号后紧跟 `\` 或 `/`（盘符路径
+/// `C:\Users\…`、`D:/x`）或冒号后紧跟 `//`（URL `https://…`）的 token 原样保留。
+/// 剥离后为空（纯语法查询如 `ext:pdf`）→ 空串（[`score`] 返回 0，保持 Everything 原始序）。
+pub(crate) fn score_needle(query: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    for token in query.split_whitespace() {
+        if is_everything_syntax_token(token) {
+            continue;
+        }
+        kept.push(token);
+    }
+    kept.join(" ")
+}
+
+/// 是否为 Everything 语法形 token（`[a-zA-Z]+:` 开头，盘符路径 / URL 豁免）。
+fn is_everything_syntax_token(token: &str) -> bool {
+    let Some((name, rest)) = token.split_once(':') else {
+        return false;
+    };
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    // 盘符路径（单字母 + `\` 或 `/`）与 URL（`//`）不是语法。
+    if (name.len() == 1 && (rest.starts_with('\\') || rest.starts_with('/')))
+        || rest.starts_with("//")
+    {
+        return false;
+    }
+    true
 }
 
 /// 单条文件评分。`matcher` 与 `recency_floor` 由调用方按**每次查询**构造一次传入
 /// ——此前本函数每条结果都 `SkimMatcherV2::default()` + `Utc::now()`（前者带
 /// 内部缓存初始化、后者一次系统调用，均为逐条重复开销；一次查询 N 条 = N 次）。
+///
+/// 公式（2026-12-26 方案 §5.4）：`norm(文件名)*1.0 + norm(全路径)*0.3
+/// + (0.1 if 近 7 天修改)`，全程**不 clamp**。`needle` 为空（纯语法查询）→ 0。
 pub(crate) fn score(
     entry: &FileEntry,
-    query: &str,
+    needle: &str,
     matcher: &SkimMatcherV2,
     recency_floor: i64,
 ) -> f64 {
+    if needle.trim().is_empty() {
+        return 0.0;
+    }
     let name_score = matcher
-        .fuzzy_match(&entry.name, query)
+        .fuzzy_match(&entry.name, needle)
         .map(norm)
         .unwrap_or(0.0);
     let path_score = matcher
-        .fuzzy_match(&entry.full_path(), query)
+        .fuzzy_match(&entry.full_path(), needle)
         .map(|s| norm(s) * 0.3)
         .unwrap_or(0.0);
     let recency = if entry.modified > recency_floor {
@@ -305,5 +351,17 @@ pub(crate) fn score(
     } else {
         0.0
     };
-    (name_score + path_score + recency).clamp(0.0, 1.0)
+    name_score + path_score + recency
+}
+
+/// 评分结果排序（Everything 与本地索引共用，2026-12-26 方案 §5.4）：
+/// **(score 降序, is_dir 优先, 输入序)**——`sort_by` 稳定，同分同类型保输入序；
+/// `is_dir` 仅在同分时优先，不跨分；**仅对正分项生效**（全员 0 分，如纯语法查询，
+/// 不套用目录优先，严格保输入序）。
+pub(crate) fn sort_scored(scored: &mut [(f64, FileEntry)]) {
+    let dir_rank = |score: f64, entry: &FileEntry| u8::from(score > 0.0 && entry.is_dir);
+    scored.sort_by(|a, b| {
+        b.0.total_cmp(&a.0)
+            .then_with(|| dir_rank(b.0, &b.1).cmp(&dir_rank(a.0, &a.1)))
+    });
 }

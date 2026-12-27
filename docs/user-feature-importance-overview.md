@@ -76,11 +76,11 @@
 - 支持 Everything 查询语法（**该语法仅在 Everything 可用时保证**；本地索引只做普通关键词匹配）、真实 Shell 图标、打开文件、显示所在目录和复制路径。
 - 本地索引达到条目上限时，结果末尾显示「本地索引已达条目上限」提示（`files.index_truncated`），点击可按提示调大上限。
 - 文件结果页支持 `Enter` 进入目录、`Ctrl+Backspace` 删除路径末段、`Right` 补全选中目录名；目录浏览本身不依赖 Everything。
-- 文件搜索 sidecar 为 Windows 专属，并与宿主进程隔离。
+- 文件搜索为 Windows 专属**内置扩展**（2026-12-25 由随包 sidecar 并入），在宿主进程内 in-process 运行。
 
 详细用法见 [文件搜索用户指南](./search.md)。
 
-实现：`crates/dd-ext-search/src/main.rs`、`crates/dd-ext-search/src/search_index/mod.rs`、`crates/dd-gui/src/app/mod.rs`、`crates/dd-gui/src/app/keys/page_keys.rs`。
+实现：`crates/dd-ext/src/builtins/filesearch/`（含 `search/` 与 `search_index/`）、`crates/dd-gui/src/app/mod.rs`、`crates/dd-gui/src/app/keys/page_keys.rs`。
 
 ### 2.5 键盘操作与页面导航
 
@@ -163,7 +163,7 @@
 | 窗口材质 | 无材质、云母、云母 Alt、亚克力 | 仅 Windows DWM 有实际效果，失败时回退不透明 |
 | 着色 | 系统强调色、无着色、自定义颜色与强度 | 控件始终显示；材质未生效或使用背景图时置灰 |
 | 材质与轮廓 | 材质不透明度、圆角、面板边框 | 边框和系统圆角效果依赖 Windows |
-| 背景图 | 路径、清除、填满/拉伸、不透明度、着色强度 | 需手动输入路径；设置背景图后材质链暂停 |
+| 背景图 | （2026-12-25 起关闭） | 设置页已隐藏「背景图」卡；运行期忽略已保存的背景图路径，材质链路照常生效（总开关 `settings::BACKGROUND_IMAGE_ENABLED`，改回 `true` 即恢复） |
 | 列表密度 | 紧凑、标准、宽松 | 联动行高、字号和图标尺寸 |
 | 恢复默认外观 | 恢复主题、材质、背景、圆角、边框和密度 | 当前不会重置自定义着色模式、颜色和强度 |
 
@@ -209,7 +209,7 @@
 - 应用扩展提供屏蔽名单编辑，但当前名单消费仅 Windows 生效。
 - 没有扩展商店、界面安装/卸载或一键打开扩展目录入口。
 
-内置扩展在宿主进程内运行；第三方扩展和文件搜索 sidecar 使用独立进程，并通过缓存、懒加载和容量限制控制开销。
+内置扩展（含 Windows 文件搜索）在宿主进程内运行；第三方扩展使用独立进程，并通过缓存、懒加载和容量限制控制开销。
 
 实现：`crates/dd-gui/src/ui/settings_view/extensions.rs`、`crates/dd-host/src/trust.rs`、`crates/dd-gui/src/ext_client.rs`、`crates/dd-gui/src/ext_inprocess.rs`。
 
@@ -223,7 +223,7 @@
 | 托盘、开机自启 | 支持 | 不支持 | 不支持 |
 | DWM 材质、系统圆角与材质边框 | 支持 | 不适用 | 不适用 |
 | 全局热键 | 支持（真机实测） | 已实现，CI 构建与测试通过（未做真机验收） | X11 支持；Wayland 不支持（其余未做真机验收） |
-| Everything 文件搜索 sidecar | 支持 | 不随包提供 | 不随包提供 |
+| Everything 文件搜索（内置扩展） | 支持 | 不注册（Windows 专属） | 不注册（Windows 专属） |
 | 窗口切换 | 支持 | 空实现 | 空实现 |
 | 本地路径打开、资源管理器定位、管理员运行 | 支持 | 仅 Windows | 仅 Windows |
 | 自定义背景、主题和列表密度 | 支持 | 支持 | 支持 |
@@ -241,7 +241,7 @@ Windows 是主力支持平台；macOS / Linux 为免安装预览版，不能把�
 
 ### 5.3 免安装分发
 
-- Windows 发布包包含宿主 exe 与 `extensions.d/` 文件搜索 sidecar，解压即用，无安装器。
+- Windows 发布包为单文件宿主 exe（6 个已启用内置扩展含文件搜索均 in-process 内置），解压即用，无安装器；不再随包携带 sidecar 或 `extensions.d/`。
 - macOS / Linux 提供单二进制与运行时依赖说明的 tar.gz。
 - “便携”指分发形态；当前没有把用户数据目录跟随 exe 的官方 portable-mode。
 
@@ -320,7 +320,7 @@ Windows 是主力支持平台；macOS / Linux 为免安装预览版，不能把�
 | 扩展协议与开发 | [扩展开发指南](./extensions.md) · [协议](./protocol.md) · [清单 schema](./manifest-schema.md) |
 | 安全交互 | [安全审计与修复记录](./archive/security-audit-2026-09-23.md) |
 | 平台与遗留验收 | [未完善事项清单](./archive/未完善事项清单-2026-10-25.md) |
-| 功能实现取证 | `crates/dd-gui/src/`、`crates/dd-ext/src/builtins/`、`crates/dd-ext-search/src/`、`crates/dd-host/src/` |
+| 功能实现取证 | `crates/dd-gui/src/`、`crates/dd-ext/src/builtins/`（含 `builtins/filesearch/`）、`crates/dd-host/src/` |
 
 ---
 

@@ -22,7 +22,7 @@
 
 - 全局热键唤起的跨平台面板（Windows / macOS / Linux）
 - 4 类页面中的 **ListPage + DetailPage**（设计文档 §4.5）
-- MVP 原始 5 个内置扩展：Apps / Calc / System / WebSearch / Shell；**当前启用** Apps / Calc / WebSearch / Shell / Windows，System/Bookmarks 实现保留但产品停用
+- MVP 原始 5 个内置扩展：Apps / Calc / System / WebSearch / Shell；**当前启用** Apps / Calc / WebSearch / Shell / Windows / File Search（Windows 专属，2026-12-25 由随包 sidecar 并入内置 in-process），System/Bookmarks 实现保留但产品停用
 - 扩展机制：**清单发现 + 子进程 JSON-RPC（第三方 / sidecar）**，**内置扩展走 in-process**（见 ADR-1）；支持第三方扩展
 - frozen / stub / LRU 懒加载
 
@@ -59,7 +59,7 @@
 - **背景**：CmdPal 在 Windows 上用进程外 COM 隔离扩展（设计文档 §6.2）。跨平台无 COM，需选择等价物。
 - **决策（二分）**：
   1. **第三方扩展 / sidecar：独立子进程 + stdin/stdout NDJSON JSON-RPC**。进程隔离成立——扩展崩溃不影响宿主，且扩展可用任意语言实现（M8 已实证 Python 全表面走通协议全链路）。
-  2. **当前启用的内置扩展（apps / calc / websearch / shell / windows）：宿主进程内（in-process）**。M9 起由宿主直接驱动 `dd_ext::serve_line`，**不再 spawn 子进程、不再内嵌扩展 exe**——`dd-gui/build.rs` 的 `EMBED_EXES` 已清空为 `&[]`，`embedded::materialize()` 恒返回 `None`。`embedded` 模块**保留为将来内嵌 sidecar 的扩展点**。System/Bookmarks 实现保留但产品停用，不进入活动注册表。协议 v1.0 零改动（in-process 与子进程走同一套 NDJSON 路由，字节等价）。
+  2. **当前启用的内置扩展（apps / calc / websearch / shell / windows / filesearch）：宿主进程内（in-process）**。M9 起由宿主直接驱动 `dd_ext::serve_line`，**不再 spawn 子进程、不再内嵌扩展 exe**（文件搜索 2026-12-25 并入，不再以 sidecar 分发）——`dd-gui/build.rs` 的 `EMBED_EXES` 已清空为 `&[]`，`embedded::materialize()` 恒返回 `None`。`embedded` 模块**保留为将来内嵌 sidecar 的扩展点**。System/Bookmarks 实现保留但产品停用，不进入活动注册表。协议 v1.0 零改动（in-process 与子进程走同一套 NDJSON 路由，字节等价）。
 - **理由**（对子进程路径成立）：① 零沙箱运行时；② 跨平台直出；③ 调试简单（`tail -f` 看协议流）；④ 扩展可用任意语言编写。
 - **代价与缓解**：进程启动有开销 → 用 frozen/stub 磁盘缓存 + LRU 保活缓解（M3）；内置走 in-process 消除启动开销与单文件分发负担。
 - **备选方案**：WASM 沙箱（`wasmtime` / `extism`）——隔离更强、启动更快，但宿主需实现沙箱运行时，且扩展必须能编译到 WASM。

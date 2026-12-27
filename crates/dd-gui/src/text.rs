@@ -747,8 +747,8 @@ const I18N: &[(&str, &str, &str)] = &[
     ),
     (
         "set.search.inline_files.desc",
-        "输入查询时在命令结果之后显示本地文件（最多 5 条）",
-        "Show local files after command results while typing (up to 5)",
+        "输入查询时在命令结果之后显示本地文件（最多 10 条）",
+        "Show local files after command results while typing (up to 10)",
     ),
     // ── 设置页 · 文件搜索后端（2026-12-07）──
     (

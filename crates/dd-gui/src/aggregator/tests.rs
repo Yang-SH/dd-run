@@ -246,48 +246,61 @@ fn index_scope_keys_inject_as_dd_ext_cfg_env() {
     );
 }
 
-/// 2026-12-07：文件搜索运行期环境注入——只碰 filesearch；语言与后端开关
-/// 同注入；关闭 Everything = `1`、开启 = `0`；id 常量与 app 侧一致。
+/// 2026-12-25：文件搜索并入 in-process 后运行期配置走内存通道
+/// （`filesearch_host_env` → 扩展侧覆盖表）——只带 filesearch 自身条目：
+/// Everything 开关 `DDRUN_DISABLE_EVERYTHING`（关 = `1`、开 = `0`）、
+/// `ext_settings` 的 `DD_EXT_CFG_*` 映射；不再写 `DDRUN_LANG`（文案取
+/// `dd_ext::i18n` 进程级语言）；id 常量与 app 侧一致。
 #[test]
-fn filesearch_env_carries_language_and_backend_switch() {
-    use super::env::{ENV_DISABLE_EVERYTHING, FILESEARCH_EXT_ID};
+fn filesearch_host_env_carries_backend_switch_and_own_settings() {
+    use super::env::{filesearch_host_env, ENV_DISABLE_EVERYTHING, FILESEARCH_EXT_ID};
+    use std::collections::BTreeMap;
     assert_eq!(
         FILESEARCH_EXT_ID,
         crate::app::FILE_SEARCH_EXT_ID,
         "id 常量须与 app 侧一致"
     );
 
-    let mut files = loaded_ext(FILESEARCH_EXT_ID, "f");
-    inject_filesearch_env(&mut files, "en_us", false);
-    let env = &files.manifest.entry.env;
-    assert_eq!(env.get("DDRUN_LANG").map(String::as_str), Some("en_us"));
+    let mut cfg: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    cfg.insert(
+        FILESEARCH_EXT_ID.to_string(),
+        BTreeMap::from([
+            ("INDEX_SCOPE".to_string(), "home".to_string()),
+            ("BAD-KEY".to_string(), "x".to_string()),
+            ("PATH".to_string(), "x".to_string()),
+        ]),
+    );
+    cfg.insert(
+        "com.ddrun.apps".to_string(),
+        BTreeMap::from([("BLOCKLIST".to_string(), "a".to_string())]),
+    );
+
+    let map = |use_everything: bool| -> BTreeMap<String, String> {
+        filesearch_host_env(&cfg, use_everything)
+            .into_iter()
+            .collect()
+    };
+    let off = map(false);
     assert_eq!(
-        env.get(ENV_DISABLE_EVERYTHING).map(String::as_str),
+        off.get(ENV_DISABLE_EVERYTHING).map(String::as_str),
         Some("1"),
         "关闭 Everything → 1"
     );
-
-    inject_filesearch_env(&mut files, "zh_cn", true);
     assert_eq!(
-        files
-            .manifest
-            .entry
-            .env
-            .get(ENV_DISABLE_EVERYTHING)
-            .map(String::as_str),
+        off.get("DD_EXT_CFG_INDEX_SCOPE").map(String::as_str),
+        Some("home")
+    );
+    assert!(!off.contains_key("DD_EXT_CFG_BAD-KEY"), "非法键跳过");
+    assert!(!off.contains_key("DDRUN_LANG"), "语言不再经 env 注入");
+    assert!(
+        !off.values().any(|v| v == "a"),
+        "表外扩展（com.ddrun.apps）配置不得混入"
+    );
+    let on = map(true);
+    assert_eq!(
+        on.get(ENV_DISABLE_EVERYTHING).map(String::as_str),
         Some("0"),
         "开启 Everything → 0"
-    );
-
-    let mut other = loaded_ext("com.ddrun.apps", "a");
-    inject_filesearch_env(&mut other, "zh_cn", false);
-    assert!(
-        !other
-            .manifest
-            .entry
-            .env
-            .contains_key(ENV_DISABLE_EVERYTHING),
-        "不得误伤其他扩展"
     );
 }
 
@@ -390,13 +403,18 @@ fn apply_owned_names_localizes_only_owned_extensions() {
         exts[0].manifest.name, "Ext com.ddrun.calc",
         "内置名应被自述 display_name 覆盖"
     );
-    // 随包 sidecar：宿主文案键（中文模式）
-    assert_eq!(exts[1].manifest.name, "文件搜索");
+    // 文件搜索：Windows 已晋升内置（取规格 display_name，语言由 dd_ext::i18n 决定）；
+    // 非 Windows 仍是历史随包 sidecar 路径（宿主文案键随语言切换）。
+    if let Some(spec) = specs.get("com.ddrun.filesearch") {
+        assert_eq!(exts[1].manifest.name, spec.display_name);
+        assert!(!exts[1].manifest.name.is_empty());
+    } else {
+        assert_eq!(exts[1].manifest.name, "文件搜索");
+        apply_owned_names(&mut exts, &specs, Lang::EnUs);
+        assert_eq!(exts[1].manifest.name, "File Search");
+    }
     // 第三方：清单名原样
     assert_eq!(exts[2].manifest.name, "Ext com.example.thirdparty");
-    // 英文模式（sidecar 名随语言切换）
-    apply_owned_names(&mut exts, &specs, Lang::EnUs);
-    assert_eq!(exts[1].manifest.name, "File Search");
 }
 
 /// 宿主自有 sidecar 的本地化名映射只覆盖随包扩展。

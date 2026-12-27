@@ -377,7 +377,7 @@ impl PaletteApp {
         mix(s.density as u64);
         mix(s.material_opacity as u64);
         mix(s.background_image_opacity as u64);
-        mix(s.background_image_path.is_some() as u64);
+        mix(s.active_background_image_path().is_some() as u64);
         mix(self.window.backdrop_active as u64);
         mix(match s.panel_size {
             Some((w, h)) => ((w as u64) << 32) | h as u64,
@@ -432,6 +432,9 @@ impl PaletteApp {
         panel_open: Arc<AtomicBool>,
         fast: Arc<FastCtx>,
     ) -> Self {
+        // 文件搜索（内置 in-process）的后台通知出口：图标补齐 / 索引状态机变化
+        // 经宿主有界队列送达 `poll_notifications`（幂等）。
+        crate::ext_inprocess::install_filesearch_notifier();
         // FollowSystem 在此一次性解析为具体语言（每帧取用零探测开销）。
         let lang_effective = Self::resolve_lang(&settings);
         // R-07：剪贴板常驻工作线程（随 app 生命周期；创建失败降级见模块文档）

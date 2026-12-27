@@ -101,9 +101,11 @@ impl AggregateEvent {
 ///
 /// `engines_json` = `Settings::search_engines_env()`：spawn `dd-ext-websearch`
 /// 前注入其进程环境（可配置搜索引擎，2026-09-05）。`ext_settings` 同法注入
-/// （`DD_EXT_CFG_*`，含索引范围）。**Meta 是扫描原样**（发送于注入之前），
-/// Full / 复热 `exts` 已含注入；宿主在 `apply_aggregate_meta` /
-/// `apply_aggregate_full` 赋值 `pool.exts` 后补 `inject_filesearch_index_on_pool()`。
+/// （`DD_EXT_CFG_*`，含索引范围）；文件搜索已并入内置 in-process（2026-12-25）：
+/// 其运行期配置改走扩展侧内存覆盖表（`apply_filesearch_host_config`），不再落
+/// `entry.env`。**Meta 是扫描原样**（发送于注入之前），宿主在
+/// `apply_aggregate_meta` / `apply_aggregate_full` 赋值 `pool.exts` 后补
+/// `inject_filesearch_index_on_pool()`。
 /// 自定义直达命令（N1）自 C2 起由 UI 侧在每次列表重建时追加
 /// （`rebuild_root_from_arrived`），不再经聚合线程。
 pub fn spawn_aggregation(
@@ -182,10 +184,28 @@ pub fn spawn_aggregation(
                 .entry
                 .env
                 .insert("DDRUN_LANG".to_string(), lang_str.clone());
-            // 文件搜索后端开关（2026-12-07）：与语言同属进程启动期环境；
-            // filesearch 之外的扩展在函数内直接跳过。
-            aggregator::inject_filesearch_env(ext, &lang_str, file_search_use_everything);
         }
+        // 文件搜索已内置 in-process（2026-12-25）：运行期配置（Everything 开关 +
+        // 索引范围/排除等 `DD_EXT_CFG_*`）走内存覆盖表，不再经 `entry.env` 注入
+        // sidecar 进程；配置变化时扩展侧自动重置索引状态机并预热（幂等）。
+        // 通知出口（后台索引/图标状态）在聚合启动前装好，队列由轮询方排空。
+        // 扩展被用户停用时不下发、不预热（停用期间不应后台扫描建索引；重新启用
+        // 后的聚合会按最新配置下发并预热）。单测构建跳过真实预热（与
+        // `aggregator::apply_filesearch_host_config` 的 test 守卫一致）。
+        #[cfg(windows)]
+        {
+            crate::ext_inprocess::install_filesearch_notifier();
+            let filesearch_enabled = !disabled
+                .iter()
+                .any(|id| id == crate::app::FILE_SEARCH_EXT_ID);
+            if filesearch_enabled {
+                aggregator::apply_filesearch_host_config(&ext_settings, file_search_use_everything);
+                #[cfg(not(test))]
+                dd_ext::builtins::filesearch::warm_start();
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = file_search_use_everything;
         // ② Ext×N：完成序逐个回传（快扩展先到先渲染——C2 的核心）。
         aggregator::collect_top_level_streaming(
             &active,

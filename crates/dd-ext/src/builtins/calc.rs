@@ -48,7 +48,7 @@ pub fn spec() -> ExtensionSpec {
 fn top_level_commands() -> Vec<CommandItem> {
     vec![CommandItem {
         id: "calc.eval".to_string(),
-        title: "Calculator".to_string(),
+        title: tr("计算器", "Calculator").to_string(),
         subtitle: Some(
             tr(
                 "在搜索框输入表达式后选择「= …」结果项，如 2+2*3",

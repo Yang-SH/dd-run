@@ -1,7 +1,7 @@
 # 机器腿验收 · 第 1 步：隔离实例 + 真数据快照（2026-12-09）
 #
 # 用途：P1-7/P1-14（窗口切换器提权腿）、P1-11（无拦截机器热键）、P1-12/P1-17
-# （多屏 / DPI / RDP）共用同一个起手式——把宿主与 sidecar 复制到验收目录、
+# （多屏 / DPI / RDP）共用同一个起手式——把宿主复制到验收目录、
 # 建隔离 APPDATA，并把真实用户数据先做哈希快照，收尾用 win-teardown.ps1 复核。
 #
 # 清单 §1.2 的约束逐条落在这里：
@@ -20,7 +20,7 @@
 # 产物：
 #   real-data-before/hashes.json   真实 config/usage/history/trust 的 SHA256
 #   session.json                   本次验收的机器 / 二进制 / 路径 / 显示器清单
-#   app/                           宿主与 sidecar 副本（从 -BinDir 复制）
+#   app/                           宿主副本（从 -BinDir 复制；文件搜索已内置，无 sidecar）
 #   appdata/dd-run/                隔离的用户数据（首次启动后由宿主创建）
 
 [CmdletBinding()]
@@ -163,13 +163,8 @@ if (-not (Test-Path -LiteralPath $hostExe)) {
         throw "找不到 $hostExe（也没有 dd-run-*.exe）：先跑 `cargo build --release`（或传 -BinDir 指向已有产物目录）"
     }
 }
-# sidecar 位置有两种口径：构建目录在 bin 根，安装目录在 `extensions.d\`
-# （见 tools/package.sh 的随包归集）。两处都找，验收目录里统一放 app\ 根。
-$sidecarDirs = @($BinDir, (Join-Path $BinDir 'extensions.d')) | Where-Object { Test-Path -LiteralPath $_ }
-$sidecars = @(foreach ($d in $sidecarDirs) { Get-ChildItem -LiteralPath $d -Filter 'dd-ext-*.exe' -File })
-if ($sidecars.Count -eq 0) {
-    throw "$BinDir 下（含 extensions.d\）没有 dd-ext-*.exe：sidecar 至少需要 dd-ext-search.exe"
-}
+# 2026-12-25：文件搜索并入内置 in-process，不再要求验收目录存在 dd-ext-*.exe
+# sidecar（随包 extensions.d/ 已退役；第三方扩展仍可由用户自行放置）。
 
 $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
 $dir = Join-Path $Root "$Leg-$stamp"
@@ -187,7 +182,7 @@ if ($Start) {
     }
 }
 Write-Step "验收目录：$dir"
-Write-Step "二进制：$BinDir（宿主 $(Split-Path -Leaf $hostExe) + sidecar $($sidecars.Count) 个）"
+Write-Step "二进制：$BinDir（宿主 $(Split-Path -Leaf $hostExe)，文件搜索为内置扩展）"
 
 $realBefore = Get-RealDataHashes
 $monitors = Get-MonitorSnapshot
@@ -197,7 +192,7 @@ if ($DryRun) {
     Write-Host '[preflight] -DryRun：不落盘。将要写入：'
     Write-Host "  $dir\real-data-before\hashes.json"
     Write-Host "  $dir\session.json"
-    Write-Host "  $dir\app\（宿主 + $($sidecars.Count) 个 sidecar 副本）"
+    Write-Host "  $dir\app\（宿主副本）"
     Write-Host "  $dir\appdata\ / $dir\localappdata\"
     return
 }
@@ -213,9 +208,6 @@ $realBefore | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $dir
 # 宿主在验收目录里统一叫 dd-run.exe（`-Start` 与剧本都按这个名字拉起），
 # 源文件是 versioned（dd-run-0.4.0.exe）时也不改名地留在 app\ 里会拉不起来。
 Copy-Item -LiteralPath $hostExe -Destination (Join-Path $dir 'app\dd-run.exe') -Force
-foreach ($sidecar in $sidecars) {
-    Copy-Item -LiteralPath $sidecar.FullName -Destination (Join-Path $dir 'app') -Force
-}
 
 $binHashes = foreach ($exe in Get-ChildItem -LiteralPath (Join-Path $dir 'app') -Filter *.exe -File) {
     [ordered]@{ file = $exe.Name; size = $exe.Length; sha256 = Get-Sha256 $exe.FullName }

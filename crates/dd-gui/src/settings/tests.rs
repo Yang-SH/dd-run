@@ -1087,6 +1087,25 @@ fn t9_background_image_defaults_clamp_and_roundtrip() {
     assert_eq!(roundtrip.background_image_tint_intensity, 10);
 }
 
+/// 2026-12-25：背景图功能关闭——历史配置里已保存的路径不再生效（材质链路不被顶掉）。
+#[test]
+fn background_image_disabled_ignores_saved_path() {
+    let with_bg = Settings {
+        background_image_path: Some("D:/wall.jpg".into()),
+        ..Settings::default()
+    };
+    if BACKGROUND_IMAGE_ENABLED {
+        assert_eq!(with_bg.active_background_image_path(), Some("D:/wall.jpg"));
+    } else {
+        assert_eq!(
+            with_bg.active_background_image_path(),
+            None,
+            "功能关闭时必须忽略已保存的背景图路径"
+        );
+    }
+    assert_eq!(Settings::default().active_background_image_path(), None);
+}
+
 // ── C4（dd-run-改进分析.md §4.8）：schema_version + 未知字段保真 ─────────
 
 /// 验收①：写入未知字段 → 读→写一轮后文件仍含该字段（对象/数字/布尔类型保真）。

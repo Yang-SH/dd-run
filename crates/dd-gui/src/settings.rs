@@ -138,7 +138,7 @@ pub struct Settings {
     #[serde(deserialize_with = "persist::de_bool_false")]
     pub search_steam_games: bool,
     /// 启动面板内联搜索文件（2026-12-03 新增）：根页输入非空查询时，停止输入
-    /// 约 250ms 后在命令结果之后追加「文件」分组（最多 5 条 + 查看更多）。
+    /// 约 250ms 后在命令结果之后追加「文件」分组（最多 10 条 + 查看更多）。
     /// 默认开；扩展禁用或未信任时静默省略（Everything 不可用但内置索引可用时
     /// 仍显示，首次建索引期见 `docs/search-file.md` §1）。
     #[serde(deserialize_with = "persist::de_bool_true")]
@@ -374,6 +374,23 @@ impl Default for Settings {
             ext_settings: BTreeMap::new(),
             unknown: UnknownFields::default(),
             read_only: false,
+        }
+    }
+}
+
+/// 背景图功能总开关（2026-12-25）：`false` = 关闭背景图设置——设置页隐藏
+/// 「背景图」卡，运行期忽略已保存的 `background_image_path`（材质链路按
+/// `backdrop` 正常生效）。历史配置里的背景图字段仍原样解析/保存，改回
+/// `true` 即恢复。
+pub const BACKGROUND_IMAGE_ENABLED: bool = false;
+
+impl Settings {
+    /// 当前生效的背景图路径：功能关闭时恒为 `None`（忽略历史配置已保存的路径）。
+    pub fn active_background_image_path(&self) -> Option<&str> {
+        if BACKGROUND_IMAGE_ENABLED {
+            self.background_image_path.as_deref()
+        } else {
+            None
         }
     }
 }

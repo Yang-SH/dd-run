@@ -860,10 +860,13 @@ fn draw_settings_content(
         .show(&mut content_ui, |ui| {
             match app.draft.settings_category {
                 SettingsCategory::Appearance => {
-                    // 方案 v3.2 §6.2：主题外观 → 窗口材质 → 背景图卡 → 窗口圆角与边框 → 列表密度 → 恢复默认外观（置底）。
+                    // 方案 v3.2 §6.2：主题外观 → 窗口材质 → 背景图卡（总开关关闭时隐藏）→ 窗口圆角与边框 → 列表密度 → 恢复默认外观（置底）。
                     appearance::draw_appearance_card(app, ui, p);
                     appearance::draw_material_card(app, ui, p, ctx);
-                    appearance::draw_background_image_card(app, ui, p, ctx);
+                    // 2026-12-25：背景图设置关闭期间隐藏「背景图」卡（总开关见 settings.rs）。
+                    if crate::settings::BACKGROUND_IMAGE_ENABLED {
+                        appearance::draw_background_image_card(app, ui, p, ctx);
+                    }
                     appearance::draw_shape_card(app, ui, p, ctx);
                     appearance::draw_density_card(app, ui, p);
                     ui.add_space(theme::SETTINGS_CARD_GAP); // S-10：卡片间距 12

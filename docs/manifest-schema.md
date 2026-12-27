@@ -151,16 +151,16 @@
 
 ## 10. 内置扩展如何注册
 
-> **本节已随实现演进更新至 2026-11-29（M7 → M9 → 内置停用）**。MVP 设想「内置扩展也走清单扫描」已被现行实现取代；**M9 之后「编译期内嵌 + 子进程 spawn」也不再适用**。以下为当前口径。
+> **本节已随实现演进更新至 2026-12-25（M7 → M9 → 内置停用 → 文件搜索并入内置）**。MVP 设想「内置扩展也走清单扫描」已被现行实现取代；**M9 之后「编译期内嵌 + 子进程 spawn」也不再适用**。以下为当前口径。
 
-**当前启用 5 个内置扩展（Apps / Calc / WebSearch / Shell / Windows）不通过清单文件注册**：
+**当前启用 6 个内置扩展（Apps / Calc / WebSearch / Shell / Windows / File Search；Windows 与 File Search 仅 Windows 注册）不通过清单文件注册**：
 
-- 注册事实源 = `dd-host` 的 `builtin::BUILTINS` 硬编码表（id / 名称 / frozen / capabilities，与各扩展 `initialize` 自述对齐）；GUI 侧据此产出内置注册项，并靠 `merge_builtins` 并入聚合结果——**内置 id 最优先**，用户/sidecar 清单不能覆盖或顶替同名内置扩展。
-- **运行形态 = 宿主进程内（in-process）**：内置扩展**不再各自 `spawn` 子进程**，而是由宿主进程内经 `dd_ext::serve_line` 直调。
-- ⚠️ **`dd-gui::embedded` 模块现状（M9 B4 起）**：`build.rs` 的 `EMBED_EXES` 已清空为 `&[]`，`EMBEDDED` 恒为空表、`materialize()` 恒返回 `None`，宿主回退「exe 同目录发现」/ sidecar 路径。该模块保留为**将来内嵌 sidecar**（如 `dd-ext-search`）的扩展点；**不再有 5 个内置 exe 被内嵌或物化**，`%APPDATA%/dd-run/cache/embedded/` 亦不再被填充。
-- ⚠️ **ADR-1 的适用边界**：进程隔离现在只覆盖**第三方扩展与 sidecar**（如 file-search）——内置扩展走 in-process，不 spawn、不共用子进程生命周期实现。详见 [`implementation.md`](./implementation.md) 的 ADR-1 修订表述与 [`m9-inprocess-builtins.md`](./archive/m9-inprocess-builtins.md)。
+- 注册事实源 = `dd-host` 的 `builtin::BUILTINS` 硬编码表（id / 名称 / frozen / capabilities，与各扩展 `initialize` 自述对齐；`com.ddrun.filesearch` 在 `#[cfg(windows)]` 表项中）；GUI 侧据此产出内置注册项，并靠 `merge_builtins` 并入聚合结果——**内置 id 最优先**，用户/sidecar 清单不能覆盖或顶替同名内置扩展。
+- **运行形态 = 宿主进程内（in-process）**：内置扩展**不再各自 `spawn` 子进程**，而是由宿主进程内经 `dd_ext::serve_line` 直调。文件搜索（`com.ddrun.filesearch`）于 2026-12-25 由随包 sidecar 迁入 `dd_ext::builtins::filesearch`：运行期配置（Everything 开关、索引范围/排除等）经宿主内存覆盖表下发（`DDRUN_DISABLE_EVERYTHING` / `DD_EXT_CFG_*` 进程环境变量保留作独立运行与 `dd-run-cli --conformance` 的兜底），图标/索引状态变化经宿主有界通知队列送达；`get_items` 维持 2000ms 超时口径。
+- ⚠️ **`dd-gui::embedded` 模块现状（M9 B4 起）**：`build.rs` 的 `EMBED_EXES` 已清空为 `&[]`，`EMBEDDED` 恒为空表、`materialize()` 恒返回 `None`。该模块保留为将来内嵌静态资源的扩展点；**不再有内置 exe 被内嵌或物化**，`%APPDATA%/dd-run/cache/embedded/` 亦不再被填充。
+- ⚠️ **ADR-1 的适用边界**：进程隔离现在只覆盖**第三方扩展**——内置扩展（含文件搜索）走 in-process，不 spawn、不共用子进程生命周期实现。详见 [`implementation.md`](./implementation.md) 的 ADR-1 修订表述与 [`archive/m9-inprocess-builtins.md`](./archive/m9-inprocess-builtins.md)。
 
-**file-search（`com.ddrun.filesearch`）** 是目前唯一的清单注册型官方扩展（同目录另有 `com.example.sample.json`，属开发示例、不随包分发）：清单源码在 `examples/extensions.d/com.ddrun.filesearch.json`，由 `tools/package.sh` 归集进 `dist/extensions.d/` 作为 sidecar 随包分发（位置与优先级见 §2 便携 sidecar）；开发期可将该清单拷入用户扩展目录，并把 `entry.command` 指向本地构建产物进行调试。
+**随包 sidecar 已退役（2026-12-25）**：`com.ddrun.filesearch` 原先是唯一的清单注册型官方扩展（曾以仓库示例清单 `examples/extensions.d/` 下对应 JSON 随 `dist/extensions.d/` 分发）；并入内置后清单示例与随包归集均已删除。老版本残留的 `extensions.d/com.ddrun.filesearch.json` 会在扫描层被静默忽略（不产生错误跳过/设置页警告行），内建注册表提供同 id 内置项。`examples/extensions.d/` 仍可放第三方/示例清单供开发调试。
 
 **加载优先级**（同 `id` 去重、先者优先）：内置（`merge_builtins`）＞ 用户数据目录 ＞ 便携 sidecar。
 
@@ -174,7 +174,7 @@
 
 随包分发物可携带**发行方 detached 签名**（O14/F12 立项与完整选型见 [`extension-signing-plan.md`](./archive/extension-signing-plan.md)；实现 `dd-host/src/signing.rs`）。本节登记宿主的 `.sig` 发现与校验规则——**清单 schema 与字节零改动**，本节为扫描层分发契约（不触碰协议 §13 的 NDJSON 方法面，无需 MINOR 递增）：
 
-- **发现**：宿主扫描清单时探测同目录同名 `.sig`（`com.ddrun.filesearch.json` → `com.ddrun.filesearch.json.sig`）；无 `.sig` → 走 §7 既有校验与信任判定（S-05 同意流），行为零变化；
+- **发现**：宿主扫描清单时探测同目录同名 `.sig`（`<id>.json` → `<id>.json.sig`；历史示例 `com.ddrun.filesearch.json` 的随包签名分发已随 sidecar 退役，机制仍适用于第三方分发物）；无 `.sig` → 走 §7 既有校验与信任判定（S-05 同意流），行为零变化；
 - **格式**（3 行文本）：`untrusted comment:` 行 + 88 字符 base64 Ed25519 签名（86 数据字符 + 2 个 `=` 填充）+ `trusted comment: manifest=<清单 SHA256 hex> exe=<exe SHA256 hex>`（捆绑锚）；
 - **校验**：发行方公钥编译期内置（宿主即信任根）；清单与 exe 双哈希先与 trusted comment 逐字节比对，再对域分隔捆绑消息（`dd-run-ext-sig-v1`）做 `verify_strict` 验签；
 - **三态**（判定链先于台账/钉扎，见 trust 模块文档）：Valid → 免同意 `AutoTrusted`（**用户 Deny 仍优先**）；Invalid（解析/验签/双哈希任一失败）→ fail-closed `Pending` + `sig_invalid` 告警位（设置页告警行）；Absent → 既有判定；

@@ -21,6 +21,8 @@
 
 use std::path::Path;
 
+#[cfg(windows)]
+use dd_protocol::methods::METHOD_HOST_SHOW_STATUS;
 use dd_protocol::methods::{METHOD_HOST_OPEN_URL, METHOD_HOST_SET_CLIPBOARD};
 
 use crate::manifest::{from_builtin, LoadedExtension};
@@ -56,57 +58,85 @@ impl BuiltinSpec {
     }
 }
 
-/// 当前启用的内置扩展（Apps / Calc / WebSearch / Shell / Windows）。
-/// Bookmarks / System 的代码保留，但 ID 为产品保留停用项，不接受磁盘清单重新启用。
-pub const BUILTINS: &[BuiltinSpec] = &[
-    BuiltinSpec {
-        exe: "dd-ext-apps",
-        id: "com.ddrun.apps",
-        name: "Apps",
-        // 应用列表随安装/卸载变化 → fresh
-        frozen: false,
-        has_fallback: false,
-        capabilities: &[],
-    },
-    BuiltinSpec {
-        exe: "dd-ext-calc",
-        id: "com.ddrun.calc",
-        name: "Calculator",
-        // 自述：顶层固定可缓存；但含兜底能力 → host_frozen=false（§6.3 fresh）
-        frozen: true,
-        has_fallback: true,
-        capabilities: &[METHOD_HOST_SET_CLIPBOARD],
-    },
-    BuiltinSpec {
-        exe: "dd-ext-websearch",
-        id: "com.ddrun.websearch",
-        name: "Web Search",
-        // 含兜底能力 → host_frozen=false（§6.3 fresh）
-        frozen: true,
-        has_fallback: true,
-        capabilities: &[METHOD_HOST_OPEN_URL],
-    },
-    BuiltinSpec {
-        exe: "dd-ext-shell",
-        id: "com.ddrun.shell",
-        name: "Shell",
-        // 含兜底能力 → host_frozen=false（§6.3 fresh）
-        frozen: true,
-        has_fallback: true,
-        capabilities: &[],
-    },
-    BuiltinSpec {
-        exe: "dd-ext-windows",
-        id: "com.ddrun.windows",
-        name: "Windows",
-        // 窗口列表随时变 → fresh（不落磁盘桩；N16 仅 in-process，无独立 bin
-        // 薄壳，exe 字段为名义名——注册元数据与 dd-ext builtins::windows::spec()
-        // 对齐防漂移，bookmarks 同款）
-        frozen: false,
-        has_fallback: false,
-        capabilities: &[],
-    },
-];
+/// 当前启用的内置扩展（Apps / Calc / WebSearch / Shell / Windows；Windows 平台
+/// 另含 File Search）。Bookmarks / System 的代码保留，但 ID 为产品保留停用项，
+/// 不接受磁盘清单重新启用。
+///
+/// 文件搜索（`com.ddrun.filesearch`）自 2026-12-25 起由随包 sidecar 晋升为内置
+/// in-process（仅 Windows 注册；非 Windows 产品保持文件搜索缺席，与
+/// `dd_ext::builtins::builtin_specs()` 的 `cfg(windows)` 门控一致）。
+macro_rules! builtins_table {
+    ($($extra:tt)*) => {
+        &[
+            BuiltinSpec {
+                exe: "dd-ext-apps",
+                id: "com.ddrun.apps",
+                name: "Apps",
+                // 应用列表随安装/卸载变化 → fresh
+                frozen: false,
+                has_fallback: false,
+                capabilities: &[],
+            },
+            BuiltinSpec {
+                exe: "dd-ext-calc",
+                id: "com.ddrun.calc",
+                name: "Calculator",
+                // 自述：顶层固定可缓存；但含兜底能力 → host_frozen=false（§6.3 fresh）
+                frozen: true,
+                has_fallback: true,
+                capabilities: &[METHOD_HOST_SET_CLIPBOARD],
+            },
+            BuiltinSpec {
+                exe: "dd-ext-websearch",
+                id: "com.ddrun.websearch",
+                name: "Web Search",
+                // 含兜底能力 → host_frozen=false（§6.3 fresh）
+                frozen: true,
+                has_fallback: true,
+                capabilities: &[METHOD_HOST_OPEN_URL],
+            },
+            BuiltinSpec {
+                exe: "dd-ext-shell",
+                id: "com.ddrun.shell",
+                name: "Shell",
+                // 含兜底能力 → host_frozen=false（§6.3 fresh）
+                frozen: true,
+                has_fallback: true,
+                capabilities: &[],
+            },
+            BuiltinSpec {
+                exe: "dd-ext-windows",
+                id: "com.ddrun.windows",
+                name: "Windows",
+                // 窗口列表随时变 → fresh（不落磁盘桩；N16 仅 in-process，无独立 bin
+                // 薄壳，exe 字段为名义名——注册元数据与 dd-ext builtins::windows::spec()
+                // 对齐防漂移，bookmarks 同款）
+                frozen: false,
+                has_fallback: false,
+                capabilities: &[],
+            },
+            $($extra)*
+        ]
+    };
+}
+
+#[cfg(windows)]
+pub const BUILTINS: &[BuiltinSpec] = builtins_table![BuiltinSpec {
+    exe: "dd-ext-filesearch",
+    id: "com.ddrun.filesearch",
+    name: "File Search",
+    // 结果随查询变化 → fresh；含兜底能力 → host_frozen=false（§6.3 fresh）
+    frozen: false,
+    has_fallback: true,
+    capabilities: &[
+        METHOD_HOST_OPEN_URL,
+        METHOD_HOST_SHOW_STATUS,
+        METHOD_HOST_SET_CLIPBOARD,
+    ],
+},];
+
+#[cfg(not(windows))]
+pub const BUILTINS: &[BuiltinSpec] = builtins_table![];
 
 /// 产品已停用、但源码保留的内置扩展 ID；磁盘清单不得重新启用。
 pub fn is_disabled_builtin(id: &str) -> bool {

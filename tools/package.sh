@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # 产出**单文件** dd-run.exe（宿主二进制，内置扩展 in-process）。
 #
-# 原理（M9 起）：
-# - 已启用内置扩展（apps/calc/websearch/shell/windows）**进程内化**——宿主直接调
-#   `dd_ext::serve_line`，不 spawn 子进程、不内嵌 exe（见 docs/m9-inprocess-builtins.md）。
-#   单文件 = 仅宿主 dd-run.exe 一个二进制；体积较 M8/内嵌期大幅下降。
-# - 文件搜索 sidecar（dd-ext-search.exe）**保持子进程**（ADR-1 对其仍生效），
-#   随绿色包 dist/extensions.d/ 携带，不内嵌。
+# 原理（M9 起，2026-12-25 更新）：
+# - 已启用内置扩展（apps/calc/websearch/shell/windows；Windows 另含文件搜索
+#   filesearch）**进程内化**——宿主直接调 `dd_ext::serve_line`，不 spawn 子进程、
+#   不内嵌 exe（见 docs/archive/m9-inprocess-builtins.md）。
+#   单文件 = 仅宿主 dd-run.exe 一个二进制，随包不再携带 `extensions.d/` sidecar；
+#   第三方扩展仍可由用户放入数据目录或 exe 同目录的 `extensions.d/` 按子进程运行。
+#   文件搜索 2026-12-25 由随包 sidecar 并入内置 in-process，无需单独 sidecar 产物。
 #
 # 用法：bash tools/package.sh
 set -euo pipefail
@@ -33,51 +34,11 @@ fi
 
 cd "$(dirname "$0")/.."   # 仓库根
 
-SIGN_KEY_FILE=""
-SIGN_KEY_TEMP=""
-
-cleanup_signing_key() {
-  if [ -n "${SIGN_KEY_TEMP:-}" ] && [ -f "$SIGN_KEY_TEMP" ]; then
-    rm -f -- "$SIGN_KEY_TEMP"
-  fi
-}
-trap cleanup_signing_key EXIT
-
 clean_package_output() {
   if [ -e dist ]; then
     rm -rf -- dist
   fi
   mkdir -p dist
-}
-
-prepare_signing_key() {
-  local raw="${DDRUN_SIGN_KEY:-}"
-  if [ -z "$raw" ]; then
-    if [ "${DDRUN_PACKAGE_REQUIRE_SIGNATURE:-0}" = "1" ]; then
-      echo "错误：正式发布缺少签名密钥（DDRUN_SIGN_KEY）" >&2
-      return 1
-    fi
-    SIGN_KEY_FILE=""
-    return 0
-  fi
-  if [ -f "$raw" ]; then
-    SIGN_KEY_FILE="$raw"
-    return 0
-  fi
-  case "$raw" in
-    *[!0-9a-fA-F]*)
-      echo "错误：DDRUN_SIGN_KEY 必须是种子文件路径或 64 字符 hex" >&2
-      return 1
-      ;;
-  esac
-  if [ "${#raw}" -ne 64 ]; then
-    echo "错误：DDRUN_SIGN_KEY hex 内容必须为 64 字符" >&2
-    return 1
-  fi
-  SIGN_KEY_TEMP="$(mktemp)"
-  printf '%s' "$raw" > "$SIGN_KEY_TEMP"
-  chmod 600 "$SIGN_KEY_TEMP" 2>/dev/null || true
-  SIGN_KEY_FILE="$SIGN_KEY_TEMP"
 }
 
 clean_package_output
@@ -86,7 +47,8 @@ clean_package_output
 # O6 批次四（2026-10-11）：非 Windows 分支——Linux/macOS 免安装单二进制包。
 # 形态与运行时依赖清单见 docs/optimization-plan.md §2.6.3。要点：
 # - 单二进制 dd-run（内置扩展 in-process）+ README-dist.txt 打 tar.gz；
-#   filesearch sidecar 为 Windows 专属不随包（聚合层优雅降级）→ 无签名面。
+#   文件搜索为 Windows 专属内置（`#[cfg(windows)]` 注册），非 Windows 内置表
+#   不含它（聚合层优雅降级）→ 无 sidecar、无签名面。
 # - 显式 --target 宿主三元组（§5.7 去 pin 后与宿主默认一致，保留为显式声明；
 #   与 CI 门禁 CARGO_BUILD_TARGET 同语义。历史：config.toml 曾硬编码
 #   windows-gnu，O6 首批 E0463 的既有修复口径）。
@@ -142,13 +104,14 @@ dd-run ${VER} (${TAG}) — portable single-file build
   （config.json 设置 / usage.json 使用频次 / extensions.d/ 扩展 / cache/ 缓存 / logs/ 运行日志与 panic 取证）
 
 说明：
-  - 5 个已启用内置扩展（apps/calc/websearch/shell/windows；windows 仅 Windows）in-process 内置于宿主进程，单文件即全部
+  - 6 个已启用内置扩展（apps/calc/websearch/shell/windows/filesearch；windows 与
+    文件搜索 filesearch 仅 Windows）in-process 内置于宿主进程，单文件即全部
   - 书签与系统扩展代码保留但已停用，不注册、不加载；第三方扩展放数据目录 extensions.d/ 即被发现。
   - 字体：界面文字使用系统字体（不内嵌）。中文显示需系统装有 CJK 字体
     （Debian/Ubuntu：fonts-noto-cjk；macOS 系统自带苹方）；缺失时拉丁
     文字可读、中文显示为方块。
-  - 文件搜索扩展（Everything sidecar）为 Windows 专属，不随本包分发；
-    面板内该类别自动缺席，其余功能不受影响。
+  - 文件搜索扩展已内置（Windows 专属），非 Windows 平台该类别自动缺席，
+    其余功能不受影响。
   - Linux 下 Wayland 会话不支持全局热键（应用内降级为无热键并提示），
     X11 会话功能完整。
 EOF
@@ -164,7 +127,7 @@ EOF
   exit 0
 fi
 
-prepare_signing_key
+echo "==> 随包 sidecar 已退役（文件搜索并入内置 in-process），本次打包无扩展签名步骤"
 
 # 0) 链接前提（2026-12-10 记档）：`rust-mingw` 组件的 self-contained 目录只有
 #    as / dlltool / ld / gcc 驱动，没有 crt2.o、crtbegin.o 与 cc1 —— 只靠它会在
@@ -204,10 +167,10 @@ TARGET="x86_64-pc-windows-gnu"
 REL="target/${TARGET}/release"
 EMBED="crates/dd-gui/assets/embed"
 
-# 2) 构建 dd-ext 与 dd-ext-search（release）——dd-ext 产出内置 bin（dev/调试 + 第三方兼容，不内嵌）；
-#    dd-ext-search 产出文件搜索 sidecar dd-ext-search.exe（下一步复制到 dist/extensions.d/）。
-echo "==> [1/4] 构建 dd-ext 与 dd-ext-search（release）"
-cargo ${TOOLCHAIN} build --release --target "$TARGET" -p dd-ext -p dd-ext-search
+# 2) 构建 dd-ext（release）——产出内置 bin（dev/调试 + 第三方兼容，不内嵌）；
+#    文件搜索已并入内置 in-process（2026-12-25），不再构建/归集独立 sidecar。
+echo "==> [1/4] 构建 dd-ext（release）"
+cargo ${TOOLCHAIN} build --release --target "$TARGET" -p dd-ext
 
 # 3) 清理 assets/embed/ 中残留的内置 exe（M9 起不再内嵌；确保 build.rs 恒生成空表）。
 echo "==> [2/4] 清理内嵌目录（M9 起不再内嵌内置）"
@@ -226,28 +189,9 @@ mkdir -p dist
 cp "${REL}/dd-run.exe" "$OUT"
 echo "✅ 单文件已生成：$OUT（$(du -h "$OUT" | cut -f1)）"
 
-# 6) 文件搜索 sidecar（ADR-1 仍生效：保持子进程，随绿色包携带，不内嵌）。
-echo "==> 归集文件搜索 sidecar 到 dist/extensions.d"
-mkdir -p dist/extensions.d
-cp "${REL}/dd-ext-search.exe" dist/extensions.d/
-cp examples/extensions.d/com.ddrun.filesearch.json dist/extensions.d/
-
-# 6.5) O14/F12 批次二（可选）：DDRUN_SIGN_KEY 可以是 64 字符 hex 种子内容或
-# 种子文件路径；有钥时签发 .sig 并用内置发行方公钥验签，失败即中止打包。未设置
-# 则跳过，产物不含 .sig，宿主对随包扩展回落信任同意流（R-12 钉扎仍生效）。
-if [ -n "$SIGN_KEY_FILE" ]; then
-  echo "==> 签发并验签随包扩展 .sig（发行方钥，O14/F12 批次二）"
-  cargo ${TOOLCHAIN} build --release --target "$TARGET" -p dd-run-cli
-  "${REL}/dd-run-cli.exe" --sign-ext \
-    --manifest dist/extensions.d/com.ddrun.filesearch.json \
-    --exe dist/extensions.d/dd-ext-search.exe \
-    --key "$SIGN_KEY_FILE"
-  "${REL}/dd-run-cli.exe" --verify-ext-sig \
-    --manifest dist/extensions.d/com.ddrun.filesearch.json \
-    --exe dist/extensions.d/dd-ext-search.exe
-else
-  echo "==> DDRUN_SIGN_KEY 未设置，跳过 .sig 签发（随包扩展回落信任同意流）"
-fi
+# （2026-12-25）原「归集文件搜索 sidecar 到 dist/extensions.d/」与可选 .sig 签发
+# 段已删除：文件搜索并入内置 in-process，产物仅宿主单文件；第三方扩展签名工具
+# （dd-run-cli --sign-ext / --verify-ext-sig）仍保留给外部扩展使用。
 
 # 可选：同时把开发自检 CLI 与示例扩展放到 dist/dev/（非分发必需，便于排查）。
 # 拷贝前先构建——target/release 里可能残留旧产物（2026-10-11 密钥仪式踩坑：
@@ -261,9 +205,8 @@ echo "（可选自检工具已放 $DEV/：dd-run-cli.exe、dd-ext-sample.exe）"
 
 # 7) 便携包 zip（2026-10-17 收口批）：**单一来源** tools/portable_zip.ps1——
 #    与 release.yml 同一脚本，消除「本地只出 exe、zip 靠 CI 补」的成员集合
-#    不一致（此前每次本地重打包都要手工补 zip）。放在签名（§6.5）之后，
-#    故随包 .sig 若已生成会一并入包。pwsh/powershell 均不可用时仅告警跳过，
-#    不使整个打包失败（exe + sidecar 仍已就绪）。
+#    不一致（此前每次本地重打包都要手工补 zip）。2026-12-25 起仅单 exe 成员。
+#    pwsh/powershell 均不可用时仅告警跳过，不使整个打包失败（exe 仍已就绪）。
 ZIP_PS="tools/portable_zip.ps1"
 PS_BIN=""
 for __b in pwsh powershell; do
@@ -282,9 +225,9 @@ fi
 
 if [ -f "dist/dd-run-${VER}-portable.zip" ]; then
   if command -v sha256sum >/dev/null 2>&1; then
-    ( cd dist && sha256sum "dd-run-${VER}.exe" "dd-run-${VER}-portable.zip" extensions.d/* > SHA256SUMS.txt )
+    ( cd dist && sha256sum "dd-run-${VER}.exe" "dd-run-${VER}-portable.zip" > SHA256SUMS.txt )
   else
-    ( cd dist && shasum -a 256 "dd-run-${VER}.exe" "dd-run-${VER}-portable.zip" extensions.d/* > SHA256SUMS.txt )
+    ( cd dist && shasum -a 256 "dd-run-${VER}.exe" "dd-run-${VER}-portable.zip" > SHA256SUMS.txt )
   fi
   echo "==> 已生成 dist/SHA256SUMS.txt"
 fi

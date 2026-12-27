@@ -11,7 +11,7 @@
 //! **阶段**：配置/根目录解析、索引内核、缓存、搜索与状态机均已就绪，并由
 //! 同 crate `main.rs` 的 `available=false` 分支接入。
 
-use dd_ext::index_scope::IndexScope;
+use crate::index_scope::IndexScope;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Write};

@@ -1,4 +1,5 @@
 use super::*;
+use crate::builtins::filesearch::runtime;
 
 // ─── 状态机、生命周期与通知（方案 §5.6）─────────────────────────────
 
@@ -48,33 +49,73 @@ pub(crate) type TestBuildFn = dyn Fn(&Config) -> BuildOutcome + Send + Sync;
 pub(crate) static TEST_BUILD: Mutex<Option<Arc<TestBuildFn>>> = Mutex::new(None);
 
 /// 进程启动预热：后台读取配置、检查 Everything，必要时加载缓存/扫描。
+/// 与配置下发共用 `runtime` 配置串行锁，避免「已建好状态机」的判定与版本
+/// 代号读取之间被一次配置变化插入。
 pub(crate) fn warm_start() {
+    runtime::with_config_lock(warm_start_inner);
+}
+
+fn warm_start_inner() {
     let (lock, _cvar) = &*CELL;
+    let gen;
     {
         let mut cell = lock.lock().unwrap_or_else(|e| e.into_inner());
         if cell.cfg.is_some() || cell.building {
             return;
         }
         cell.building = true;
+        // 代号必须在持有 CELL 锁时读取：配置下发先递增代号再重置 CELL，故此
+        // 处读到的代号若为旧代，随后必有一次 `reset_and_warm_locked` 兜底；
+        // 若读到新代，本线程即按新配置预热。
+        gen = runtime::config_gen();
     }
 
     let spawned = thread::Builder::new()
         .name("dd-index-loader".into())
-        .spawn(run_loader);
+        .spawn(move || {
+            if runtime::config_gen() == gen {
+                load_or_start_gen(config_from_env(), default_cache_path(), true, gen);
+            }
+        });
     if spawned.is_err() {
-        finish_failure(None, "索引加载线程启动失败".into());
+        finish_failure_inner(Some(gen), None, "索引加载线程启动失败".into());
     }
 }
 
-pub(crate) fn run_loader() {
-    load_or_start(config_from_env(), default_cache_path(), true);
+/// 宿主运行期配置变化（代号已递增、配置串行锁已持有）：清空状态机并按新配置
+/// 重新预热。旧代号的后台线程在每次写 CELL 前都会复核代号并自行丢弃结果，
+/// 不会再写回或清掉新代的状态。
+pub(crate) fn reset_and_warm_locked() {
+    let (lock, cvar) = &*CELL;
+    {
+        *lock.lock().unwrap_or_else(|e| e.into_inner()) = Cell::default();
+    }
+    cvar.notify_all();
+    warm_start_inner();
+}
+
+/// 配置代号已落后 → 本线程结果作废（不复写 CELL、不发通知）。
+fn is_stale(gen: u64) -> bool {
+    runtime::config_gen() != gen
 }
 
 /// 加载缓存，未命中则后台扫描；`probe_everything=false` 时跳过探活（单测注入用）。
+#[cfg(test)]
 pub(crate) fn load_or_start(cfg: Config, cache: Option<PathBuf>, probe_everything: bool) {
+    let gen = runtime::config_gen();
+    load_or_start_gen(cfg, cache, probe_everything, gen);
+}
+
+fn load_or_start_gen(cfg: Config, cache: Option<PathBuf>, probe_everything: bool, gen: u64) {
+    if is_stale(gen) {
+        return;
+    }
     {
         let (lock, _) = &*CELL;
         let mut cell = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if is_stale(gen) {
+            return;
+        }
         cell.cfg = Some(cfg.clone());
         cell.cache_path = cache.clone();
     }
@@ -82,6 +123,9 @@ pub(crate) fn load_or_start(cfg: Config, cache: Option<PathBuf>, probe_everythin
     if cfg.disabled {
         let (lock, cvar) = &*CELL;
         let mut cell = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if is_stale(gen) {
+            return;
+        }
         cell.state = State::Disabled;
         cell.building = false;
         cvar.notify_all();
@@ -91,9 +135,12 @@ pub(crate) fn load_or_start(cfg: Config, cache: Option<PathBuf>, probe_everythin
         return;
     }
 
-    if probe_everything && crate::everything_available() {
+    if probe_everything && crate::builtins::filesearch::search::everything_available() {
         let (lock, cvar) = &*CELL;
         let mut cell = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if is_stale(gen) {
+            return;
+        }
         cell.state = State::Deferred;
         cell.building = false;
         cvar.notify_all();
@@ -109,11 +156,17 @@ pub(crate) fn load_or_start(cfg: Config, cache: Option<PathBuf>, probe_everythin
         .as_ref()
         .and_then(|path| load_cache(path, sig, now, cfg.max_entries));
     if let Some(index) = loaded {
+        if is_stale(gen) {
+            return;
+        }
         let expired = cache_expired(index.built_at, now, cfg.refresh_minutes);
         let arc = Arc::new(index);
         {
             let (lock, cvar) = &*CELL;
             let mut cell = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if is_stale(gen) {
+                return;
+            }
             cell.state = State::Ready(Arc::clone(&arc));
             cell.building = expired;
             cell.last_error = None;
@@ -127,7 +180,7 @@ pub(crate) fn load_or_start(cfg: Config, cache: Option<PathBuf>, probe_everythin
         );
         if expired {
             log::info!("[dd-ext-filesearch] 本地索引过期，后台重建");
-            run_build(cfg, cache, Some(arc));
+            run_build_gen(cfg, cache, Some(arc), gen);
         } else {
             // 缓存命中也要通知：边车被回收后重新拉起时，首个 get_items 可能在
             // 加载线程完成前就因 250 ms 等待超时返回 Building；若不通知，页会
@@ -138,27 +191,40 @@ pub(crate) fn load_or_start(cfg: Config, cache: Option<PathBuf>, probe_everythin
         return;
     }
 
+    if is_stale(gen) {
+        return;
+    }
     log::debug!("[dd-ext-filesearch] 本地索引缓存未命中，开始扫描");
     {
         let (lock, cvar) = &*CELL;
         let mut cell = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if is_stale(gen) {
+            return;
+        }
         cell.state = State::Loading;
         cell.building = true;
         cvar.notify_all();
     }
-    run_build(cfg, cache, None);
+    run_build_gen(cfg, cache, None, gen);
 }
 
-pub(crate) fn run_build(cfg: Config, cache_path: Option<PathBuf>, previous: Option<Arc<Index>>) {
+fn run_build_gen(cfg: Config, cache_path: Option<PathBuf>, previous: Option<Arc<Index>>, gen: u64) {
     let started = Instant::now();
     let cancel = make_cancel_probe();
     let result = catch_unwind(AssertUnwindSafe(|| invoke_build(&cfg, &cancel)));
+    // 构建期间宿主改过配置 → 结果属于旧范围/旧开关，直接丢弃（新代号已自行预热）。
+    if is_stale(gen) {
+        return;
+    }
 
     match result {
-        Err(_) => finish_failure(previous, "构建线程 panic".into()),
+        Err(_) => finish_failure_inner(Some(gen), previous, "构建线程 panic".into()),
         Ok(BuildOutcome::Cancelled) => {
             let (lock, cvar) = &*CELL;
             let mut cell = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if is_stale(gen) {
+                return;
+            }
             cell.state = State::Deferred;
             cell.last_error = None;
             cell.last_attempt = None;
@@ -166,18 +232,21 @@ pub(crate) fn run_build(cfg: Config, cache_path: Option<PathBuf>, previous: Opti
             drop(cell);
             log::info!("[dd-ext-filesearch] 本地索引扫描取消（Everything 恢复可用）");
             notify_page();
-            release_building();
+            release_building_for(gen);
         }
         Ok(BuildOutcome::Completed(index)) => {
             let elapsed_ms = started.elapsed().as_millis();
             if index.incomplete {
                 if index.roots_readable == 0 {
-                    finish_failure(previous, "无可用根目录或根不可读".into());
+                    finish_failure_inner(Some(gen), previous, "无可用根目录或根不可读".into());
                     return;
                 }
                 if let Some(old) = previous {
                     let (lock, cvar) = &*CELL;
                     let mut cell = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    if is_stale(gen) {
+                        return;
+                    }
                     cell.state = State::Ready(old);
                     cell.building = false;
                     cell.last_error = Some("索引不完整".into());
@@ -195,6 +264,9 @@ pub(crate) fn run_build(cfg: Config, cache_path: Option<PathBuf>, previous: Opti
                 {
                     let (lock, cvar) = &*CELL;
                     let mut cell = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    if is_stale(gen) {
+                        return;
+                    }
                     cell.state = State::Ready(Arc::clone(&arc));
                     cell.last_error = Some("索引不完整".into());
                     cell.last_attempt = Some(Instant::now());
@@ -204,7 +276,7 @@ pub(crate) fn run_build(cfg: Config, cache_path: Option<PathBuf>, previous: Opti
                     "[dd-ext-filesearch] 本地索引不完整（内存可用、不写缓存） entries={entries} dirs={dirs} unreadable={unreadable} elapsed_ms={elapsed_ms}"
                 );
                 notify_page();
-                release_building();
+                release_building_for(gen);
                 return;
             }
 
@@ -212,6 +284,9 @@ pub(crate) fn run_build(cfg: Config, cache_path: Option<PathBuf>, previous: Opti
                 if let Err(error) = save_cache(path, &index) {
                     log::warn!("[dd-ext-filesearch] 本地索引缓存写入失败：{error}");
                 }
+            }
+            if is_stale(gen) {
+                return;
             }
 
             let entries = index.info.len();
@@ -222,6 +297,9 @@ pub(crate) fn run_build(cfg: Config, cache_path: Option<PathBuf>, previous: Opti
             {
                 let (lock, cvar) = &*CELL;
                 let mut cell = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if is_stale(gen) {
+                    return;
+                }
                 cell.state = State::Ready(Arc::clone(&arc));
                 cell.last_error = None;
                 cell.last_attempt = None;
@@ -234,14 +312,22 @@ pub(crate) fn run_build(cfg: Config, cache_path: Option<PathBuf>, previous: Opti
                 cfg.max_entries
             );
             notify_page();
-            release_building();
+            release_building_for(gen);
         }
     }
 }
 
+#[cfg(test)]
 pub(crate) fn finish_failure(previous: Option<Arc<Index>>, reason: String) {
+    finish_failure_inner(None, previous, reason);
+}
+
+fn finish_failure_inner(gen: Option<u64>, previous: Option<Arc<Index>>, reason: String) {
     let (lock, cvar) = &*CELL;
     let mut cell = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if gen.is_some_and(is_stale) {
+        return;
+    }
     cell.last_error = Some(reason.clone());
     cell.last_attempt = Some(Instant::now());
     let notify = if let Some(old) = previous {
@@ -258,7 +344,10 @@ pub(crate) fn finish_failure(previous: Option<Arc<Index>>, reason: String) {
     if notify {
         notify_page();
     }
-    release_building();
+    match gen {
+        Some(g) => release_building_for(g),
+        None => release_building(),
+    }
 }
 
 /// 通知完成后再清 `building`，保证「看到 building=false」的调用方
@@ -266,6 +355,17 @@ pub(crate) fn finish_failure(previous: Option<Arc<Index>>, reason: String) {
 pub(crate) fn release_building() {
     let (lock, cvar) = &*CELL;
     let mut cell = lock.lock().unwrap_or_else(|e| e.into_inner());
+    cell.building = false;
+    cvar.notify_all();
+}
+
+/// 代号校验版：旧代后台线程不得清掉新代预热刚设的 `building` 标志。
+fn release_building_for(gen: u64) {
+    let (lock, cvar) = &*CELL;
+    let mut cell = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if is_stale(gen) {
+        return;
+    }
     cell.building = false;
     cvar.notify_all();
 }
@@ -353,9 +453,10 @@ pub(crate) fn spawn_build_thread(
     cache: Option<PathBuf>,
     previous: Option<Arc<Index>>,
 ) -> io::Result<thread::JoinHandle<()>> {
+    let gen = runtime::config_gen();
     thread::Builder::new()
         .name("dd-index-build".into())
-        .spawn(move || run_build(cfg, cache, previous))
+        .spawn(move || run_build_gen(cfg, cache, previous, gen))
 }
 
 /// 从 Deferred 转本地：后台线程先尝试缓存，未命中再扫描。
@@ -365,9 +466,10 @@ pub(crate) fn spawn_loader_thread(
 ) -> io::Result<thread::JoinHandle<()>> {
     // 单测不探测本机 Everything，也不读真实环境（避免测试依赖真机状态）。
     let probe_everything = !cfg!(test);
+    let gen = runtime::config_gen();
     thread::Builder::new()
         .name("dd-index-loader".into())
-        .spawn(move || load_or_start(cfg, cache, probe_everything))
+        .spawn(move || load_or_start_gen(cfg, cache, probe_everything, gen))
 }
 
 pub(crate) fn invoke_build(cfg: &Config, cancel: &dyn Fn() -> bool) -> BuildOutcome {
@@ -388,7 +490,7 @@ pub(crate) fn make_cancel_probe() -> impl Fn() -> bool {
         let now_ms = start.elapsed().as_millis() as u64;
         if now_ms.saturating_sub(last_check.load(Ordering::Relaxed)) >= CANCEL_PROBE_INTERVAL_MS {
             last_check.store(now_ms, Ordering::Relaxed);
-            crate::everything_available()
+            crate::builtins::filesearch::search::everything_available()
         } else {
             false
         }
@@ -405,7 +507,7 @@ pub(crate) fn cache_expired(built_at: u64, now: u64, refresh_minutes: u64) -> bo
 }
 
 pub(crate) fn notify_page() {
-    dd_ext::notify_items_changed(Some(PAGE_ID.to_string()));
+    runtime::notify_changed(Some(PAGE_ID.to_string()));
 }
 
 /// 仅在 `available=false` 时调用；内部最多等待 250 ms。
@@ -526,7 +628,7 @@ pub(crate) fn reset_for_test() {
         *cell = Cell::default();
     }
     *TEST_BUILD.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    dd_ext::clear_notifier();
+    runtime::clear_host_notifier();
 }
 
 #[cfg(test)]
