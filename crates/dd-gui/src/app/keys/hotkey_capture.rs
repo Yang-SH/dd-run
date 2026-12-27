@@ -80,6 +80,8 @@ impl PaletteApp {
     /// **Windows 走 LL 键盘钩子**（系统级捕获——egui 应用层收不到 Win 键，
     /// 按下即弹开始菜单 + 失焦隐藏，真机 bug 见 `platform::capture_hook`
     /// 模块注释）；钩子安装失败回落 egui 应用层事件路径（Win 不可录）。
+    /// 2026-12-27：钩子已装但按键未过钩子（egui 仍收到 Key）时同样走 egui
+    /// 路径兜底，见下方双路径说明。
     /// 裸 Esc 取消；带 Ctrl/Alt/Win 的 Esc 作为候选键，纯 Shift/无修饰忽略。
     ///
     /// egui 回落路径保留逐事件检查（v4.7 真机反馈修订）：组合键的按下/释放
@@ -104,13 +106,21 @@ impl PaletteApp {
         // 击键速率远低于帧率，无需批量排空）。安装**异步**（v3）：`Ready`
         // 前事件即可能达（安装通常 ms 级）；`Failed` → 清 `capture_rx` 切换
         // egui 基础路径（Ctrl/Alt 组合继续可录）+ 可见反馈。
+        //
+        // 钩子事件与窗口输入层（egui 事件）**双路径并存**（2026-12-27 真机
+        // 复核）：Windows 11 25H2 下前台本进程时按键可能不过本进程 LL 钩子
+        // （注入键确定绕过；真机反馈「单按只识别 Ctrl/Shift/Alt、按组合键无
+        // 反应」即钩子无回调、键仍经窗口输入层进 egui 却被原 `return` 丢弃）。
+        // 钩子送达时键被钩子吞掉，egui 收不到 Key，两条路径不会重复命中；
+        // 钩子无事件的帧继续走下方 egui 路径兜底。
         if let Some(rx) = self.hotkeys.capture_rx.as_ref() {
             let event = rx.try_recv().ok();
             match event {
-                None => {} // 本帧无捕获事件
+                None => {} // 本帧无捕获事件 → 继续走 egui 窗口输入层
                 Some(crate::platform::capture_hook::CaptureEvent::Ready) => {
                     // 钩子安装成功 → 系统级捕获生效（Win 键可录）。
                     self.hotkeys.capture_failed = false;
+                    return;
                 }
                 Some(crate::platform::capture_hook::CaptureEvent::Failed(why)) => {
                     // 回落 egui 基础捕获 + 可见反馈（不再静默）。
@@ -121,19 +131,22 @@ impl PaletteApp {
                         crate::text::t(self.view.lang_effective, "set.hotkey.capture_fallback")
                             .to_string(),
                     );
+                    // 本帧继续走 egui 路径（下面的事件扫描）。
                 }
                 Some(crate::platform::capture_hook::CaptureEvent::Cancel) => {
                     self.end_hotkey_capture();
+                    return;
                 }
                 Some(crate::platform::capture_hook::CaptureEvent::Combo { mods, vk }) => {
                     // PowerToys 式（2026-09-30）：捕获**只记候选**，不写设置、
                     // 不触发注册——等用户在对话框点「保存」才走确认流。
                     self.hotkeys.hotkey_pending = Some((mods, vk));
+                    return;
                 }
             }
-            return;
         }
-        // egui 应用层回落路径（钩子安装失败 / 非 Windows）。
+        // egui 窗口输入层事件路径：钩子安装失败 / 非 Windows 的回落路径，
+        // 以及钩子已装但本帧无钩子事件时的兜底（见上）。
         let events: Vec<egui::Event> = ctx.input(|i| i.events.clone());
         for ev in &events {
             let egui::Event::Key {

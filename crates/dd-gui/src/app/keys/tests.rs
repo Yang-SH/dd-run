@@ -465,3 +465,88 @@ fn p1_16_fallback_shift_escape_is_ignored() {
     assert!(app.hotkeys.hotkey_capturing);
     assert!(app.hotkeys.hotkey_pending.is_none());
 }
+
+fn press_key_with(ctx: &egui::Context, key: egui::Key, modifiers: egui::Modifiers) {
+    ctx.input_mut(|i| {
+        i.events.push(egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        })
+    });
+}
+
+/// 2026-12-27 真机复核：钩子已装（`capture_rx` 有值）但按键不过钩子时（Windows 11
+/// 25H2 前台本进程的输入可绕过本进程 LL 钩子），键仍经窗口输入层以 egui 事件到达。
+/// 原实现在 `capture_rx.is_some()` 时无条件 return，把这类事件全部丢弃 → 真机表现
+/// 「单按只识别 Ctrl/Shift/Alt、组合键不识别」。修复后钩子无事件的帧继续走 egui 路径。
+#[test]
+fn hook_active_but_egui_combo_still_captured() {
+    for (key, vk, modifiers, expected_mods) in [
+        (egui::Key::S, 0x53u32, egui::Modifiers::CTRL, 0x2u32),
+        (egui::Key::S, 0x53, egui::Modifiers::ALT, 0x1),
+        (
+            egui::Key::A,
+            0x41,
+            egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+            0x6,
+        ),
+    ] {
+        let mut app = crate::test_support::make_app();
+        app.hotkeys.hotkey_capturing = true;
+        app.hotkeys.capture_started = Some(Instant::now());
+        let (_tx, rx) = mpsc::channel();
+        app.hotkeys.capture_rx = Some(rx); // 钩子已装且就绪，但本帧无钩子事件
+        let ctx = crate::test_support::ctx();
+        press_key_with(&ctx, key, modifiers);
+        app.handle_hotkey_capture(&ctx);
+        assert_eq!(
+            app.hotkeys.hotkey_pending,
+            Some((expected_mods, vk)),
+            "钩子无事件时 egui 窗口输入层应兜底捕获组合键"
+        );
+        assert!(app.hotkeys.hotkey_capturing, "候选仅记录，不提前结束捕获");
+    }
+}
+
+/// 双路径优先级：同一帧钩子已投递 Combo 时以钩子候选为准（钩子工作即吞键，
+/// 正常不会与 egui 事件同帧共存；此锚定保证顺序契约不被后续改动打乱）。
+#[test]
+fn hook_event_takes_priority_over_egui_same_frame() {
+    let mut app = crate::test_support::make_app();
+    app.hotkeys.hotkey_capturing = true;
+    app.hotkeys.capture_started = Some(Instant::now());
+    let (tx, rx) = mpsc::channel();
+    tx.send(crate::platform::capture_hook::CaptureEvent::Combo {
+        mods: 0x1,
+        vk: 0x53,
+    })
+    .unwrap();
+    app.hotkeys.capture_rx = Some(rx);
+    let ctx = crate::test_support::ctx();
+    press_key_with(&ctx, egui::Key::S, egui::Modifiers::CTRL);
+    app.handle_hotkey_capture(&ctx);
+    assert_eq!(
+        app.hotkeys.hotkey_pending,
+        Some((0x1, 0x53)),
+        "钩子候选优先"
+    );
+}
+
+/// 钩子已装但无事件时，裸 Esc 经 egui 事件同样能取消捕获（避免钩子不送达时
+/// 只能等 30s 超时）。
+#[test]
+fn hook_active_but_egui_bare_escape_cancels() {
+    let mut app = crate::test_support::make_app();
+    app.hotkeys.hotkey_capturing = true;
+    app.hotkeys.capture_started = Some(Instant::now());
+    let (_tx, rx) = mpsc::channel();
+    app.hotkeys.capture_rx = Some(rx);
+    let ctx = crate::test_support::ctx();
+    press_escape(&ctx, egui::Modifiers::NONE);
+    app.handle_hotkey_capture(&ctx);
+    assert!(!app.hotkeys.hotkey_capturing);
+    assert!(app.hotkeys.hotkey_pending.is_none());
+}
