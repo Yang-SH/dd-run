@@ -1365,24 +1365,22 @@ fn draw_searchbar_underlines(
         );
     }
 
-    // 6) 聚焦指示（filled-darker）：输入框**底边** 2px accent_stroke，随底部
-    //    圆角；G-13：不再做 0→1 的独立胶囊条，仅以 0.05s 透明度过渡（F-07）。
-    // T8（2026-09-20）：界面动效开关——关闭时直出终态。
-    let underline_target = if resp.has_focus() { 1.0 } else { 0.0 };
-    let underline_t = if animations {
-        ui.ctx().animate_value_with_time(
-            egui::Id::new("dd-searchbar-focus-underline"),
-            underline_target,
-            theme::ULTRA_FAST,
-        )
+    // 6) 聚焦指示（filled-darker）：输入框**底边** 2px accent_stroke。每次获得
+    //    焦点由中心对称展开到满宽（0.16s cubic-out），保持聚焦时在满宽与 32%
+    //    宽之间做 2.4s 余弦呼吸，失焦时向中心收回并淡出；宽度、透明度与光晕
+    //    共用同一包络，光晕不随呼吸脉冲。T8：关闭动效或 HC 时直出满宽静态条，
+    //    不呼吸、不预约重绘。
+    let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
+    let frame = if animations && !s.hc {
+        crate::ui::searchbar_underline::pump(ui.ctx(), resp.has_focus())
     } else {
-        underline_target
+        crate::ui::searchbar_underline::clear(ui.ctx());
+        crate::ui::searchbar_underline::static_frame(resp.has_focus())
     };
-    if underline_t > 0.001 {
-        let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
+    if frame.env > 0.001 {
         // 方案 v3.2 §9：聚焦叠 `glow` 外环（暗 18% / 亮 14%）；HC 不绘制。
         if let Some(glow) = s.glow {
-            let ring = theme::mix(egui::Color32::TRANSPARENT, glow, underline_t);
+            let ring = theme::mix(egui::Color32::TRANSPARENT, glow, frame.env);
             ui.painter().rect_stroke(
                 rect,
                 egui::CornerRadius::same(theme::SEARCHBAR_RADIUS.saturating_add(3)),
@@ -1390,16 +1388,18 @@ fn draw_searchbar_underlines(
                 egui::StrokeKind::Outside,
             );
         }
-        let a = (underline_t * f32::from(p.accent_stroke.a())).round() as u8;
+        let a = (frame.env * f32::from(p.accent_stroke.a())).round() as u8;
         let color = egui::Color32::from_rgba_unmultiplied(
             p.accent_stroke.r(),
             p.accent_stroke.g(),
             p.accent_stroke.b(),
             a,
         );
+        let bar_w = rect.width() * frame.width_ratio;
+        let center_x = rect.center().x;
         let bottom_bar = egui::Rect::from_min_max(
-            egui::pos2(rect.left(), rect.bottom() - 2.0),
-            egui::pos2(rect.right(), rect.bottom()),
+            egui::pos2(center_x - bar_w * 0.5, rect.bottom() - 2.0),
+            egui::pos2(center_x + bar_w * 0.5, rect.bottom()),
         );
         if s.hc {
             // HC 回退现行绘制（圆角底条整条实色，逐像素不变）。
@@ -1414,7 +1414,7 @@ fn draw_searchbar_underlines(
                 color,
             );
         } else {
-            // 方案 v3.2 §9：底线两端 20px 渐隐（中段实色）。
+            // 方案 v3.2 §9：底线两端 20px 渐隐（中段实色）；宽度不足时内部按 w/2 夹取。
             crate::ui::widgets::paint_hline_fade(ui.painter(), bottom_bar, color, 20.0);
         }
     }
