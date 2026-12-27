@@ -138,7 +138,9 @@ impl PaletteApp {
         };
         // §5.1：激活即计入使用频次（Root/嵌套页、键盘/鼠标共用本中枢；
         // 记录在分派之前——即使后续 invoke 失败，"用户想用"这个事实仍成立）。
-        self.record_usage(&item.ext_id, &item.id);
+        // 2026-12-26：键由稳定身份判定（应用标题 / 文件完整路径 / 通用键；窗口
+        // 切换器、最近文件、内联提示行等无稳定身份条目跳过记录）。
+        self.record_usage_for_item(&item);
         let query = self.view.stack.current().list.query().to_owned();
         // N20：激活即记录查询历史（开关关 = 不记录；空/纯空白 record 内跳过）。
         self.record_query_history(&query);

@@ -842,6 +842,100 @@ fn flatten_empty_input() {
     assert!(sources.is_empty());
 }
 
+/// 2026-12-26 排序方案 §5.3：canonical 来源序与到达先后无关——内建按注册序，
+/// 第三方按 manifest id 字典序，`unknown` 最后；扩展内部条目顺序不变。
+#[test]
+fn canonical_ext_order_is_arrival_independent() {
+    let builtin_order = ["com.ddrun.apps", "com.ddrun.calc", "com.ddrun.filesearch"];
+    let build = || {
+        vec![
+            ready(
+                "com.ddrun.filesearch",
+                "Files",
+                vec![
+                    cmd("f.1", "F1", None),
+                    cmd("f.2", "F2", None),
+                    cmd("f.3", "F3", None),
+                ],
+            ),
+            ready("unknown", "?", vec![cmd("u.1", "U1", None)]),
+            ready("com.zeta.ext", "Zeta", vec![cmd("z.1", "Z1", None)]),
+            ready("com.ddrun.calc", "Calc", vec![cmd("c.1", "C1", None)]),
+            ready("com.alpha.ext", "Alpha", vec![cmd("a.1", "A1", None)]),
+            ExtItems::Stub {
+                id: "com.ddrun.apps".to_string(),
+                name: "Apps".to_string(),
+                items: vec![cmd("ap.1", "AP1", None)],
+            },
+            ExtItems::Failed {
+                id: "com.beta.ext".to_string(),
+                name: "Beta".to_string(),
+                error: "x".to_string(),
+            },
+        ]
+    };
+    let mut arrival = build();
+    let mut reversed = build();
+    reversed.reverse();
+    canonical_ext_order(&mut arrival, &builtin_order);
+    canonical_ext_order(&mut reversed, &builtin_order);
+    let ids = |v: &[ExtItems]| v.iter().map(|e| e.id().to_string()).collect::<Vec<_>>();
+    assert_eq!(ids(&arrival), ids(&reversed), "来源序与到达先后无关");
+    assert_eq!(
+        ids(&arrival),
+        vec![
+            "com.ddrun.apps",
+            "com.ddrun.calc",
+            "com.ddrun.filesearch",
+            "com.alpha.ext",
+            "com.beta.ext",
+            "com.zeta.ext",
+            "unknown",
+        ]
+    );
+    // flatten 后：扩展内部顺序不变（含 Stub 项）。
+    let (items, _) = flatten(&arrival, Lang::ZhCn);
+    let files: Vec<&str> = items
+        .iter()
+        .filter(|i| i.ext_id == "com.ddrun.filesearch")
+        .map(|i| i.id.as_str())
+        .collect();
+    assert_eq!(files, vec!["f.1", "f.2", "f.3"]);
+    let apps: Vec<&str> = items
+        .iter()
+        .filter(|i| i.ext_id == "com.ddrun.apps")
+        .map(|i| i.id.as_str())
+        .collect();
+    assert_eq!(apps, vec!["ap.1"]);
+}
+
+/// 2026-12-26：`pin_key_for` 复用 `ranking_key` 的 app 分支——行为与原实现一致
+///（仅 apps 走 `app:{标题}`，文件/窗口等仍走通用键，不受使用排序特判影响）。
+#[test]
+fn pin_key_for_keeps_app_title_and_generic_otherwise() {
+    let mut app = crate::state::PanelItem::new("Notepad");
+    app.id = "enum-1".into();
+    app.ext_id = "com.ddrun.apps".into();
+    assert_eq!(pin_key_for(&app), "app:Notepad");
+
+    let mut file = crate::state::PanelItem::new("report.pdf");
+    file.id = "files.open.1".into();
+    file.ext_id = "com.ddrun.filesearch".into();
+    file.subtitle = "C:\\docs\\report.pdf".into();
+    assert_eq!(
+        pin_key_for(&file),
+        crate::usage::usage_key("com.ddrun.filesearch", "files.open.1")
+    );
+
+    let mut win = crate::state::PanelItem::new("cmd");
+    win.id = "hwnd:1".into();
+    win.ext_id = "com.ddrun.windows".into();
+    assert_eq!(
+        pin_key_for(&win),
+        crate::usage::usage_key("com.ddrun.windows", "hwnd:1")
+    );
+}
+
 /// 诊断后缀：有诊断才加括号，无诊断不留空壳（失败文案不得出现「（诊断：）」）。
 #[test]
 fn detail_suffix_only_when_present() {

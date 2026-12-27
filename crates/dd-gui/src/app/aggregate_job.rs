@@ -24,6 +24,15 @@ use std::sync::mpsc::TryRecvError;
 use std::thread;
 use std::time::Instant;
 
+/// 内建扩展的确定性注册序（与 `dd_ext::builtins::builtin_specs()` 同源；
+/// 运行期语言只影响文案，不影响 id 顺序）——排序方案 §5.3 的 canonical 来源序。
+static BUILTIN_EXT_ORDER: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+    dd_ext::builtins::builtin_specs()
+        .into_iter()
+        .map(|spec| spec.id)
+        .collect()
+});
+
 /// 首屏聚合的后台线程回传事件（三段式流，见模块文档）。
 pub enum AggregateEvent {
     /// ① 扫描阶段即得的全集元数据（最先发）：设置页扩展列表与信任表立即可用。
@@ -314,6 +323,10 @@ impl PaletteApp {
     /// 身份恢复，列表增长不打断键盘/鼠标选中（验收「增量追加、选中不跳」）。
     fn rebuild_root_from_arrived(&mut self) {
         let lang = self.view.lang_effective;
+        // 2026-12-26 排序方案 §5.3：确定性来源序——先按清单 id 排序到达集再 flatten
+        // （内建按注册序、第三方按 id 字典序、unknown 最后），扩展内部顺序不变。
+        // 到达先后 / pool.exts 下标不再影响列表顺序（增量到达时中段不跳动）。
+        aggregator::canonical_ext_order(&mut self.pool.arrived, &BUILTIN_EXT_ORDER);
         let (mut items, sources) = aggregator::flatten(&self.pool.arrived, lang);
         // N1（2026-10-04）：自定义直达命令追加为宿主虚拟条目（不经扩展，无信任面）。
         items.extend(aggregator::custom_command_items(
@@ -337,12 +350,17 @@ impl PaletteApp {
         // 置顶添加序）+ 最近文件分组尾追（30 s 门控枚举 Recent；枚举到渲染窗口
         // 内被删的失效 .lnk 在组装期静默剔除）。非空查询不生效（置顶键保留，
         // 回空查询即复现）。
+        // 空查询首屏的受保护区间（2026-12-26 排序方案 §5.2）：头部置顶组（添加序）
+        // 与尾部最近文件组（mtime 序）不参与 usage 排序，仅中段按使用加成重排。
+        let mut pinned_len = 0usize;
+        let mut recent_len = 0usize;
         if query.is_empty() {
             let (mut final_items, rest) = aggregator::extract_pinned(
                 items,
                 &self.draft.settings.pinned_keys,
                 crate::text::t(lang, "cat.pinned"),
             );
+            pinned_len = final_items.len();
             final_items.extend(rest);
             for entry in self.recent_entries() {
                 if !std::path::Path::new(&entry.path).exists() {
@@ -355,6 +373,7 @@ impl PaletteApp {
                 // 后台结果到达后由 `poll_recent_icons` 原地补写）。
                 item.icon = self.pool.recent_icons.icon_for(&entry.path);
                 final_items.push(item);
+                recent_len += 1;
             }
             items = final_items;
         }
@@ -368,6 +387,9 @@ impl PaletteApp {
             .selected_item()
             .map(|it| (it.ext_id.clone(), it.id.clone()));
         let mut root = PageState::root(items);
+        // 先注入空查询受保护区间，再设查询与排序开关（顺序保证后续 recompute
+        // 都带上正确的置顶/最近边界）。
+        root.list.set_root_spans(pinned_len, recent_len);
         root.list.set_query(query);
         // 首屏视图（设置项）：默认功能 / 全部——真机反馈 2026-09-04
         root.list.set_empty_view(

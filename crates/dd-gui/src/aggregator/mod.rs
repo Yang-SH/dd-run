@@ -43,8 +43,8 @@ pub use env::{
     apply_filesearch_host_config, filesearch_host_env, inject_ext_settings, inject_websearch_env,
 };
 pub use items::{
-    custom_command_items, enumerate_recent, extract_pinned, flatten, pin_key_for, recent_file_item,
-    snippet_items, to_panel_item, url_path_direct_item, RecentEntry,
+    canonical_ext_order, custom_command_items, enumerate_recent, extract_pinned, flatten,
+    pin_key_for, recent_file_item, snippet_items, to_panel_item, url_path_direct_item, RecentEntry,
 };
 pub use model::{
     CollectResult, ExtItems, SourceStatus, SourceSummary, CUSTOM_ITEM_PREFIX, DIRECT_ITEM_PREFIX,

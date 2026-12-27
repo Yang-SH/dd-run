@@ -19,13 +19,14 @@ impl PaletteApp {
     }
 
     /// `pool.usage` → `view.usage_scores` → Root 列表。空表注入 `None`
-    ///（排序行为与本功能引入前逐字节一致——快照金图零影响的关键）；
-    /// `PanelState::set_usage` 自判快照未变化时为 no-op，不触发重算。
+    ///（排序回落基础序——快照金图零影响的关键）；快照按当前时刻重建
+    ///（近因窗口基准 `now`）。`PanelState::set_usage` 自判快照未变化时为
+    /// no-op，不触发重算。
     pub(crate) fn sync_usage_index(&mut self) {
         let scores = if self.pool.usage.is_empty() {
             None
         } else {
-            Some(self.pool.usage.scores())
+            Some(self.pool.usage.scores(crate::usage::now_unix()))
         };
         self.view.usage_scores = scores.clone();
         self.view.stack.root_mut().list.set_usage(scores);
@@ -57,26 +58,27 @@ impl PaletteApp {
         let top5 = visible
             .iter()
             .take(crate::usage::FRECENCY_TOP_N)
-            .map(|(_, item)| crate::usage::usage_key(&item.ext_id, &item.id))
+            .map(|(_, item)| frecency_observation_key(item))
             .collect();
         Some(crate::usage::FrecencyObservation::new(
             ts,
             day.to_string(),
             top5,
-            crate::usage::usage_key(&selected.ext_id, &selected.id),
+            frecency_observation_key(selected),
             selected_rank,
             visible.len(),
         ))
     }
 
     /// 记录一次条目激活（`confirm_selected` 唯一调用点——Root/嵌套页、
-    /// 键盘/鼠标共用）。记录即原子落盘（激活为低频人工动作）。
-    pub(crate) fn record_usage(&mut self, ext_id: &str, item_id: &str) {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        self.pool.usage.record(ext_id, item_id, now);
+    /// 键盘/鼠标共用）。稳定身份键由 [`crate::usage::ranking_identity`] 给出
+    ///（`None` = 窗口切换器/最近文件/内联提示行等，不记录）。记录即原子落盘
+    ///（激活为低频人工动作）。
+    pub(crate) fn record_usage_for_item(&mut self, item: &crate::state::PanelItem) {
+        let Some(key) = crate::usage::ranking_identity(item) else {
+            return;
+        };
+        self.pool.usage.record_key(&key, crate::usage::now_unix());
         // 测试不落盘（核对轮记档）：`make_app` 夹具无路径注入，`save()` 写的是
         // 真实 `%APPDATA%\dd-run\usage.json`——reset 测试会把开发者真实数据清空。
         #[cfg(not(test))]
@@ -87,7 +89,7 @@ impl PaletteApp {
     /// 设置页「重置使用数据」：清表 + 落盘 + 快照回退 + 确认 toast。
     pub(crate) fn reset_usage_data(&mut self) {
         self.pool.usage.reset();
-        // 同 [`Self::record_usage`]：测试不落盘。
+        // 同 [`Self::record_usage_for_item`]：测试不落盘。
         #[cfg(not(test))]
         self.pool.usage.save();
         self.sync_usage_index();
@@ -102,3 +104,9 @@ impl PaletteApp {
 
 #[cfg(test)]
 mod tests;
+
+/// P2-11 观测键：与激活记录同口径（稳定身份键；无键条目回落通用 `usage_key`）。
+fn frecency_observation_key(item: &crate::state::PanelItem) -> String {
+    crate::usage::ranking_identity(item)
+        .unwrap_or_else(|| crate::usage::usage_key(&item.ext_id, &item.id))
+}

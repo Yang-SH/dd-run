@@ -220,11 +220,33 @@ fn category_label_for(ext_id: &str, lang: Lang) -> &'static str {
 
 /// N11：置顶键判族——apps 行 id 随枚举漂移（N2 注记）→ `app:{显示名}` 片段键
 /// （与屏蔽名单同机制反相）；其余走稳定 `usage_key(ext_id, item_id)` 族。
+/// 2026-12-26：复用 [`crate::usage::ranking_key`]（行为不变：仅 apps 走
+/// `app:{标题}`，其余一律通用键；文件/窗口等特判不影响置顶键语义）。
 pub fn pin_key_for(item: &PanelItem) -> String {
-    if item.ext_id == "com.ddrun.apps" {
-        format!("app:{}", item.title)
+    match crate::usage::ranking_key(item) {
+        Some(crate::usage::RankingKey::App(title)) => format!("app:{title}"),
+        _ => crate::usage::usage_key(&item.ext_id, &item.id),
+    }
+}
+
+/// 确定性来源序（2026-12-26 排序方案 §5.3）：`arrived` 在 `flatten` 之前按
+/// 清单 id 排序——内建扩展按 `builtin_order`（`dd_ext::builtins::builtin_specs()`
+/// 的注册序）、其余第三方按 manifest id 字典序、`unknown` 最后（未知组内再按
+/// id）。扩展**内部条目顺序不变**。不使用到达先后或 `pool.exts` 下标。
+pub fn canonical_ext_order(arrived: &mut [ExtItems], builtin_order: &[&str]) {
+    arrived.sort_by(|a, b| {
+        canonical_ext_rank(a.id(), builtin_order).cmp(&canonical_ext_rank(b.id(), builtin_order))
+    });
+}
+
+/// 来源序排序键：内建 `(0, 注册下标)` → 第三方 `(1, 0, id)` → `unknown` `(2, 0, id)`。
+fn canonical_ext_rank<'a>(id: &'a str, builtin_order: &[&str]) -> (u8, usize, &'a str) {
+    if let Some(pos) = builtin_order.iter().position(|b| *b == id) {
+        (0, pos, "")
+    } else if id == "unknown" {
+        (2, 0, id)
     } else {
-        crate::usage::usage_key(&item.ext_id, &item.id)
+        (1, 0, id)
     }
 }
 

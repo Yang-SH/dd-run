@@ -327,3 +327,36 @@ fn streaming_first_arrival_replaces_old_processes() {
     app.apply_aggregate_ext(arrival("new", &["N1"]));
     assert_eq!(app.pool.processes.len(), 0, "首个结果到达即替换旧轮进程");
 }
+
+/// 2026-12-26 排序方案 §5.2/§5.3 集成：聚合重建时来源序 canonical（与到达先后
+/// 无关：`a.ext` 虽后到仍排 `z.ext` 前）；置顶组保持头部、不参与 usage 重排，
+/// 中段按使用加成排序。
+#[test]
+fn rebuild_applies_canonical_order_and_pinned_protection() {
+    let mut app = make_app();
+    app.pool.aggregate_rx = None;
+    app.apply_aggregate_meta(empty_meta());
+    // 到达先后：z.ext 先到，a.ext 后到。
+    app.apply_aggregate_ext(arrival("z.ext", &["Pinned", "Z1"]));
+    app.apply_aggregate_ext(arrival("a.ext", &["A1", "A2"]));
+    // 置顶 z.ext.Pinned；中段 z.ext.Z1 有使用记录（应上浮到中段最前）。
+    app.draft.settings.pinned_keys = vec![crate::usage::usage_key("z.ext", "z.ext.Pinned")];
+    let now = crate::usage::now_unix();
+    app.pool.usage.record("z.ext", "z.ext.Z1", now);
+    app.pool.usage.record("z.ext", "z.ext.Z1", now);
+    app.rebuild_root_from_arrived();
+    let order: Vec<String> = app
+        .view
+        .stack
+        .root()
+        .list
+        .filtered()
+        .map(|(_, it)| it.id.clone())
+        .filter(|id| !id.starts_with("recent:"))
+        .collect();
+    assert_eq!(
+        order,
+        vec!["z.ext.Pinned", "z.ext.Z1", "a.ext.A1", "a.ext.A2"],
+        "置顶项头部保护 + canonical 来源序（a.ext 在 z.ext 前）+ 中段使用加成"
+    );
+}

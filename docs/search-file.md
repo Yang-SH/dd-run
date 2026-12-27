@@ -1,6 +1,6 @@
 # dd-run 文件搜索执行方案
 
-> **状态**：生效中 ｜ **版本**：v3.24 ｜ **最后更新**：2026-12-14
+> **状态**：生效中 ｜ **版本**：v3.25 ｜ **最后更新**：2026-12-26
 > **关联**：[protocol.md](./protocol.md) · [search.md](./search.md) · [search-file-ctrl-f-icons-plan.md](./archive/search-file-ctrl-f-icons-plan.md)
 
 ---
@@ -58,6 +58,13 @@
 - **编码**：路径 → `file://` 由 `path_to_file_url()`（`search.rs` 约 :99）完成，**不做 percent-encode**；`file://` 解析由宿主 `resolve_file_url_to_path()`（`platform.rs` 约 :529，旧的 `file_url_to_path` 已删除）以「存在性优先 + decode 兜底」处理。
 - ⚠️ 原文档多处提及的 `pct_encode`（RFC 3986 URL 编码）**在全仓不存在**，相关段落已统一改为 `path_to_file_url`；查询参数对 Everything 为**原样直透**，不经任何 URL 编码（例外：以 `-`/`/` 开头的查询前置 `^` 转义（`search.rs` 的查询转义分支））。
 - ⚠️ **未定义行为补录（2026-09-13）**：查询中的**双引号不转义**、查询**长度无上限**，均直接透传（`search.rs` 查询透传段）——含双引号的语义与超长查询的取舍由 Everything 自身决定，扩展层不做防护。
+
+### 2.4 评分与排序口径（2026-12-26，[排序方案（归档）](./archive/search-ranking-plan-2026-12-26.md)）
+
+- **评分 needle（仅 Everything 通道）**：`score_needle(query)` 按空白切 token，丢弃形如 `[a-z]+:`（ASCII 大小写不敏感、紧跟冒号）的 Everything 语法 token（`ext:` / `path:` / `dm:` / `folder:` / `regex:` 等），其余 token 保序以单空格连接后再参与文件名/路径模糊评分。**豁免**：冒号前是单个 ASCII 字母且冒号后紧跟 `\` 或 `/`（盘符路径 `C:\…`、`D:/x`）、或冒号后紧跟 `//`（URL）的 token 原样保留。剥离后为空（纯语法查询如 `ext:pdf`、`dm:today`）→ 全部 0 分，稳定排序保持 **Everything 当前返回序**（取决于 Everything 自身排序设置，不保证 mtime 降序）。本地索引分支**不剥离**，仍按原始查询评分。
+- **单条评分**：`norm(文件名) × 1.0 + norm(全路径) × 0.3 + 近因（0.1，修改时间在最近 7 天内）`；`norm(skim) = max(skim, 0) / 1000`，**不再截顶到 1.0**、总分**不再 clamp**（强命中保留区分度，近因加分不会被截顶吞掉）。
+- **排序比较器（Everything 与本地索引共用 `sort_scored`）**：`score` 降序 → 同分时目录优先（`is_dir`，仅对正分项、不跨分；全员 0 分如纯语法查询保持输入序）→ 保持输入序（稳定排序：Everything 返回序 / 本地索引候选序）。
+- **宿主侧排序**（根页命令/内联文件合榜）：稳定身份键（应用 `app:{标题}` / 文件 `file:{完整路径}` / 其余 `ext_id␟id`）、有界加性使用加成（`8·ln(1+count)` + 近 7 天 `+5`，搜索态封顶 24、空查询不封顶）、精确标题锚定、空查询置顶/最近文件保护区间与确定性来源序，详见 [`search.md`](./search.md) §3 / §6 与 CHANGELOG。
 
 ---
 
@@ -353,7 +360,7 @@
 
 - 查询 `trim` 后截断到 256 字符并小写；去双引号后按空白分词，去重、最多 8 个 token，多词为 AND。
 - 单次长串扫描命中，候选上限 `CANDIDATE_LIMIT = 3000`；超过上限时按「完全匹配 / 名称开头 / 分隔符后 / 其他位置 + 长度惩罚」四档便宜预排，`rank desc, id asc` 确定性截断；不超过 3000 不预排，交给与 Everything 相同的 `score()`。
-- 结果复用既有 `score()` 与 `to_command_item()`，最多 30 条文件项，路径注册与右键 reveal / copy 行为不变。
+- 结果复用与 Everything 通道**同一个 `score()` 与 `sort_scored()`**（2026-12-26 起本地索引分支传**原始查询**，不剥离 `ext:`/`path:` 等语法 token；评分不截顶、排序口径见 §2.4）与 `to_command_item()`，最多 30 条文件项，路径注册与右键 reveal / copy 行为不变。
 - 达条目上限时，在文件项之后追加 `files.index_truncated`（不计入 30 条上限）：title「本地索引已达条目上限」、subtitle 含当前上限；`Invoke` 弹 Toast 提示用 `DDRUN_INDEX_MAX_ENTRIES` 调大后重启。宿主根页内联会静默过滤该提示项（只保留 `files.open.*`）。
 - 回落只做普通关键词匹配，不识别 `ext:` / `path:` / 通配符 / 正则，不做父目录路径匹配与拼音。
 
