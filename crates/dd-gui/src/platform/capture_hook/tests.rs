@@ -94,12 +94,18 @@ fn p1_16_cancel_before_register_and_stale_guard_are_safe() {
     CAPTURE_TX.lock().unwrap().take();
     *THREAD_ID.lock().unwrap() = None;
 
+    let ctx = eframe::egui::Context::default();
     let (tx, rx) = mpsc::channel();
-    assert!(!register_capture_sender(session, 0, tx.clone()));
+    assert!(!register_capture_sender(
+        session,
+        0,
+        tx.clone(),
+        ctx.clone()
+    ));
     assert!(rx.try_recv().is_err(), "取消后不得注册发送端");
 
     ACTIVE_SESSION.store(session, Ordering::Relaxed);
-    assert!(register_capture_sender(session, 0, tx));
+    assert!(register_capture_sender(session, 0, tx, ctx));
     assert_eq!(*THREAD_ID.lock().unwrap(), Some((session, 0)));
     drop(CaptureHookGuard { session });
     assert_eq!(ACTIVE_SESSION.load(Ordering::Relaxed), 0);
@@ -108,11 +114,57 @@ fn p1_16_cancel_before_register_and_stale_guard_are_safe() {
     let active = session + 1;
     let (new_tx, _new_rx) = mpsc::channel();
     ACTIVE_SESSION.store(active, Ordering::Relaxed);
-    *CAPTURE_TX.lock().unwrap() = Some((active, new_tx));
+    *CAPTURE_TX.lock().unwrap() = Some(CaptureSink {
+        session: active,
+        tx: new_tx,
+        ctx: eframe::egui::Context::default(),
+    });
     *THREAD_ID.lock().unwrap() = Some((active, 0));
     drop(CaptureHookGuard { session });
     assert_eq!(ACTIVE_SESSION.load(Ordering::Relaxed), active);
-    assert_eq!(CAPTURE_TX.lock().unwrap().as_ref().unwrap().0, active);
+    assert_eq!(CAPTURE_TX.lock().unwrap().as_ref().unwrap().session, active);
+
+    ACTIVE_SESSION.store(0, Ordering::Relaxed);
+    CAPTURE_TX.lock().unwrap().take();
+    *THREAD_ID.lock().unwrap() = None;
+}
+
+/// 回归（2026-12-24 真机「无法设置热键：Alt+S」）：钩子吞键后 winit/egui
+/// 没有输入事件驱动重绘，捕获事件投递必须主动唤醒 egui，否则候选/取消/
+/// Ready 全部滞留在 channel，对话框看起来「按了没反应」。
+#[cfg(windows)]
+#[test]
+fn capture_event_wakes_egui_repaint() {
+    let session = 9_000_002;
+    let ctx = eframe::egui::Context::default();
+    // 新 Context 首帧自带一次重绘请求；先跑一帧清掉，再验证「事件→唤醒」。
+    for _ in 0..4 {
+        let mut out = ctx.run_ui(eframe::egui::RawInput::default(), |_| {});
+        out.textures_delta.clear();
+    }
+    assert!(!ctx.has_requested_repaint());
+    let (tx, rx) = mpsc::channel();
+    ACTIVE_SESSION.store(session, Ordering::Relaxed);
+    assert!(register_capture_sender(session, 0, tx, ctx.clone()));
+
+    send_capture_event(
+        session,
+        CaptureEvent::Combo {
+            mods: 0b0001,
+            vk: 0x53,
+        },
+    );
+    assert_eq!(
+        rx.try_recv().ok(),
+        Some(CaptureEvent::Combo {
+            mods: 0b0001,
+            vk: 0x53
+        })
+    );
+    assert!(
+        ctx.has_requested_repaint(),
+        "捕获事件投递后必须 request_repaint 唤醒 UI"
+    );
 
     ACTIVE_SESSION.store(0, Ordering::Relaxed);
     CAPTURE_TX.lock().unwrap().take();
@@ -125,7 +177,7 @@ fn p1_16_cancel_before_register_and_stale_guard_are_safe() {
 #[test]
 fn start_reports_ready_after_hook_install() {
     let (tx, rx) = mpsc::channel();
-    let guard = start(tx).expect("spawn hook thread");
+    let guard = start(tx, eframe::egui::Context::default()).expect("spawn hook thread");
     let ev = rx.recv_timeout(std::time::Duration::from_secs(3));
     drop(guard);
     assert!(

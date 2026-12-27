@@ -2,6 +2,10 @@
 
 本文件记录 dd-run 的版本变更。
 
+## [Unreleased]
+
+- **热键捕获按组合键无反应（2026-12-24 真机反馈「无法设置热键：Alt+S」，0.4.6 仍复现、2026-12-27 复核留档）**：LL 钩子捕获期钩子吞掉全部按键，winit/egui 收不到输入事件、没有其它重绘源（egui 按需帧）；捕获事件此前只投递进 mpsc，`handle_hotkey_capture` 只在 UI 帧里轮询 → 按下 Alt+S 后对话框不刷新（仍显示提示、保存禁用），用户以为设置失败（日志：打开捕获后直到取消无任何注册命令）。修复：① `platform/capture_hook.rs` 捕获发送端改为 `CaptureSink { session, tx, ctx }`，`send_capture_event` 每次投递（Ready/Failed/Combo/Cancel）后 `ctx.request_repaint()` 主动唤醒 UI（与 `hotkey.rs` 热键线程同口径），`start` / `start_hotkey_capture` / `start_command_hotkey_capture` / `begin_capture` 透传 `egui::Context`；② `handle_hotkey_capture` 捕获期内 `request_repaint_after(CAPTURE_TIMEOUT - elapsed)`，让 30s 兜底超时真正到点唤醒（此前不按任何键时超时永不检查，LL 钩子会一直吞全系统键盘）。回归 `capture_event_wakes_egui_repaint`；零新增依赖、零协议/设置改动。
+
 ## [0.4.6] - 2026-12-27
 
 > **状态：已发布**（tag `v0.4.6`，2026-12-27；release run `52053597061`）。版本 0.4.6。Windows 包先由维护者在本机 `bash tools/package.sh` 重出（本地 `dd-run-0.4.6.exe` **10,613,760 B**、便携包 **4,711,085 B**）并在真实桌面对打包产物与覆盖安装后的 `G:\Program Files\dd-run\dd-run-0.4.6.exe` 验证——搜索框聚焦底边两轮中心展开/呼吸 OVERALL PASS、搜索正常、六个内置扩展 warm；随后经 tag 触发 release 工作流出三平台产物与 `SHA256SUMS.txt`（三平台构建与 verify + draft + publish 全 success，Release 非 draft / 非 prerelease）：CI `dd-run-0.4.6.exe` **10,611,200 B**（zip 内文件）、`dd-run-0.4.6-portable.zip` **4,710,109 B**（`e5b0b1aec251…`）、Linux x86_64 tar.gz **6,456,144 B**（`d5c708ea6a87…`）、macOS aarch64 tar.gz **3,928,901 B**（`3ac1e1d953d6…`）；Release 资产口径（4 项：两平台 tar.gz + portable zip + SHA256SUMS）与 v0.4.5 一致。
