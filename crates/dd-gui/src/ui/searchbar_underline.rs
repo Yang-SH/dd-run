@@ -41,7 +41,7 @@ impl Default for UnderlineAnim {
 /// 本帧底边的绘制参数。
 #[derive(Clone, Copy)]
 pub(crate) struct UnderlineFrame {
-    /// 底边不透明度包络 0..1：首次聚焦展开时从 0 升到 1，此后恒为 1。
+    /// 底边不透明度包络 0..1：每次聚焦展开时从 0 升到 1，满宽后（含有输入与失焦）保持 1。
     pub(crate) env: f32,
     /// 底边宽度占搜索框宽度的比例 0..1（中心对称居中绘制）。
     pub(crate) width_ratio: f32,

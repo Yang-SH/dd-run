@@ -4,7 +4,7 @@
 
 ## [Unreleased]
 
-- **搜索框底边有输入停呼吸满宽、失焦蓝条保留**：在 0.4.6 聚焦中心展开 + 余弦呼吸基础上调整 `ui/searchbar_underline.rs`：仅在「聚焦且输入为空」时推进余弦呼吸并预约重绘；一旦有输入立即停止呼吸、相位归零并满宽常显（清空输入恢复呼吸时从满宽平滑起振）；失焦不再向中心收回或淡出，2px 品牌蓝底边保持满宽不消失（展开中途失焦也会补全到满宽后停住），聚焦光晕独立为仅聚焦时显示、失焦不残留；关闭动效 / 减少动画与 HC 的静态路径同样底边恒满宽。零 token 数值 / 协议 / 设置 / 依赖改动，补充输入停呼吸、失焦保留与恢复呼吸单测。
+- **搜索框底边有输入停呼吸满宽、失焦蓝条保留**：在 0.4.6 聚焦中心展开 + 余弦呼吸基础上调整 `ui/searchbar_underline.rs`：仅在「聚焦且输入为空」时推进余弦呼吸并预约重绘；一旦有输入立即停止呼吸、相位归零并满宽常显（清空输入恢复呼吸时从满宽平滑起振）；失焦不再向中心收回或淡出，2px 品牌蓝底边保持满宽不消失（展开中途失焦也会补全到满宽后停住），聚焦光晕独立为仅聚焦时显示、失焦不残留；关闭动效 / 减少动画与 HC 的静态路径同样底边恒满宽。零 token 数值 / 协议 / 设置 / 依赖改动，补充输入停呼吸、失焦保留与恢复呼吸单测，并按 CI WARP 正典流程仅回写因模态框抢焦点而新增底边的 `confirm_critical` 金图。
 - **代码审计批 B：清理 embedded 内嵌物化等死代码（2026-12-30）**：按 2026-12-29 代码审计方案删除零调用方遗留代码，行为零变化、协议/清单/设置/依赖零改动。① 删除 `crates/dd-gui` 内嵌物化模块 `embedded.rs`（`has_embedded()` / `materialize()` 全仓无调用）、`build.rs` 的 `EMBED_EXES` / `EMBEDDED` 生成段与 `assets/embed/` 占位目录，`.gitignore` 移除内嵌 exe 规则；② 删除 `crates/dd-gui/src/fallback.rs` 的死常量 `FALLBACK_TIMEOUT`（生效超时由 `dd_host::process::TIMEOUT_FALLBACK_COMMANDS` 决定）；③ 删除 `dd-protocol` 未被调用的辅助函数 `messages::page_ref`；④ 删除失效截图脚本 `tools/screenshot/capture.py`（写死旧进程名 / 旧环境变量 / 旧路径）。文档同步：README 中英、`implementation.md`、`manifest-schema.md`、`search-file.md` 现状叙述；`tools/package.sh` 移除内嵌目录清理步。
 - **移除无消费者的内置薄壳 bin 并同步注释（2026-12-30，批 C）**：① P2-3：删除 `crates/dd-ext/src/bin/` 下 `apps.rs` / `calc.rs` / `websearch.rs` / `shell.rs` 四个薄壳入口与对应 `[[bin]]` 段（保留 `dd-ext-system`，`retired-builtins` feature 门控；`dd_ext::run` 运行时入口保留给 retired 回归与自建进程模式扩展）；`tools/package.sh` 去掉单独 `-p dd-ext` 构建步（宿主构建经依赖自动编译 `dd-ext` lib），README 中英一键出包行与功能总览的 bin 引用同步清理。② P2-6：逐处同步过时注释（内置扩展数量与平台口径、CI 测试构建开关说明与归档取证链接），仅改注释、零逻辑改动。协议 / 清单 / 设置契约与超时常量数值不变，零新增第三方依赖、`Cargo.lock` 不动。
 
