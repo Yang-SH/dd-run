@@ -1240,7 +1240,7 @@ pub(crate) fn draw_searchbar(
     apply_searchbar_set_value(ui, &resp, query);
     draw_searchbar_trailing(ui, rect, &p, query, busy, clear_label, &resp);
     draw_searchbar_ime(ui, &content_ui, &resp, query);
-    draw_searchbar_underlines(ui, rect, &p, &resp, animations);
+    draw_searchbar_underlines(ui, rect, &p, !query.is_empty(), &resp, animations);
     resp
 }
 
@@ -1335,12 +1335,13 @@ fn draw_searchbar_underlines(
     ui: &egui::Ui,
     rect: egui::Rect,
     p: &theme::Palette,
+    has_input: bool,
     resp: &egui::Response,
     animations: bool,
 ) {
     // 6.0) 悬停底边（M3）：未聚焦且可交互时，搜索框底边 1px border_strong，0.10s
-    //      淡入淡出（与聚焦下划线同走 animations 口径，关闭动效直出终态）。聚焦时
-    //      hovered 目标已为 0，且 2px accent 下划线绘制在其上方，不会叠出双线。
+    //      淡入淡出（与聚焦下划线同走 animations 口径，关闭动效直出终态）。
+    //      2px accent 底边常显并绘制在其上方，不会叠出双线。
     let hovered = ui.rect_contains_pointer(rect) && ui.is_enabled() && !resp.has_focus();
     let hover_t = if animations {
         ui.ctx()
@@ -1365,22 +1366,22 @@ fn draw_searchbar_underlines(
         );
     }
 
-    // 6) 聚焦指示（filled-darker）：输入框**底边** 2px accent_stroke。每次获得
-    //    焦点由中心对称展开到满宽（0.16s cubic-out），保持聚焦时在满宽与 32%
-    //    宽之间做 2.4s 余弦呼吸，失焦时向中心收回并淡出；宽度、透明度与光晕
-    //    共用同一包络，光晕不随呼吸脉冲。T8：关闭动效或 HC 时直出满宽静态条，
-    //    不呼吸、不预约重绘。
+    // 6) 底边指示（filled-darker）：输入框**底边** 2px accent_stroke。每次获得
+    //    焦点由中心对称展开到满宽（0.16s cubic-out），聚焦且无输入时在满宽与 32%
+    //    宽之间做 2.4s 余弦呼吸；有输入时停止呼吸并全部展开为满宽，失焦时蓝条
+    //    保持满宽不消失；光晕仅随焦点显隐、不随呼吸脉冲。T8：关闭动效或 HC 时
+    //    直出恒满宽静态条，不呼吸、不预约重绘。
     let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
     let frame = if animations && !s.hc {
-        crate::ui::searchbar_underline::pump(ui.ctx(), resp.has_focus())
+        crate::ui::searchbar_underline::pump(ui.ctx(), resp.has_focus(), has_input)
     } else {
         crate::ui::searchbar_underline::clear(ui.ctx());
         crate::ui::searchbar_underline::static_frame(resp.has_focus())
     };
-    if frame.env > 0.001 {
-        // 方案 v3.2 §9：聚焦叠 `glow` 外环（暗 18% / 亮 14%）；HC 不绘制。
+    // 方案 v3.2 §9：聚焦叠 `glow` 外环（暗 18% / 亮 14%，随焦点显隐）；HC 不绘制。
+    if frame.glow > 0.001 {
         if let Some(glow) = s.glow {
-            let ring = theme::mix(egui::Color32::TRANSPARENT, glow, frame.env);
+            let ring = theme::mix(egui::Color32::TRANSPARENT, glow, frame.glow);
             ui.painter().rect_stroke(
                 rect,
                 egui::CornerRadius::same(theme::SEARCHBAR_RADIUS.saturating_add(3)),
@@ -1388,6 +1389,8 @@ fn draw_searchbar_underlines(
                 egui::StrokeKind::Outside,
             );
         }
+    }
+    if frame.env > 0.001 {
         let a = (frame.env * f32::from(p.accent_stroke.a())).round() as u8;
         let color = egui::Color32::from_rgba_unmultiplied(
             p.accent_stroke.r(),
