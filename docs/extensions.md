@@ -371,6 +371,8 @@ if not context.get("confirmed"):
 
 回 `{"result": {}}` 后**尽快自行退出**（建议 ≤ 1 s），否则宿主强杀。
 
+> 提示：Windows 上用 Rust 编写的扩展，返回 `result` 并 flush 后应尽快结束进程——正常从 `main` 返回会走 CRT/DLL 卸载清理，高载下偶发拖过 1 s 窗口被判强杀；可在 flush 后直接以退出码 0 结束进程。
+
 ---
 
 ## 6. 反向请求：`host/*`
