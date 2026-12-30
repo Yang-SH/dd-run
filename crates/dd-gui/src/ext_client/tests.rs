@@ -1,4 +1,5 @@
 use super::*;
+use dd_host::process::TIMEOUT_TOP_LEVEL_COMMANDS;
 use dd_protocol::model::{CommandRef, Sender};
 
 /// 最小内置规格夹具（供 in-process 分支验证）。
@@ -94,4 +95,57 @@ fn open_without_any_source_errors() {
         "应为 NoRegistration，实际 {err:?}"
     );
     assert!(err.to_string().contains("无注册信息"), "got {err}");
+}
+
+/// §3.1：in-process 超时按协议方法映射到 `dd_host::process` 既有常量，与子进程路径同口径。
+#[test]
+fn inprocess_timeout_maps_protocol_table() {
+    assert_eq!(
+        inprocess_timeout(METHOD_INITIALIZE, None),
+        TIMEOUT_INITIALIZE
+    );
+    assert_eq!(
+        inprocess_timeout(METHOD_TOP_LEVEL_COMMANDS, None),
+        INPROCESS_CALL_TIMEOUT
+    );
+    assert!(
+        INPROCESS_CALL_TIMEOUT >= TIMEOUT_TOP_LEVEL_COMMANDS,
+        "top_level 内置余量不得低于协议默认建议值"
+    );
+    assert_eq!(
+        inprocess_timeout(METHOD_FALLBACK_COMMANDS, None),
+        TIMEOUT_FALLBACK_COMMANDS
+    );
+    assert_eq!(
+        inprocess_timeout(METHOD_GET_COMMAND, None),
+        TIMEOUT_GET_COMMAND
+    );
+    assert_eq!(inprocess_timeout(METHOD_GET_ITEMS, None), TIMEOUT_GET_ITEMS);
+    assert_eq!(inprocess_timeout(METHOD_INVOKE, None), TIMEOUT_INVOKE);
+    // 未知方法回落 `INPROCESS_CALL_TIMEOUT`。
+    assert_eq!(
+        inprocess_timeout("some_unknown_method", None),
+        INPROCESS_CALL_TIMEOUT
+    );
+}
+
+/// 测试注入的 `timeout_override` 对任意方法都优先返回（生产恒为 `None`）。
+#[test]
+fn inprocess_timeout_override_wins() {
+    let injected = Some(Duration::from_millis(50));
+    for method in [
+        METHOD_INITIALIZE,
+        METHOD_TOP_LEVEL_COMMANDS,
+        METHOD_FALLBACK_COMMANDS,
+        METHOD_GET_ITEMS,
+        METHOD_GET_COMMAND,
+        METHOD_INVOKE,
+        "some_unknown_method",
+    ] {
+        assert_eq!(
+            inprocess_timeout(method, injected),
+            Duration::from_millis(50),
+            "方法 {method} 的注入超时应优先生效"
+        );
+    }
 }
