@@ -17,13 +17,9 @@
 use crate::ext_client::ExtClient;
 use dd_protocol::messages::error_codes;
 use dd_protocol::model::CommandItem;
-use std::time::Duration;
 
 use crate::aggregator;
 use crate::state::PanelItem;
-
-/// `fallback_commands` 的协议超时（协议 §10：2000 ms）。
-pub const FALLBACK_TIMEOUT: Duration = Duration::from_millis(2_000);
 
 /// 兜底模板的「按查询过滤」机读标签（协议 §6.2，`tags` 既有字段、零协议改动）：
 /// 带 [`FALLBACK_TAG_EXPR`] 的模板只在查询**看起来像表达式**时展示，带

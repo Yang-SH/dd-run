@@ -165,24 +165,18 @@ fi
 # 10-11 旧件 832,512 B）。两条路径都显式声明，避免「构建成功但包是旧的」。
 TARGET="x86_64-pc-windows-gnu"
 REL="target/${TARGET}/release"
-EMBED="crates/dd-gui/assets/embed"
 
 # 2) 构建 dd-ext（release）——产出内置 bin（dev/调试 + 第三方兼容，不内嵌）；
 #    文件搜索已并入内置 in-process（2026-12-25），不再构建/归集独立 sidecar。
-echo "==> [1/4] 构建 dd-ext（release）"
+echo "==> [1/3] 构建 dd-ext（release）"
 cargo ${TOOLCHAIN} build --release --target "$TARGET" -p dd-ext
 
-# 3) 清理 assets/embed/ 中残留的内置 exe（M9 起不再内嵌；确保 build.rs 恒生成空表）。
-echo "==> [2/4] 清理内嵌目录（M9 起不再内嵌内置）"
-mkdir -p "$EMBED"
-rm -f "$EMBED"/*.exe
-
-# 4) 构建宿主 dd-gui → 产物 dd-run.exe（build.rs 见 assets/embed 无 exe → 不内嵌）。
-echo "==> [3/4] 构建宿主 dd-gui（→ dd-run.exe，纯宿主单文件）"
+# 3) 构建宿主 dd-gui → 产物 dd-run.exe（纯宿主单文件）。
+echo "==> [2/3] 构建宿主 dd-gui（→ dd-run.exe，纯宿主单文件）"
 cargo ${TOOLCHAIN} build --release --target "$TARGET" -p dd-gui --bin dd-run
 
-# 5) 归集单文件到 dist/
-echo "==> [4/4] 产出单文件到 dist/"
+# 4) 归集单文件到 dist/
+echo "==> [3/3] 产出单文件到 dist/"
 VER=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
 OUT="dist/dd-run-${VER}.exe"
 mkdir -p dist

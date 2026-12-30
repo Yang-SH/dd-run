@@ -157,7 +157,7 @@
 
 - 注册事实源 = `dd-host` 的 `builtin::BUILTINS` 硬编码表（id / 名称 / frozen / capabilities，与各扩展 `initialize` 自述对齐；`com.ddrun.filesearch` 在 `#[cfg(windows)]` 表项中）；GUI 侧据此产出内置注册项，并靠 `merge_builtins` 并入聚合结果——**内置 id 最优先**，用户/sidecar 清单不能覆盖或顶替同名内置扩展。
 - **运行形态 = 宿主进程内（in-process）**：内置扩展**不再各自 `spawn` 子进程**，而是由宿主进程内经 `dd_ext::serve_line` 直调。文件搜索（`com.ddrun.filesearch`）于 2026-12-25 由随包 sidecar 迁入 `dd_ext::builtins::filesearch`：运行期配置（Everything 开关、索引范围/排除等）经宿主内存覆盖表下发（`DDRUN_DISABLE_EVERYTHING` / `DD_EXT_CFG_*` 进程环境变量保留作独立运行与 `dd-run-cli --conformance` 的兜底），图标/索引状态变化经宿主有界通知队列送达；`get_items` 维持 2000ms 超时口径。
-- ⚠️ **`dd-gui::embedded` 模块现状（M9 B4 起）**：`build.rs` 的 `EMBED_EXES` 已清空为 `&[]`，`EMBEDDED` 恒为空表、`materialize()` 恒返回 `None`。该模块保留为将来内嵌静态资源的扩展点；**不再有内置 exe 被内嵌或物化**，`%APPDATA%/dd-run/cache/embedded/` 亦不再被填充。
+- ⚠️ **内嵌物化机制现状**：M9 后已无内嵌 exe 物化机制，原 `embedded` 模块与 `build.rs` 生成表已删除；**不再有内置 exe 被内嵌或物化**，`%APPDATA%/dd-run/cache/embedded/` 亦不再被填充。
 - ⚠️ **ADR-1 的适用边界**：进程隔离现在只覆盖**第三方扩展**——内置扩展（含文件搜索）走 in-process，不 spawn、不共用子进程生命周期实现。详见 [`implementation.md`](./implementation.md) 的 ADR-1 修订表述与 [`archive/m9-inprocess-builtins.md`](./archive/m9-inprocess-builtins.md)。
 
 **随包 sidecar 已退役（2026-12-25）**：`com.ddrun.filesearch` 原先是唯一的清单注册型官方扩展（曾以仓库示例清单 `examples/extensions.d/` 下对应 JSON 随 `dist/extensions.d/` 分发）；并入内置后清单示例与随包归集均已删除。老版本残留的 `extensions.d/com.ddrun.filesearch.json` 会在扫描层被静默忽略（不产生错误跳过/设置页警告行），内建注册表提供同 id 内置项。`examples/extensions.d/` 仍可放第三方/示例清单供开发调试。

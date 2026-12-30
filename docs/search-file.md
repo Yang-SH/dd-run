@@ -181,7 +181,7 @@
 
 1. **超时预算倒挂**：宿主 `TIMEOUT_GET_ITEMS = 2000ms`（`dd-host/src/process.rs`）> crate 默认 3000ms → 必须显式设 **1000–1200ms**（与 `ES_TIMEOUT=1200ms` 同口径），单请求总耗时 ≤2000ms。
 2. **client 必须可失效重建**：宿主 warm 进程池（LRU 8）使 `dd-ext-search` 长驻，Everything 重启后静态持有的 client 会永久失效 → 用 `shared()` 的 `Arc` 语义（全部引用释放后自动重建）+ 探活重建阈值，禁止自建全局 `LazyLock`。
-3. **依赖形态**：crate 依赖写在 `[target.'cfg(windows)'.dependencies]`，为读取 FILETIME 复用既有 **`windows-sys 0.61`**；**不引入 `windows 0.62`**（原文档此条为误写，已更正，见 §2.2）。`dd-ext-search` 不在 `EMBED_EXES`，依赖膨胀只影响 sidecar 体积。
+3. **依赖形态**：crate 依赖写在 `[target.'cfg(windows)'.dependencies]`，为读取 FILETIME 复用既有 **`windows-sys 0.61`**；**不引入 `windows 0.62`**（原文档此条为误写，已更正，见 §2.2）。
 4. **默认 feature 须关闭**：`default-features = false`，否则可能拉入 `tokio`/`folder`/`pe`，与「禁止异步运行时」冲突。
 
 > 评审结论、分阶段步骤、测试流程、量化验收与不通过处理均已落地，过程见 [`docs/archive/search-file-history-2026-12-14.md`](./archive/search-file-history-2026-12-14.md)；**现行约束看 §7.0，缺陷修复看 §7.6**。

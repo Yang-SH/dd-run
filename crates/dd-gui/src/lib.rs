@@ -19,8 +19,6 @@
 //!   不可用"，恢复后清零；验收 A8）；
 //! - [`theme`]：M5 批次 3 ueli 皮肤 token 源（设计稿 05 表 → 亮/暗双 `Visuals`；
 //!   绘制层经 [`theme::Palette`] 取组件色，本模块是唯一 token 源）；
-//! - [`embedded`]：M6 单文件分发——把 5 个内置扩展 exe 内嵌进宿主（build.rs +
-//!   `assets/embed/`），运行时物化到缓存目录供 spawn（进程隔离不变）；
 //! - [`app`]：业务编排（PaletteApp 状态机、进程池、协议时序；拆分自 main.rs）；
 //! - [`ui`]：绘制层（面板/列表/设置页/浮层；拆分自 main.rs）；
 //! - [`platform`]：系统副作用（字体加载、窗口定位、提权/资源管理器动作）；
@@ -34,7 +32,6 @@ pub mod aggregator;
 pub mod app;
 /// R-25：崩溃取证——panic hook 追加写 `%APPDATA%\dd-run\logs\panic.log`。
 pub mod crashlog;
-pub mod embedded;
 /// M9 B3：扩展客户端统一抽象（内置 in-process / 第三方·sidecar 子进程）。
 pub mod ext_client;
 /// M9 B2：内置扩展 in-process 适配器（直接 `serve_line`，不 spawn 子进程）。

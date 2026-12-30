@@ -62,13 +62,13 @@
 |---|---|
 | 入口产物 | `dist/dd-run-<ver>.exe`（Windows，CI 构建；版本随 workspace `Cargo.toml`）+ Releases 上的便携 zip |
 | 非 Windows 包（O6） | `dist/dd-run-<ver>-linux-<arch>.tar.gz` / `dist/dd-run-<ver>-macos-<arch>.tar.gz`：单二进制 `dd-run` + `README-dist.txt`（运行时系统库清单 / 数据目录 / 使用说明）。文件搜索为 Windows 专属内置扩展，非 Windows 平台不注册；这些包无签名面。运行需系统字体（中文需 CJK 字体，如 `fonts-noto-cjk`） |
-| 打包方式（M9） | 已启用内置扩展进程内化编译：宿主直接驱动 `dd_ext::serve_line`，不再内嵌任何扩展 exe，也不随包携带 sidecar；`dd-gui/build.rs` 内嵌空表，`assets/embed/` 为遗留临时目录，已 gitignore |
+| 打包方式（M9） | 已启用内置扩展进程内化编译：宿主直接驱动 `dd_ext::serve_line`，不再内嵌任何扩展 exe，也不随包携带 sidecar |
 | 扩展发现 | 宿主扫描数据目录的 `extensions.d/` 与可执行文件同目录的 `extensions.d/`（第三方扩展按子进程运行）；同 id 时查找优先级为 **内置 > 用户数据目录 > sidecar**（内置扩展不可被磁盘清单覆盖）。历史随包文件搜索 id（`com.ddrun.filesearch`）的残留清单会被静默忽略 |
 | 宿主签名 | **未做 Authenticode 签名**（2026-12-13 核对 SignPath Foundation 的 OSS 资助计划：其申请必填「使用度/受信任」证据，本仓尚无，故不申请；见 [code-signing-evaluation §5.7](./docs/archive/code-signing-evaluation-2026-11-22.md)）。首次运行 Windows 会显示 UAC「未知发布者」，被 SmartScreen 拦截时点「更多信息 → 仍要运行」即可；产物哈希 + `SHA256SUMS` + build provenance + 扩展 `.sig` 均不受影响 |
 | 入口命名 | `dd-run-<ver>.exe` = 分发宿主（构建产物为 `dd-run.exe`，归集时复制为版本化文件名；crate 名仍 `dd-gui`）；M0 CLI 改名 `dd-run-cli.exe`（保留自检能力、让出产物名） |
 | 一键出包 | `bash tools/package.sh`——按平台分支：Windows 使用 `+stable-x86_64-pc-windows-gnu` 工具链（先 build `dd-ext` → build `dd-gui --bin dd-run` → 单文件产物归集到 `dist/`；裸 `cargo` 在 MSVC 下会找不到 `std`）；Linux/macOS 以显式 `--target` 宿主三元组构建（§5.7 去 pin 后与宿主默认一致，保留为显式声明）并打 `tar.gz` |
 | 发版自动化 | tag 推送 → `.github/workflows/release.yml`：三平台 job 构建、attest 并上传候选；publish job 校验产物、生成 SHA256SUMS，先以 draft 上传全部资产，待所有平台成功后统一发布 |
-| 仓库纯净度 | 源码树不含任何二进制（`/dist/`、`/crates/dd-gui/assets/embed/*.exe` 均 gitignore） |
+| 仓库纯净度 | 源码树不含任何二进制（`/dist/` 已 gitignore） |
 | 验证口径 | `node tools/test-suite.mjs run quality --platform <platform>` / `run core` / `run cli-integration` **全绿**；注册套件、视图、退出码与产物见 [`docs/testing.md`](./docs/testing.md) |
 
 **为什么不做安装器 / 文件搜索为何已并入内置**：项目 MVP 阶段显式选择"简单可实现"——免安装绿色 zip 满足"零安装仪式"，且不必为注册表 / 安装卸载 / 升级脚本付复杂度（M7 批次 7.3 曾探索 Inno Setup 安装器，后按决策放弃，不留安装器代码）。文件搜索早期按 sidecar 分发（M7 批次 7.4 取舍记档，见 [`docs/implementation.md`](./docs/implementation.md) §5）；M9 的 in-process 内置框架成熟后，2026-12-25 将其并入内置扩展，随宿主单文件分发，Everything 仍为可选后端（缺失时回落本地索引）。
