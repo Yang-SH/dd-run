@@ -66,7 +66,7 @@
 | 扩展发现 | 宿主扫描数据目录的 `extensions.d/` 与可执行文件同目录的 `extensions.d/`（第三方扩展按子进程运行）；同 id 时查找优先级为 **内置 > 用户数据目录 > sidecar**（内置扩展不可被磁盘清单覆盖）。历史随包文件搜索 id（`com.ddrun.filesearch`）的残留清单会被静默忽略 |
 | 宿主签名 | **未做 Authenticode 签名**（2026-12-13 核对 SignPath Foundation 的 OSS 资助计划：其申请必填「使用度/受信任」证据，本仓尚无，故不申请；见 [code-signing-evaluation §5.7](./docs/archive/code-signing-evaluation-2026-11-22.md)）。首次运行 Windows 会显示 UAC「未知发布者」，被 SmartScreen 拦截时点「更多信息 → 仍要运行」即可；产物哈希 + `SHA256SUMS` + build provenance + 扩展 `.sig` 均不受影响 |
 | 入口命名 | `dd-run-<ver>.exe` = 分发宿主（构建产物为 `dd-run.exe`，归集时复制为版本化文件名；crate 名仍 `dd-gui`）；M0 CLI 改名 `dd-run-cli.exe`（保留自检能力、让出产物名） |
-| 一键出包 | `bash tools/package.sh`——按平台分支：Windows 使用 `+stable-x86_64-pc-windows-gnu` 工具链（先 build `dd-ext` → build `dd-gui --bin dd-run` → 单文件产物归集到 `dist/`；裸 `cargo` 在 MSVC 下会找不到 `std`）；Linux/macOS 以显式 `--target` 宿主三元组构建（§5.7 去 pin 后与宿主默认一致，保留为显式声明）并打 `tar.gz` |
+| 一键出包 | `bash tools/package.sh`——按平台分支：Windows 使用 `+stable-x86_64-pc-windows-gnu` 工具链（build `dd-gui --bin dd-run` → 单文件产物归集到 `dist/`；裸 `cargo` 在 MSVC 下会找不到 `std`）；Linux/macOS 以显式 `--target` 宿主三元组构建（§5.7 去 pin 后与宿主默认一致，保留为显式声明）并打 `tar.gz` |
 | 发版自动化 | tag 推送 → `.github/workflows/release.yml`：三平台 job 构建、attest 并上传候选；publish job 校验产物、生成 SHA256SUMS，先以 draft 上传全部资产，待所有平台成功后统一发布 |
 | 仓库纯净度 | 源码树不含任何二进制（`/dist/` 已 gitignore） |
 | 验证口径 | `node tools/test-suite.mjs run quality --platform <platform>` / `run core` / `run cli-integration` **全绿**；注册套件、视图、退出码与产物见 [`docs/testing.md`](./docs/testing.md) |

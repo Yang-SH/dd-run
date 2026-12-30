@@ -149,7 +149,7 @@
 - 命令以当前用户权限运行，没有沙箱；破坏性命令会触发二次确认，确认门是提醒而非强制拦截。
 - 终端和无头执行默认从用户主目录开始。
 
-实现：`crates/dd-ext/src/builtins/shell.rs`、`crates/dd-ext/src/bin/shell.rs`。
+实现：`crates/dd-ext/src/builtins/shell.rs`。
 
 ## 4. 设置与个性化
 

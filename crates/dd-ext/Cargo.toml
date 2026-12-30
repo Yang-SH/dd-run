@@ -75,22 +75,6 @@ everything-ipc = { version = "=0.1.4", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [[bin]]
-name = "dd-ext-apps"
-path = "src/bin/apps.rs"
-
-[[bin]]
-name = "dd-ext-calc"
-path = "src/bin/calc.rs"
-
-[[bin]]
 name = "dd-ext-system"
 path = "src/bin/system.rs"
 required-features = ["retired-builtins"]
-
-[[bin]]
-name = "dd-ext-websearch"
-path = "src/bin/websearch.rs"
-
-[[bin]]
-name = "dd-ext-shell"
-path = "src/bin/shell.rs"
