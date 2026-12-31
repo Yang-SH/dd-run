@@ -266,3 +266,30 @@ fn grouped_mode_drops_category_badge_but_keeps_informative_trail() {
         "分组态仍显失效直达红字"
     );
 }
+
+#[test]
+fn press_origin_in_rect_requires_down_and_origin_inside() {
+    let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(80.0, 40.0));
+    let inside = egui::pos2(50.0, 30.0);
+    let outside = egui::pos2(200.0, 30.0);
+    // 未按下：即使 origin 在 rect 内也不算按压。
+    assert!(
+        !press_origin_in_rect(false, Some(inside), rect),
+        "primary_down=false → 不按压"
+    );
+    // 按下但无 press_origin：不算按压。
+    assert!(
+        !press_origin_in_rect(true, None, rect),
+        "press_origin=None → 不按压"
+    );
+    // 按下且 origin 在 rect 内：按压成立。
+    assert!(
+        press_origin_in_rect(true, Some(inside), rect),
+        "按下且 origin 在 rect 内 → 按压"
+    );
+    // origin 在 rect 外：不按压。
+    assert!(
+        !press_origin_in_rect(true, Some(outside), rect),
+        "origin 在 rect 外 → 不按压"
+    );
+}

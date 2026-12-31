@@ -109,7 +109,9 @@ pub fn panel_tint_with_opacity(
 ///   跳变在半透明面板上即「应用栏目闪烁」——selected 玻璃化后扫动为半透明层
 ///   平滑过渡（accent 竖条仍由 `row.rs` 绘制，选中辨识度不变）；
 /// - **回退**（无材质 / 未生效）：`row_hover` / `row_selected` 实色——既有观
-///   感不变。
+///   感不变；
+/// - **pressed 按压档**：回退 / HC 实色 `row_pressed`；玻璃材质按材质分档生成
+///   黑色按压 scrim（云母加权 α 高于亚克力减重一档，暗主题 α 高于亮主题）。
 ///
 /// 供 `row.rs` 结果行专用；卡片/设置项等其余 hover 维持实色不变。
 #[derive(Debug, Clone, Copy)]
@@ -118,6 +120,8 @@ pub struct RowFills {
     pub hover: Color32,
     /// 选中行填充（材质档 = 玻璃；回退 = 实色 `row_selected`）。
     pub selected: Color32,
+    /// 按压填充（材质档 = 按压 scrim；回退 / HC = 实色 `row_pressed`）。
+    pub pressed: Color32,
 }
 
 pub fn row_fills(
@@ -137,6 +141,7 @@ pub fn row_fills(
         return RowFills {
             hover: p.row_hover,
             selected: s.row_sel,
+            pressed: p.row_pressed,
         };
     }
     // M1：hover 分档取自材质注册表（云母系加权 / 亚克力减重）——加档无需改本处。
@@ -146,9 +151,18 @@ pub fn row_fills(
         (false, RowFillProfile::Weighted) => Color32::from_rgba_unmultiplied(0, 0, 0, 18),
         (false, RowFillProfile::Light) => Color32::from_rgba_unmultiplied(0, 0, 0, 9),
     };
+    // 按压 scrim：黑色叠加压暗一档（云母加权 / 亚克力减重；暗主题 α 高于亮主题）。
+    // HC 下与 hover/selected 同口径回退现行实色 `row_pressed`。
+    let pressed = match (dark, backdrop_config(backdrop).row_fill) {
+        (true, RowFillProfile::Weighted) => Color32::from_rgba_unmultiplied(0, 0, 0, 44),
+        (true, RowFillProfile::Light) => Color32::from_rgba_unmultiplied(0, 0, 0, 24),
+        (false, RowFillProfile::Weighted) => Color32::from_rgba_unmultiplied(0, 0, 0, 32),
+        (false, RowFillProfile::Light) => Color32::from_rgba_unmultiplied(0, 0, 0, 18),
+    };
     RowFills {
         hover,
         selected: s.row_sel_glass,
+        pressed: if s.hc { p.row_pressed } else { pressed },
     }
 }
 

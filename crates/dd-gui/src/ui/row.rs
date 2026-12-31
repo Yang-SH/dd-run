@@ -17,6 +17,17 @@ const CAT_LABEL_MAX_W: f32 = 90.0;
 /// 中列标题与右列文本之间的间隙（px，与 B5 的 `cat_w + 12.0` 同口径）。
 const TRAIL_GAP: f32 = 12.0;
 
+/// 按压起点是否落在行矩形内（纯函数可单测）：仅主键处于按下态、且 `press_origin`
+/// 在行 rect 内才算「行内按下」。从行内按下拖出后 `hovered_now` 已不成立，按压
+/// 反馈不再显示——保持即时按压反馈含义，不做跨行拖拽按压。
+fn press_origin_in_rect(
+    primary_down: bool,
+    press_origin: Option<egui::Pos2>,
+    rect: egui::Rect,
+) -> bool {
+    primary_down && press_origin.is_some_and(|origin| rect.contains(origin))
+}
+
 // N6：新增 `highlight` 参数触发 clippy too_many_arguments（行渲染 UI 函数，
 // 参数均为同层句柄——拆分反而破坏调用点一致性，容许）。
 #[allow(clippy::too_many_arguments)]
@@ -44,6 +55,12 @@ pub(crate) fn draw_item_row(
     // v4.17a：`hover_enabled=false` = 鼠标自面板唤起后尚未动过（指针停在唤起
     // 前的残留位置）→ 不画 hover，避免与"第一项 keyboard 选中"抢视觉。
     let hovered_now = hover_enabled && ui.rect_contains_pointer(row_rect);
+    // 按压反馈：主键按下且按压起点落在本行内（`press_origin` 为按下帧锚点，
+    // 同帧移动不影响判定；拖出本行后 hover 不成立，按压不显示）。
+    let pressed_now = hovered_now
+        && ui.input(|i| {
+            press_origin_in_rect(i.pointer.primary_down(), i.pointer.press_origin(), row_rect)
+        });
     // M1：选中 / hover 填充 0.10s 过渡（FASTER）。目标值仍由既有状态机决定
     // （selected 优先于 hover；hovered_now 已含 hover_enabled——键盘主导 /
     // 唤起未动鼠标 / 模态时目标归零，残留 hover 自然淡出）。关闭动效与快照
@@ -65,7 +82,15 @@ pub(crate) fn draw_item_row(
     // 玻璃，回退档 = 实色 row_selected；与 hover 同为半透明/同族色）。
     // selected 行即使被 hover 也不画 hover（设计稿 §6.1 视觉一致性）。
     let base = theme::mix(egui::Color32::TRANSPARENT, fills.hover, hover_t);
-    let fill = theme::mix(base, fills.selected, sel_t);
+    // 按压中行直出 pressed 档；其余仍走 hover → selected 混合过渡。
+    // 鼠标悬停接管选中（见 panel::write_back_list_selection），按压行通常同时
+    // 是选中行；若排除 selected，按压反馈永远不可见。选中辨识的 accent 竖条
+    // 由 `draw_row_indicators` 独立绘制，按压期间仍保留，松手即回 selected 填充。
+    let fill = if pressed_now {
+        fills.pressed
+    } else {
+        theme::mix(base, fills.selected, sel_t)
+    };
 
     let framed = egui::Frame::default()
         .fill(fill)

@@ -460,13 +460,16 @@ fn row_fills_are_material_aware() {
         let f = row_fills(true, backdrop, false);
         assert_eq!(f.hover, p_dark.row_hover);
         assert_eq!(f.selected, SurfacePalette::of(true).row_sel);
+        assert_eq!(f.pressed, p_dark.row_pressed);
         let f = row_fills(false, backdrop, false);
         assert_eq!(f.hover, p_light.row_hover);
         assert_eq!(f.selected, SurfacePalette::of(false).row_sel);
+        assert_eq!(f.pressed, p_light.row_pressed);
     }
     let f = row_fills(true, Backdrop::None, true);
     assert_eq!(f.hover, p_dark.row_hover);
     assert_eq!(f.selected, SurfacePalette::of(true).row_sel);
+    assert_eq!(f.pressed, p_dark.row_pressed);
     // 材质档 = 半透明玻璃（alpha < 255），且 selected 比 hover 重一档；
     // selected 改走 `row_sel_glass`（accent_stroke α18% / accent α12%）。
     let lm = row_fills(false, Backdrop::Mica, true);
@@ -482,6 +485,9 @@ fn row_fills_are_material_aware() {
             f.selected.a() > f.hover.a(),
             "selected 必须重于 hover（平滑过渡）"
         );
+        // pressed 为轻量按压 scrim：alpha < 64，且与 hover 可区分。
+        assert!(f.pressed.a() < 64, "pressed scrim alpha 必须 < 64");
+        assert_ne!(f.pressed, f.hover, "pressed 必须与 hover 可区分");
     }
     // 云母档强于亚克力档（hover）
     assert!(
@@ -497,6 +503,11 @@ fn row_fills_are_material_aware() {
     assert_eq!(dm.hover, Color32::from_rgba_unmultiplied(255, 255, 255, 20));
     assert_eq!(la.hover, Color32::from_rgba_unmultiplied(0, 0, 0, 9));
     assert_eq!(da.hover, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
+    // pressed scrim 定值锚点（黑色叠加；云母加权 > 亚克力减重，暗 > 亮）
+    assert_eq!(lm.pressed, Color32::from_rgba_unmultiplied(0, 0, 0, 32));
+    assert_eq!(la.pressed, Color32::from_rgba_unmultiplied(0, 0, 0, 18));
+    assert_eq!(dm.pressed, Color32::from_rgba_unmultiplied(0, 0, 0, 44));
+    assert_eq!(da.pressed, Color32::from_rgba_unmultiplied(0, 0, 0, 24));
     let light_sel = Color32::from_rgba_unmultiplied(
         p_light.accent.r(),
         p_light.accent.g(),
