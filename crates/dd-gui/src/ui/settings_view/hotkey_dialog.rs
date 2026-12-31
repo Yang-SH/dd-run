@@ -385,6 +385,7 @@ fn draw_hotkey_dialog_buttons(
     let mut save_clicked = false;
     let mut reset_clicked = false;
     let mut cancelled = false;
+    let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
     let row_w = ui.available_width();
     let (row, _) = ui.allocate_exact_size(egui::vec2(row_w, 32.0), egui::Sense::hover());
     let applying = app.hotkeys.hotkey_confirm.is_some();
@@ -421,13 +422,13 @@ fn draw_hotkey_dialog_buttons(
         && !unchanged
         && app.hotkeys.hotkey_pending.is_some()
         && (!is_command_slot || !app.hotkeys.command_slot_keyword.is_empty());
-    // 保存 = accent 主按钮（禁用 = card 底 + text_disabled，
+    // 保存 = accent 主按钮（禁用 = card 底 + disabled_text + border-strong 描边，
     // 仍绘制但点击不生效——无候选 / 未改动 / 应用中）。
     let (save_fill, save_tcol) = if save_enabled {
         // A-06：强调底前景随 HC 切换为 highlightText。
         (p.accent, p.on_accent())
     } else {
-        (p.card, p.text_disabled)
+        (p.card, s.disabled_text)
     };
     // A-4 平台例外：热键捕获期按键优先作为候选（钩子独占），
     // 按钮只做焦点环 + 鼠标，不做 Space/Enter 激活。
@@ -438,7 +439,7 @@ fn draw_hotkey_dialog_buttons(
         save_text,
         save_fill,
         save_tcol,
-        save_enabled,
+        !save_enabled,
         save_enabled,
         false,
         p.accent_hover,

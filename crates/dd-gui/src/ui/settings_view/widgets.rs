@@ -143,7 +143,7 @@ pub(crate) fn draw_card_header(
 }
 
 /// L2 小标题 / 分区标题（方案 v3.2 §5.3）：**无图标**；12/16 `semibold_title`
-/// `text2` + 8px + 1px 横向渐隐线（`mix(border, TRANSPARENT, t)`，t 自左 0 →
+/// `text` + 8px + 1px 横向渐隐线（`mix(border, TRANSPARENT, t)`，t 自左 0 →
 /// 右 1）；槽位高 20px，上下留白 4 / 6。HC 下不画渐隐线（`l2_divider = None`）。
 pub(crate) fn draw_section_title(ui: &mut egui::Ui, text: &str, p: &theme::Palette) {
     let dark = ui.visuals().dark_mode;
@@ -154,7 +154,7 @@ pub(crate) fn draw_section_title(ui: &mut egui::Ui, text: &str, p: &theme::Palet
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.label(crate::theme::semibold_title(text, 12.0).color(p.text2));
+            ui.label(crate::theme::semibold_title(text, 12.0).color(p.text));
             ui.add_space(8.0);
             let avail = ui.available_width().max(0.0);
             let (rect, _) = ui.allocate_exact_size(egui::vec2(avail, 20.0), egui::Sense::hover());

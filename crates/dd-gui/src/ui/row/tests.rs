@@ -100,6 +100,48 @@ fn hint_row_puts_subtitle_in_trail_column() {
 }
 
 #[test]
+fn help_row_puts_subtitle_in_trail_column_without_tag() {
+    // 速查页行（宿主虚拟、id `help:` 前缀）：右列 = 双语说明副标题，
+    // 不回落类别标签；无图标、不带标签。
+    let mut help = PanelItem::new("Escape");
+    help.id = "help:0".into();
+    help.ext_id = crate::aggregator::HOST_CUSTOM_EXT_ID.into();
+    help.subtitle = "关闭面板（根页）· 返回上级（嵌套页）".into();
+    help.result_category = Some("命令".into());
+    assert!(is_help_item(&help));
+    assert!(help.tags.is_empty(), "速查页行不带标签");
+    assert_eq!(
+        trail_full_for(&help, true).as_deref(),
+        Some("关闭面板（根页）· 返回上级（嵌套页）"),
+        "速查页行右列 = 副标题"
+    );
+
+    // 空副标题 → 右列留空，不塞空串
+    let mut bare = PanelItem::new("Escape");
+    bare.id = "help:1".into();
+    bare.ext_id = crate::aggregator::HOST_CUSTOM_EXT_ID.into();
+    bare.result_category = Some("命令".into());
+    assert!(is_help_item(&bare));
+    assert_eq!(trail_full_for(&bare, true), None);
+
+    // 非宿主扩展但同 `help:` 前缀 → 不被判为帮助项（身份键 = ext_id + id 前缀）
+    let mut foreign = PanelItem::new("帮助");
+    foreign.id = "help:2".into();
+    foreign.ext_id = "com.example.other".into();
+    foreign.subtitle = "第三方帮助条目".into();
+    foreign.result_category = Some("命令".into());
+    assert!(!is_help_item(&foreign));
+    assert_eq!(trail_full_for(&foreign, true).as_deref(), Some("命令"));
+
+    // 普通命令行不误判：副标题不进右列，仍取类别标签
+    let mut cmd = PanelItem::new("打开设置");
+    cmd.subtitle = "打开设置页".into();
+    cmd.result_category = Some("命令".into());
+    assert!(!is_help_item(&cmd));
+    assert_eq!(trail_full_for(&cmd, true).as_deref(), Some("命令"));
+}
+
+#[test]
 fn window_row_puts_process_name_in_trail_column() {
     // 窗口行：右列 = 所属应用/进程名（UWP 框架窗口 = 影子应用显示名，如
     // 「设置」），不再是恒为「窗口」的类别标签。
