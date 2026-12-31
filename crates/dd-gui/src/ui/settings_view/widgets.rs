@@ -660,6 +660,7 @@ fn draw_opacity_slider(
             }
         }
     }
+    let thumb_r = slider_thumb_radius(enabled, ui, rect, &resp);
     // 轨：4px 圆角 2，垂直居中（S-14 medium 档：行 32 / 轨 4 / 拇指 20）
     let rail_y = rect.center().y;
     let rail = egui::Rect::from_min_max(
@@ -691,18 +692,38 @@ fn draw_opacity_slider(
             },
         );
     }
-    // 钮：20px 无描边；拇指色 = compound（禁用置灰）
+    // 钮：无描边；拇指色 = compound（禁用置灰）；半径随活动态 10 / 11 切换。
     let thumb_center = egui::pos2(
-        fill_right.clamp(rail.left() + 10.0, rail.right() - 10.0),
+        fill_right.clamp(rail.left() + thumb_r, rail.right() - thumb_r),
         rail_y,
     );
     let thumb_fill = if enabled { p.accent_compound } else { p.border };
-    ui.painter().circle_filled(thumb_center, 10.0, thumb_fill);
+    ui.painter()
+        .circle_filled(thumb_center, thumb_r, thumb_fill);
     // A-4/A-01：焦点环（数值键步进见上方 A-5/A-03 块）。
     if enabled && resp.has_focus() {
         crate::ui::focus::paint_focus_ring(ui.painter(), rect, egui::CornerRadius::same(4), p);
     }
     (changed, released)
+}
+
+/// 滑杆拇指半径：启用态下 hover / 按下 / 拖动中放大一档（10 → 11）；禁用态与
+/// 其余状态保持 10。
+fn slider_thumb_radius(
+    enabled: bool,
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    resp: &egui::Response,
+) -> f32 {
+    if enabled
+        && (crate::ui::focus::hover_ok(ui, rect)
+            || resp.dragged()
+            || resp.is_pointer_button_down_on())
+    {
+        11.0
+    } else {
+        10.0
+    }
 }
 
 /// 指针横坐标 → 0–100 档位（纯函数，供单测；宽度非正防除零）。
@@ -753,6 +774,8 @@ pub(crate) fn draw_switch_fn(ui: &mut egui::Ui, on: bool, label: &str, p: &theme
     // A-4：模态/禁用经 `hover_ok` 阻断。
     let hovered_now = crate::ui::focus::hover_ok(ui, rect);
     point_cursor(ui, hovered_now);
+    // 按压反馈：hover 且指针保持按下；HC 跳过压暗（高对比仅用现行 token）。
+    let pressed_now = hovered_now && resp.is_pointer_button_down_on();
     let radius = egui::CornerRadius::same(10);
     // F-08：开/关与 hover 两维 0.10s 插值（轨道色 + 拇指位置同步）。
     // 动画态只跟控件身份（Response id）：不能用屏幕坐标——滚动时坐标逐帧变化，
@@ -764,8 +787,14 @@ pub(crate) fn draw_switch_fn(ui: &mut egui::Ui, on: bool, label: &str, p: &theme
     let ht = theme::anim_bool(ui.ctx(), id.with("hover"), hovered_now, theme::FASTER);
     let off_fill = theme::mix(s.ctl_fill, s.ctl_hover, ht);
     let on_fill = theme::mix(p.accent_compound, p.accent_hover, ht);
-    ui.painter()
-        .rect_filled(rect, radius, theme::mix(off_fill, on_fill, t));
+    let track = theme::mix(off_fill, on_fill, t);
+    // 按下态轨道压暗一档（HC 跳过，保持现行描边/填充对比）。
+    let track = if pressed_now && !s.hc {
+        track.gamma_multiply(0.9)
+    } else {
+        track
+    };
+    ui.painter().rect_filled(rect, radius, track);
     let off_cx = rect.left() + 1.0 + 9.0;
     let on_cx = rect.right() - 1.0 - 9.0;
     let knob_cx = off_cx + (on_cx - off_cx) * t;

@@ -297,9 +297,16 @@ fn draw_ctx_menu_entry(
     // 在本应用链路已知失效）；hover 与键盘焦点同为
     // row_hover 底（10B.1）。淡出期间不再响应 hover。
     let hovered = !exiting && ui.rect_contains_pointer(rect);
+    // 按压反馈：hover 且指针在项上保持按下；淡出期间 `hovered` 已为 false，不显示。
+    let pressed_now = hovered && resp.is_pointer_button_down_on();
     if hovered || (!exiting && entry_i == focus) {
+        let fill = if pressed_now {
+            p.row_pressed
+        } else {
+            p.row_hover
+        };
         ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(4), p.row_hover);
+            .rect_filled(rect, egui::CornerRadius::same(4), fill);
     }
     let activated = !exiting && resp.clicked();
     // C-07：hover/键盘焦点时图标转 accent_stroke，
