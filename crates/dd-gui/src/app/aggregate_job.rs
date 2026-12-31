@@ -108,9 +108,12 @@ impl AggregateEvent {
 /// 后台线程执行首屏收集（不阻塞 UI，A12）：扫描 → 注入搜索引擎配置 →
 /// M3 分流（frozen 读桩 / fresh spawn）→ **完成序逐扩展回传** → 收尾。
 ///
-/// `engines_json` = `Settings::search_engines_env()`：spawn `dd-ext-websearch`
-/// 前注入其进程环境（可配置搜索引擎，2026-09-05）。`ext_settings` 同法注入
-/// （`DD_EXT_CFG_*`，含索引范围）；文件搜索已并入内置 in-process（2026-12-25）：
+/// `engines_json` = `Settings::search_engines_env()`：内置 websearch 自 M9 起
+/// in-process，引擎表经内存通道 `set_configured_engines_json` 注入（见下方
+/// 注释；可配置搜索引擎，2026-09-05）；同值仍写入 `entry.env` 的
+/// `DD_WEBSEARCH_ENGINES`（`inject_websearch_env`，只对进程模式扩展生效，
+/// 保留给进程模式/兼容）。`ext_settings` 经 `DD_EXT_CFG_*` 写入 `entry.env`
+/// 给进程模式扩展（含索引范围）；文件搜索已并入内置 in-process（2026-12-25）：
 /// 其运行期配置改走扩展侧内存覆盖表（`apply_filesearch_host_config`），不再落
 /// `entry.env`。**Meta 是扫描原样**（发送于注入之前），宿主在
 /// `apply_aggregate_meta` / `apply_aggregate_full` 赋值 `pool.exts` 后补

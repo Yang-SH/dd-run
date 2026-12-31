@@ -44,8 +44,9 @@ mod tests;
 pub struct Settings {
     pub theme: ThemePref,
     pub open_view: OpenView,
-    /// 启用的搜索引擎（面板「网络搜索」分组按此渲染；经
-    /// `DD_WEBSEARCH_ENGINES` 环境变量传给 dd-ext-websearch）。
+    /// 启用的搜索引擎（面板「网络搜索」分组按此渲染；内置 websearch（in-process）
+    /// 经内存通道 `set_configured_engines_json` 注入，进程模式扩展仍走
+    /// `DD_WEBSEARCH_ENGINES` 环境变量）。
     #[serde(deserialize_with = "persist::de_search_engines")]
     pub search_engines: Vec<SearchEngine>,
     /// 窗口材质（v4.7 D30；默认云母，材质不可用场景由渲染层回退不透明）。
@@ -492,9 +493,10 @@ impl Settings {
         }
         v.to_string()
     }
-    /// 引擎表 → `DD_WEBSEARCH_ENGINES` 环境变量值（紧凑 JSON 数组）。
-    ///
-    /// 配置通道 = 进程环境（manifest `entry.env` 既有机制）——协议 v1.0 冻结，
+    /// 引擎表 → 紧凑 JSON 数组。同一份值经两条通道下发：① 内置 websearch
+    /// （in-process）走内存注入 `dd_ext::builtins::websearch::set_configured_engines_json`
+    /// （主通道）；② 进程模式扩展走 `entry.env` 的 `DD_WEBSEARCH_ENGINES`
+    /// （manifest `entry.env` 既有机制，保留给进程模式/兼容）。协议 v1.0 冻结、
     /// 零协议字段新增；扩展侧未注入/非法时回落其内置默认表。
     pub fn search_engines_env(&self) -> String {
         serde_json::Value::Array(
