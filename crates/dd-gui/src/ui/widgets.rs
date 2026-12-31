@@ -460,10 +460,23 @@ pub(crate) fn paint_gradient_hline(
     painter.add(egui::Shape::mesh(mesh));
 }
 
-/// 列表分组标题行（方案 v3.2 §9）：前导 6px 品牌蓝圆点 + 12/16 `text3`；
-/// HC 不绘制圆点（保持现行左缩进 10px）。
-pub(crate) fn draw_list_group_header(ui: &mut egui::Ui, section: &str, p: &theme::Palette) {
+/// 分组标题圆点后到标签的缩进：标签左缘对齐结果行标题列（图标格
+/// `m.icon_cell` + 图标间距 [`LIST_ICON_GAP`] − 圆点宽 6），随密度档联动。
+pub(crate) fn group_header_label_gap(icon_cell: f32) -> f32 {
+    icon_cell + theme::LIST_ICON_GAP - 6.0
+}
+
+/// 列表分组标题行（方案 v3.2 §9）：标题左缘按密度档对齐到结果行标题列；
+/// 非 HC 前导 6px 品牌蓝圆点 + 12/16 `text2`；HC 不绘制圆点（保持现行左
+/// 缩进 10px），标签颜色与其余排版不变。
+pub(crate) fn draw_list_group_header(
+    ui: &mut egui::Ui,
+    section: &str,
+    p: &theme::Palette,
+    m: theme::ListMetrics,
+) {
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
         let s = theme::SurfacePalette::of(ui.visuals().dark_mode);
         if s.hc {
             ui.add_space(10.0);
@@ -472,9 +485,9 @@ pub(crate) fn draw_list_group_header(ui: &mut egui::Ui, section: &str, p: &theme
             let (dot_rect, _) = ui.allocate_exact_size(egui::vec2(6.0, 18.0), egui::Sense::hover());
             ui.painter()
                 .circle_filled(dot_rect.center(), 3.0, p.accent_stroke);
-            ui.add_space(6.0);
+            ui.add_space(group_header_label_gap(m.icon_cell));
         }
-        ui.label(theme::semibold_title(section, 12.0).color(p.text3));
+        ui.label(theme::semibold_title(section, 12.0).color(p.text2));
     });
 }
 

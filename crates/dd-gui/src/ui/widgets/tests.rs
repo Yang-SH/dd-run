@@ -1,5 +1,13 @@
 use super::*;
 
+/// 分组标题圆点后缩进随密度档图标格联动：标准 30 / 紧凑 26 / 宽松 34。
+#[test]
+fn group_header_label_gap_follows_icon_cell() {
+    assert_eq!(group_header_label_gap(crate::theme::LIST_ICON_CELL), 30.0);
+    assert_eq!(group_header_label_gap(20.0), 26.0);
+    assert_eq!(group_header_label_gap(28.0), 34.0);
+}
+
 fn rect(x: f32, y: f32, w: f32, h: f32) -> egui::Rect {
     egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
 }
