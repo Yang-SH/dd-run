@@ -262,3 +262,78 @@ fn wants_unknown_is_true_then_false_after_state() {
     store.store("nope", "X", Vec::new());
     assert!(!store.wants("nope"));
 }
+
+/// 跨 crate 契约（替代已移除的 `roundtrip_builtins` 兜底契约）：真实内置规格
+/// 经 RPC 层 `fallback_commands`（`dd_ext::serve_line`，与宿主 in-process 调用
+/// 同一条入口）返回的兜底模板，标签必须与宿主过滤常量一致——calc 带
+/// [`FALLBACK_TAG_EXPR`]、shell 带 [`FALLBACK_TAG_CMD`]、websearch 不带标签
+/// （恒展示）；再经 [`fallback_applies`] 确认中文输入不再冒出「= 测试」「运行 测试」。
+#[test]
+fn real_builtin_fallback_tags_match_host_filter() {
+    let specs = dd_ext::builtins::builtin_specs();
+    let fallback_templates = |id: &str| -> Vec<CommandItem> {
+        let spec = specs
+            .iter()
+            .find(|s| s.id == id)
+            .unwrap_or_else(|| panic!("内置注册表缺少 {id}"));
+        let (out, _) = dd_ext::serve_line(
+            spec,
+            r#"{"jsonrpc":"2.0","id":1,"method":"fallback_commands","params":{}}"#,
+        );
+        let resp = out.first().unwrap_or_else(|| panic!("{id} 未返回响应"));
+        assert!(
+            resp.get("error").is_none(),
+            "{id} fallback_commands 报错：{resp}"
+        );
+        serde_json::from_value(resp["result"]["commands"].clone())
+            .unwrap_or_else(|e| panic!("{id} 兜底模板反序列化失败：{e}"))
+    };
+    let has_tag = |c: &CommandItem, tag: &str| {
+        c.tags
+            .as_deref()
+            .is_some_and(|tags| tags.iter().any(|t| t == tag))
+    };
+
+    let calc = fallback_templates("com.ddrun.calc");
+    assert!(!calc.is_empty(), "calc 应返回兜底模板");
+    assert!(
+        calc.iter().all(|c| has_tag(c, FALLBACK_TAG_EXPR)),
+        "calc 兜底模板必须带 {FALLBACK_TAG_EXPR}"
+    );
+    assert!(
+        !fallback_applies(&calc[0], "测试"),
+        "中文输入不应出现「= 测试」"
+    );
+    assert!(
+        fallback_applies(&calc[0], "2+2*3"),
+        "算式输入应放行 calc 兜底"
+    );
+
+    let shell = fallback_templates("com.ddrun.shell");
+    assert!(!shell.is_empty(), "shell 应返回兜底模板");
+    assert!(
+        shell.iter().all(|c| has_tag(c, FALLBACK_TAG_CMD)),
+        "shell 兜底模板必须带 {FALLBACK_TAG_CMD}"
+    );
+    assert!(
+        !fallback_applies(&shell[0], "测试"),
+        "中文输入不应出现「运行 测试」"
+    );
+    assert!(
+        fallback_applies(&shell[0], "notepad 测试.txt"),
+        "命令输入应放行 shell 兜底"
+    );
+
+    let websearch = fallback_templates("com.ddrun.websearch");
+    assert!(!websearch.is_empty(), "websearch 应返回默认引擎兜底模板");
+    assert!(
+        websearch
+            .iter()
+            .all(|c| !has_tag(c, FALLBACK_TAG_EXPR) && !has_tag(c, FALLBACK_TAG_CMD)),
+        "websearch 兜底模板不带按输入形态过滤的标签（恒展示）"
+    );
+    assert!(fallback_applies(&websearch[0], "测试"));
+
+    // apps 无兜底能力：RPC 层同样回空列表（防御口径）。
+    assert!(fallback_templates("com.ddrun.apps").is_empty());
+}
