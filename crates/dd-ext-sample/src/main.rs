@@ -107,6 +107,26 @@ fn main() {
         }
     }
     log("退出");
+    #[cfg(windows)]
+    exit_after_close();
+}
+
+/// §6.6：close result 已写出并 flush。Windows 上正常从 main 返回会走 CRT/DLL
+/// 卸载清理，高载下偶发超过宿主 1 s 退出窗口（被判 ForceKilled）；与
+/// `dd-ext::run` 同口径，直接结束进程（退出码 0）。
+#[cfg(windows)]
+fn exit_after_close() -> ! {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn TerminateProcess(h_process: *mut std::ffi::c_void, u_exit_code: u32) -> i32;
+    }
+    // SAFETY: 伪句柄 GetCurrentProcess 无需关闭；TerminateProcess 结束本进程前
+    // close 响应已 flush（send() 中 write_all + flush）。
+    unsafe {
+        TerminateProcess(GetCurrentProcess(), 0);
+    }
+    std::process::exit(0)
 }
 
 /// 处理一条消息；返回 `true` 表示已处理 `close`、可以退出。
