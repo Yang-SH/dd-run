@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{CommandItem, CommandRef, Sender};
+use crate::model::{CommandItem, Sender};
 
 /// §3.2 `jsonrpc` 恒为 `"2.0"`。
 pub const JSONRPC_VERSION: &str = "2.0";
@@ -222,11 +222,4 @@ pub struct SetClipboardParams {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenUrlParams {
     pub url: String,
-}
-
-/// §8.2 `CommandRef::Page` 的 `page_id` 复核辅助（防误用普通字符串）。
-pub fn page_ref(page_id: impl Into<String>) -> CommandRef {
-    CommandRef::Page {
-        page_id: page_id.into(),
-    }
 }
