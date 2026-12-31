@@ -137,7 +137,13 @@ fn draw_row_content(
     ui.spacing_mut().item_spacing.x = 0.0;
     ui.horizontal(|ui| {
         // 图标列（m.icon_cell；无图标/url 渲染弱色占位 glyph 保持各行对齐——I1）
-        draw_icon_cell(ui, icon, m);
+        // 速查页行：只占据图标槽对齐，不画占位 glyph / 空方框。
+        if is_help_item(item) {
+            let _ =
+                ui.allocate_exact_size(egui::vec2(m.icon_cell, m.icon_cell), egui::Sense::hover());
+        } else {
+            draw_icon_cell(ui, icon, m);
+        }
         ui.add_space(theme::LIST_ICON_GAP); // CSS `.row` gap 12px
         let font_title = theme::semibold(m.title_pt); // B1：行名 500 字重（设计稿 `.name`）
         let font_cat = egui::FontId::proportional(m.cat_pt);
@@ -239,6 +245,7 @@ fn row_trail_info(
     // 非文件结果：维持类别标签（「应用 / 网页 / 系统」等）不变。
     let file_item = is_file_item(item);
     let hint_item = is_hint_item(item);
+    let help_item = is_help_item(item);
     // 加固④：失效直达行（"invalid" tag，数据层 items.rs 打标）→ 右列
     // danger「路径不存在」（文案取副标题首段 = 数据层已本地化前缀，
     // 与 tooltip 同源、免 lang 透传）；invoke 拒绝 toast 双层保留。
@@ -248,7 +255,7 @@ fn row_trail_info(
     let full: Option<String> = trail_full_for(item, show_category);
     // 右列宽：路径 / 提示副标题 / 窗口应用名上限 = 可用宽 × 45%（下限
     // 120px，窄面板下不退化 成空串）；类别标签沿用 90px 截断。
-    let trail_cap = if file_item || hint_item || is_window_item(item) {
+    let trail_cap = if file_item || hint_item || help_item || is_window_item(item) {
         (ui.available_width() * FILE_PATH_W_FRACTION).max(FILE_PATH_MIN_W)
     } else {
         CAT_LABEL_MAX_W
@@ -257,6 +264,7 @@ fn row_trail_info(
         && !invalid_direct
         && !hint_item
         && !file_item
+        && !help_item
         && !is_window_item(item)
         && show_category)
         .then(|| category_kind_for(item));
@@ -408,6 +416,12 @@ fn is_hint_item(item: &PanelItem) -> bool {
     item.tags.iter().any(|t| t == "hint")
 }
 
+/// 是否宿主速查页行（`?` 键位速查页）：宿主虚拟条目，id 前缀 `help:`，
+/// 无图标、无标签；副标题 = 双语说明，右列改显副标题（不回落类别标签）。
+fn is_help_item(item: &PanelItem) -> bool {
+    item.ext_id == crate::aggregator::HOST_CUSTOM_EXT_ID && item.id.starts_with("help:")
+}
+
 /// 是否窗口切换器的行（`com.ddrun.windows`）：这类行的副标题是所属应用/进程名，
 /// 右列改显它——类别标签「窗口」在本段本就恒为同一个词，零信息量。
 fn is_window_item(item: &PanelItem) -> bool {
@@ -423,6 +437,10 @@ fn trail_full_for(item: &PanelItem, show_category: bool) -> Option<String> {
     if let Some(prefix) = invalid_direct_trail(item) {
         // 失效直达行：只给本地化前缀（「路径不存在」），完整原因留在 tooltip。
         return Some(prefix);
+    }
+    if is_help_item(item) {
+        // 速查页行：右列 = 双语说明（副标题），无类别标签可回落。
+        return (!item.subtitle.is_empty()).then(|| item.subtitle.clone());
     }
     if is_hint_item(item) {
         return (!item.subtitle.is_empty()).then(|| item.subtitle.clone());

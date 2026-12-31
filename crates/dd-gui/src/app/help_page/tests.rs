@@ -41,6 +41,7 @@ fn n14_help_rows_shape_and_consumed_keys_consistency() {
     ids.dedup();
     assert_eq!(ids.len(), items.len(), "id 唯一");
     assert!(items.iter().all(|i| i.ext_id == HOST_CUSTOM_EXT_ID));
+    assert!(items.iter().all(|i| i.tags.is_empty()));
     assert!(items
         .iter()
         .all(|i| matches!(i.command, CommandRef::Invoke)));
