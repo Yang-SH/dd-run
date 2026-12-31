@@ -47,6 +47,12 @@
 //! 出现真实内容改动（117,391 → 115,928 B，其余 18 张逐字节未变）。同流程
 //! `workflow_dispatch`（`update_snapshots=true`，run 48225059464）重生成，
 //! 只回写这一张。
+//!
+//! **R12（2026-12-28）**：搜索框底边改为「有输入停呼吸满宽、失焦蓝条不消失」，
+//! 静态路径（`ui_animations=false`）同样失焦满宽。`confirm_critical` 模态框
+//! 抢走搜索框焦点，底边由原先未聚焦不画变为常显（差异 1173px，集中于搜索框
+//! 底边），其余场景因搜索框本身聚焦而金图不变。同流程 `workflow_dispatch`
+//! （`update_snapshots=true`）重生成，只回写 `confirm_critical.png`。
 
 use crate::app::aggregate_job::{AggregateEvent, AggregatePayload};
 use crate::settings::{Settings, ThemePref};
