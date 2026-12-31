@@ -976,10 +976,10 @@ fn draw_list_scroll(ui: &mut egui::Ui, args: DrawListScrollArgs<'_>) -> DrawList
                 for (section, group_items) in groups {
                     if !section.is_empty() {
                         // 分组标题（CSS `.section-label` v4/D14：caption1Strong
-                        // 12/16·600、text-3、上方留白 12、下方 4；组间留白无分隔线）。
+                        // 12/16·600、text-2、上方留白 12、下方 4；组间留白无分隔线）。
                         // B1：600 字重经 semibold 字体族真实呈现（原 .strong() 只变色）。
                         ui.add_space(12.0);
-                        crate::ui::widgets::draw_list_group_header(ui, section, &p);
+                        crate::ui::widgets::draw_list_group_header(ui, section, &p, metrics);
                         ui.add_space(4.0);
                     } else {
                         ui.add_space(4.0);
