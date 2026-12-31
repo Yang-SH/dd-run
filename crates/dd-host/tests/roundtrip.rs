@@ -44,8 +44,8 @@ fn poll_notifications_until(
     }
 }
 
-/// 定位示例扩展可执行文件（与 `roundtrip_builtins.rs::builtin_exe_dir` 同款逻辑：
-/// 集成测试二进制在 `target/debug/deps/`，产物在上一级 `target/debug/`）。
+/// 定位示例扩展可执行文件（集成测试二进制在 `target/debug/deps/`，产物在上一级
+/// `target/debug/`）。
 ///
 /// 返回 `None` 表示产物未构建——调用方据此**跳过**测试（而非 assert 失败），
 /// 避免干净 target / 单独 `cargo test -p dd-host` 时的"神秘失败"。
@@ -133,8 +133,7 @@ fn load_sample(tmp: &TempDir) -> Option<LoadedExtension> {
 /// 本文件 7 条用例各 spawn 一个子进程，cargo 默认按核数并行本文件用例；
 /// 冷启动（刚构建的 exe 首扫 + 页缓存缺失）叠加自身并发，会把 §6.6 的
 /// 1 s 应答 + 1 s 退出窗口与 §10 的 3 s 请求窗口压到贴边。
-/// 与 `roundtrip_builtins.rs` 同一处置：文件内串行化 + 首次预热，
-/// **不为测试放宽 `process.rs` 的冻结常量**。
+/// 处置：文件内串行化 + 首次预热，**不为测试放宽 `process.rs` 的冻结常量**。
 static SPAWN_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static WARM_UP: std::sync::Once = std::sync::Once::new();
 

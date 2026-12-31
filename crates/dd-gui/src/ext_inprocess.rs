@@ -2,8 +2,8 @@
 //!
 //! 与 [`dd_host::process::ExtensionProcess`]（子进程 JSON-RPC 客户端）**同语义**的
 //! 调用接口，但底层直接调用 [`dd_ext::serve_line`]（纯函数，见 `dd-ext/src/lib.rs`）
-//! —— 不 spawn 子进程、不物化磁盘 exe、不走 stdin/stdout 通道。仅内置 5 扩展使用
-//! （设计稿范围），第三方 / sidecar 仍走 `ExtensionProcess` 子进程。
+//! —— 不 spawn 子进程、不物化磁盘 exe、不走 stdin/stdout 通道。仅内置扩展使用
+//! （Windows 另含 filesearch；设计稿范围），第三方 / sidecar 仍走 `ExtensionProcess` 子进程。
 //!
 //! ## R1 等价性不变式
 //!

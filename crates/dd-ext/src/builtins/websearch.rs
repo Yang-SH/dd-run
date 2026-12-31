@@ -13,7 +13,8 @@
 //! 进程内化后主通道；manifest `entry.env` 仅对 spawn 子进程生效，in-process
 //! 读不到进程环境 → 曾被静默忽略）；②进程环境变量 `DD_WEBSEARCH_ENGINES`
 //! （JSON 数组 `[{"name":"...","template":"https://…{q}"}]`，见 dd-gui
-//! `Settings::search_engines_env`；独立 exe 运行用）。合法 JSON 数组即生效
+//! `Settings::search_engines_env`；环境变量通道保留给进程模式扩展与兼容，
+//! in-process 下默认不走此通道）。合法 JSON 数组即生效
 //! （**空数组 = 全部关闭**，不回落）；非法 JSON / 全部条目非法 / 两者皆缺省
 //! 时回落内置默认 5 引擎。协议 v1.0 冻结零字段新增。
 //!
@@ -84,8 +85,8 @@ fn builtin_engines() -> Vec<Engine> {
 /// M9 内置扩展进程内化后，manifest `entry.env`（spawn 子进程才注入）对
 /// in-process 扩展失效——宿主进程环境从未设置过 `DD_WEBSEARCH_ENGINES`，
 /// 配置被静默忽略、永远回落内置全表（2026-09-12 真机反馈）。故新增内存
-/// 通道：宿主聚合前直接写入；独立 exe（`bin/websearch.rs`）无宿主注入，
-/// 仍走环境变量。每次调用现读现解析（开销可忽略）。
+/// 通道：宿主聚合前直接写入；环境变量通道保留给进程模式扩展与兼容场景
+/// （无宿主内存注入时仍读环境变量）。每次调用现读现解析（开销可忽略）。
 fn active_engines() -> Vec<Engine> {
     resolve_engines(
         configured_engines_json(),

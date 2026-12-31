@@ -4,8 +4,9 @@
 //! 与 [`docs/implementation.md`](../../docs/implementation.md) M1「首屏聚合」任务：
 //! - **并行**：每扩展一个线程（进程对象线程独占），互不阻塞（A12 能力调用不阻塞 UI）；
 //! - **错误隔离**：单个扩展失败只记入 [`SourceSummary`]，不影响其他扩展与整体渲染；
-//! - **内置扩展常驻**（M4 P4 → M9 in-process）：当前启用 5 个内置扩展
-//!   （apps/calc/websearch/shell/windows），由宿主**内存自注册**（manifest-schema §10：
+//! - **内置扩展常驻**（M4 P4 → M9 in-process）：当前启用的内置扩展
+//!   （Windows 6 个 / 其他平台 5 个；apps/calc/websearch/shell/windows，Windows 另含
+//!   filesearch），由宿主**内存自注册**（manifest-schema §10：
 //!   内置不通过清单文件注册 → 宿主启动时直接内存构造 `LoadedExtension`）。
 //!   System/Bookmarks 已停用、实现保留，不参与当前注册与聚合。**M9 起内置扩展以 in-process 方式运行**
 //!   （宿主进程内直接调 `dd_ext::serve_line`，见 [`crate::ext_client`]），注册不再

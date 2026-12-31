@@ -1,7 +1,8 @@
 //! dd-ext —— 共享扩展运行时。
 //!
 //! 背景与决策：M4 实施决策 **D1-A「共享扩展运行时」**（见 [`docs/m4-record.md`](../../docs/m4-record.md) §0）——
-//! 当前启用 5 个内置扩展（Apps / Calc / WebSearch / Shell / Windows）共用一套协议样板：
+//! 当前注册的内置扩展（Apps / Calc / WebSearch / Shell / Windows，Windows 另含
+//! File Search）共用一套协议样板：
 //! stdin 主循环、NDJSON 成帧、JSON-RPC 信封解析、方法分发、结果/错误/通知发送。
 //! M9 当时的 6 个内置包含 System / Bookmarks；二者自 2026-11-29 起产品停用、实现保留。
 //! 当时若其余 5 个扩展手写（`dd-ext-sample` 单文件 ~500 行样板），将产生 ~2500 行重复；
@@ -50,9 +51,9 @@ pub mod i18n;
 /// 本地索引扫描范围（宿主设置与搜索 sidecar 共享）。
 pub mod index_scope;
 
-/// M9：内置扩展集合（集中 5 个 `ExtensionSpec`，运行期按生效语言构造；
-/// 原各 `bin/*.rs` 的 `spec()` 已上移至此）。宿主（dd-gui）经 `builtin_specs()`
-/// 拿到规格做 in-process 调用。
+/// 内置扩展集合（运行期按生效语言构造；Windows 注册 6 个、其余平台 5 个，
+/// `filesearch` 仅 Windows）。宿主（dd-gui）经 `builtin_specs()` 拿到规格做
+/// in-process 调用。
 pub mod builtins;
 
 /// 零依赖 PNG 编码器（E2，2026-09-19）：RGBA8 → PNG 字节流。
@@ -172,6 +173,9 @@ pub struct ExtensionSpec {
 }
 
 /// 运行扩展主循环（进程入口）：读 stdin 的 NDJSON，逐条响应，直到 `close` 或 stdin EOF。
+///
+/// 内置扩展已全部 in-process 注册；本入口仅保留给 `dd-ext-system`（retired 回归）
+/// 与自建进程模式扩展。
 pub fn run(spec: &ExtensionSpec) {
     // O4：扩展子进程装配日志后端（恒 stderr——§2.5 规定 stdout 只出协议消息）。
     dd_protocol::logging::init();
