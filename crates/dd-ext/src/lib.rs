@@ -51,9 +51,9 @@ pub mod i18n;
 /// 本地索引扫描范围（宿主设置与搜索 sidecar 共享）。
 pub mod index_scope;
 
-/// M9：内置扩展集合（集中 5 个 `ExtensionSpec`，运行期按生效语言构造；
-/// 原各 `bin/*.rs` 的 `spec()` 已上移至此）。宿主（dd-gui）经 `builtin_specs()`
-/// 拿到规格做 in-process 调用。
+/// 内置扩展集合（运行期按生效语言构造；Windows 注册 6 个、其余平台 5 个，
+/// `filesearch` 仅 Windows）。宿主（dd-gui）经 `builtin_specs()` 拿到规格做
+/// in-process 调用。
 pub mod builtins;
 
 /// 零依赖 PNG 编码器（E2，2026-09-19）：RGBA8 → PNG 字节流。

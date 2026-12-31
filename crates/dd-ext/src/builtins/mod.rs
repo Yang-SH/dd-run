@@ -1,9 +1,10 @@
-//! dd-ext 内置扩展集合（M9：集中内置 `ExtensionSpec`，运行期按生效语言构造）。
+//! dd-ext 内置扩展集合（运行期按生效语言构造）。
 //!
-//! 原各 `bin/*.rs` 的 `spec()` 已上移至此（见 `apps.rs` / `calc.rs` / `system.rs` /
-//! `websearch.rs` / `shell.rs`；N3 起新增 `bookmarks.rs`——该扩展仅 in-process、
-//! 无独立 bin 薄壳）。内置扩展仅以 in-process 注册（`builtin_specs()`）；
-//! 进程模式 `dd_ext::run` 仅保留给 `dd-ext-system`（retired 回归）与自建进程模式扩展。
+//! 各内置扩展的 `spec()` 集中于此（`apps` / `calc` / `websearch` / `shell` /
+//! `windows` / `filesearch`；`system` / `bookmarks` 由 `retired-builtins` feature
+//! 门控保留，仅 in-process、无独立 bin 薄壳）。内置扩展仅以 in-process 注册
+//! （`builtin_specs()`）；进程模式 `dd_ext::run` 仅保留给 `dd-ext-system`
+//! （retired 回归）与自建进程模式扩展。
 //! 宿主（dd-gui）将经 [`builtin_specs`] 拿到规格做 in-process 调用（B2）。
 //! 2026-11-29 起 `bookmarks` / `system` 产品停用：0-D 将二者置于
 //! `retired-builtins` feature 门控下，默认构建不编译（测试请加
