@@ -762,6 +762,28 @@ fn category_label_is_derived_from_ext_id() {
 }
 
 #[test]
+fn directory_file_search_rows_use_folder_category_label() {
+    let mut dir_row = cmd("files.open.1", "Docs", None);
+    dir_row.tags = Some(vec!["files".to_string(), "dir".to_string()]);
+    let dir_zh = to_panel_item(&dir_row, "com.ddrun.filesearch", "文件", Lang::ZhCn);
+    assert_eq!(dir_zh.result_category.as_deref(), Some("目录"));
+    assert_eq!(dir_zh.section, "文件", "分组名不因目录标签改变");
+    let dir_en = to_panel_item(&dir_row, "com.ddrun.filesearch", "Files", Lang::EnUs);
+    assert_eq!(dir_en.result_category.as_deref(), Some("Folder"));
+
+    let mut file_row = cmd("files.open.2", "a.txt", None);
+    file_row.tags = Some(vec!["files".to_string()]);
+    let file_zh = to_panel_item(&file_row, "com.ddrun.filesearch", "文件", Lang::ZhCn);
+    assert_eq!(file_zh.result_category.as_deref(), Some("文件"));
+    let file_en = to_panel_item(&file_row, "com.ddrun.filesearch", "Files", Lang::EnUs);
+    assert_eq!(file_en.result_category.as_deref(), Some("Files"));
+
+    // 非文件搜索扩展即便带 dir 标签也不劫持其类别映射。
+    let odd = to_panel_item(&dir_row, "com.ddrun.apps", "应用", Lang::ZhCn);
+    assert_eq!(odd.result_category.as_deref(), Some("应用"));
+}
+
+#[test]
 fn icon_is_passed_through_from_command_item() {
     // M5 UI 批次 2：§8.6 icon 三态（glyph/path/url）都应透传到 PanelItem，
     // 由渲染层按态渲染——此断言锁住"宿主不再丢弃 icon"这一修复。

@@ -353,6 +353,9 @@ pub(crate) struct ExtPool {
     /// 后台 `fallback_commands` 拉取结果接收端（`Some` = 有拉取在途）。
     pub(in crate::app) fallback_rx: Option<Receiver<FallbackFetchOutcome>>,
     /// 磁盘桩缓存（聚合用；设置页搜索引擎变更触发重聚合时复用）。
+    /// 测试构建不启动后台聚合线程（`restart_aggregation` 的 cfg(test) 分支），
+    /// 故仅生产路径读取该字段。
+    #[cfg_attr(test, allow(dead_code))]
     pub(in crate::app) cache: Option<FrozenCache>,
     /// §5.1：使用频次表（`usage.json` 权威副本）。进程内权威 = 本字段；
     /// `PanelState` 只持有 [`crate::usage::Usage::scores`] 快照参与排序。

@@ -37,3 +37,24 @@ fn clearing_blocklist_removes_empty_extension_entry() {
         "只删除 blocklist，其它扩展设置保留"
     );
 }
+
+/// 移除分支与追加分支同口径：大小写不敏感匹配同一片段。
+#[test]
+fn remove_blocklist_fragment_is_case_insensitive() {
+    let mut app = crate::test_support::make_app();
+    app.draft.settings.ext_settings.clear();
+    app.draft.apps_blocklist_buf = "WizTree".to_string();
+    app.apps_blocklist_add();
+    assert_eq!(app.apps_blocklist_fragments(), vec!["WizTree".to_string()]);
+    // 重复追加大小写变体应被忽略（既有去重口径）。
+    app.draft.apps_blocklist_buf = "wiztree".to_string();
+    app.apps_blocklist_add();
+    assert_eq!(app.apps_blocklist_fragments(), vec!["WizTree".to_string()]);
+
+    app.apps_blocklist_remove("wiztree");
+    assert!(app.apps_blocklist_fragments().is_empty());
+    assert!(
+        app.draft.settings.ext_settings.is_empty(),
+        "移除最后一项后扩展配置键回空"
+    );
+}

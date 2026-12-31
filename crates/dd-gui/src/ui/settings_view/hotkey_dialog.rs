@@ -6,10 +6,12 @@
 use super::*;
 
 /// 热键捕获模态对话框（PowerToys CmdPal「激活快捷键」同构 + **本项目
-/// Fluent Dialog 规格**——与 `ui/confirm.rs` 二次确认框完全同构：Tooltip
-/// 层面板（panel 底 + 1px border + 圆角 8 + dialog_shadow + padding
-/// 20/20/16）+ Foreground 层 `theme::overlay` 遮罩（点击遮罩 = 取消）+
-/// 高 32 按钮（保存 = accent 主按钮，重置/取消 = secondary）。v1 用裸
+/// Fluent Dialog 规格**——与 `ui/confirm.rs` 二次确认框同视觉：单层
+/// `Foreground` 模态 Area 内先铺 `theme::overlay` 全屏遮罩（点击遮罩 = 取消），
+/// 再画 panel 底 + 1px border + 圆角 8 + dialog_shadow + padding 20/20/16 面板，
+/// 高 32 按钮（保存 = accent 主按钮，重置/取消 = secondary）。单层结构对齐
+/// egui 官方 `Modal`，保证面板内嵌的下拉 `Popup`（同属 Foreground）位于面板
+/// 之上、点击选项不会误触遮罩 outside-click 关闭对话框。v1 用裸
 /// `egui::Window` 不符设计风格（真机 2026-09-30 反馈），本版重写。
 ///
 /// 内容：实时修饰键徽章 + 候选键帽 + 提示/占用/警示行 + [保存][重置]
@@ -29,10 +31,6 @@ pub(super) fn draw_hotkey_capture_dialog(
     let entrance = theme::entrance(ctx, egui::Id::new("hotkey-dialog-entrance"), true);
     let lang = app.view.lang_effective;
     let dark = ctx.theme() == egui::Theme::Dark;
-    let mut cancelled = false;
-    let mut save_clicked = false;
-    let mut reset_clicked = false;
-    let mut dialog_rect = egui::Rect::NOTHING;
 
     // A-6/A-05：首帧记录打开前的焦点并把焦点交给「保存」。捕获期按键
     // 优先作为候选热键（钩子独占），Tab 圈闭为尽力而为；id 稳定不随
@@ -45,73 +43,17 @@ pub(super) fn draw_hotkey_capture_dialog(
         });
     }
 
-    // ── 面板（Tooltip 层：高于遮罩 Foreground，按内容定高）──
-    egui::Area::new(egui::Id::new("hotkey_capture_dialog"))
-        .order(egui::Order::Tooltip)
-        .anchor(
-            egui::Align2::CENTER_CENTER,
-            [0.0, theme::entrance_offset(entrance)],
-        )
-        .show(ctx, |ui| {
-            ui.set_opacity(entrance);
-            let frame = egui::Frame::default()
-                .fill(p.panel)
-                .stroke(egui::Stroke::new(1.0, p.border))
-                .corner_radius(8.0)
-                .shadow(theme::dialog_shadow(dark))
-                .inner_margin(egui::Margin::same(24))
-                .show(ui, |ui| {
-                    // G-06：内容 380–552（外宽 ≤600），窄屏 clamp。
-                    ui.set_min_width(380.0f32.min(ui.available_width()));
-                    ui.set_max_width(552.0);
-                    // N17：按捕获目标路由标题（命令槽 / slot 0）——副题仅
-                    // slot 0 呈现（命令槽的说明在关键词选择行）。
-                    let is_command_slot =
-                        app.hotkeys.capture_target == crate::app::CaptureTarget::CommandSlot;
-                    draw_hotkey_dialog_header(app, ui, lang, p, is_command_slot);
-                    ui.add_space(8.0);
-                    draw_hotkey_preview(app, ui, lang, p);
-                    draw_hotkey_feedback(app, ui, lang, p);
-                    // N17：命令槽绑定——关键词选择（必须命中既有自定义命令，
-                    // ComboBox = Fluent 下拉同款）+ 行内校验错误行。pending
-                    // 未捕获时不渲染（先录组合键）。
-                    if is_command_slot && app.hotkeys.hotkey_pending.is_some() {
-                        ui.add_space(8.0);
-                        draw_hotkey_command_slot_picker(app, ui, lang, p);
-                    }
-                    ui.add_space(16.0);
-                    let (save_clicked_now, reset_clicked_now, cancelled_now) =
-                        draw_hotkey_dialog_buttons(app, ui, lang, p, is_command_slot);
-                    save_clicked = save_clicked_now;
-                    reset_clicked = reset_clicked_now;
-                    cancelled = cancelled_now;
-                });
-            dialog_rect = frame.response.rect;
-        });
-
-    // ── 全屏遮罩（Foreground 层：盖住设置页，Tooltip 面板在其上）──
-    // 点击遮罩 = 取消（落在面板内的点击不算，同 confirm.rs §10.1）。
-    let screen = ctx.input(|i| i.raw.screen_rect.unwrap_or_else(|| i.viewport_rect()));
-    egui::Area::new(egui::Id::new("hotkey_capture_scrim"))
-        .order(egui::Order::Foreground)
-        .anchor(egui::Align2::LEFT_TOP, [0.0, 0.0])
-        .show(ctx, |ui| {
-            // A-6/A-05：遮罩层即模态层；Sense::CLICK 非 focusable。
-            ctx.memory_mut(|m| m.set_modal_layer(ui.layer_id()));
-            ui.painter().rect_filled(screen, 0.0, theme::overlay(dark));
-            let (_, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::CLICK);
-            if resp.clicked() {
-                if let Some(pos) = resp.interact_pointer_pos() {
-                    if !dialog_rect.contains(pos) {
-                        cancelled = true;
-                    }
-                }
-            }
-        });
+    let frame = show_hotkey_dialog_modal(app, ctx, p, lang, dark, entrance);
+    let mut cancelled = frame.clicked_cancel;
+    if let Some(pos) = frame.backdrop_click_pos {
+        if !frame.dialog_rect.contains(pos) {
+            cancelled = true;
+        }
+    }
 
     if cancelled {
         app.end_hotkey_capture();
-    } else if reset_clicked {
+    } else if frame.clicked_reset {
         if app.hotkeys.capture_target == crate::app::CaptureTarget::CommandSlot {
             app.hotkeys.hotkey_pending = None; // N17：重录（无默认可预填）
         } else {
@@ -120,7 +62,7 @@ pub(super) fn draw_hotkey_capture_dialog(
         }
         app.hotkeys.hotkey_apply_failed = false;
         app.hotkeys.command_slot_err = None;
-    } else if save_clicked {
+    } else if frame.clicked_save {
         if let Some((mods, vk)) = app.hotkeys.hotkey_pending {
             if app.hotkeys.capture_target == crate::app::CaptureTarget::CommandSlot {
                 // N17：命令槽绑定——校验 + 写设置 + 槽位同步；失败行内
@@ -133,6 +75,101 @@ pub(super) fn draw_hotkey_capture_dialog(
             }
         }
     }
+}
+
+/// 模态单帧绘制结果（由 [`draw_hotkey_capture_dialog`] 在绘制后分派动作）。
+struct HotkeyDialogFrame {
+    clicked_save: bool,
+    clicked_reset: bool,
+    clicked_cancel: bool,
+    backdrop_click_pos: Option<egui::Pos2>,
+    dialog_rect: egui::Rect,
+}
+
+/// 单层 `Foreground` 模态（对齐 egui 官方 `Modal`）：同一 Area 内先铺全屏
+/// 遮罩、再画面板；内嵌下拉 `Popup` 同属 Foreground 且晚于本层创建，
+/// 因此位于面板之上，选项能收到点击，也不会被遮罩的 outside-click 误关。
+fn show_hotkey_dialog_modal(
+    app: &mut SettingsUi<'_>,
+    ctx: &egui::Context,
+    p: &theme::Palette,
+    lang: crate::settings::Lang,
+    dark: bool,
+    entrance: f32,
+) -> HotkeyDialogFrame {
+    let screen = ctx.input(|i| i.raw.screen_rect.unwrap_or_else(|| i.viewport_rect()));
+    let mut frame = HotkeyDialogFrame {
+        clicked_save: false,
+        clicked_reset: false,
+        clicked_cancel: false,
+        backdrop_click_pos: None,
+        dialog_rect: egui::Rect::NOTHING,
+    };
+    egui::Area::new(egui::Id::new("hotkey_capture_dialog"))
+        .order(egui::Order::Foreground)
+        .kind(egui::UiKind::Modal)
+        .sense(egui::Sense::hover())
+        .interactable(true)
+        .anchor(
+            egui::Align2::CENTER_CENTER,
+            [0.0, theme::entrance_offset(entrance)],
+        )
+        .show(ctx, |ui| {
+            // A-6/A-05：模态层 = 本 Area 层。
+            ctx.memory_mut(|m| m.set_modal_layer(ui.layer_id()));
+            // 全屏遮罩（点击遮罩 = 取消，落在面板内的点击不算，同 confirm.rs §10.1）。
+            let bg_sense = egui::Sense::CLICK | egui::Sense::DRAG;
+            let mut backdrop =
+                ui.new_child(egui::UiBuilder::new().sense(bg_sense).max_rect(screen));
+            backdrop.set_min_size(screen.size());
+            ui.painter().rect_filled(screen, 0.0, theme::overlay(dark));
+            let backdrop_resp = backdrop.response();
+            if backdrop_resp.clicked() {
+                frame.backdrop_click_pos = backdrop_resp.interact_pointer_pos();
+            }
+
+            // 面板：额外 scope 带 CLICK|DRAG 的 sense，防止面板内点击穿透到遮罩。
+            ui.scope_builder(
+                egui::UiBuilder::new().sense(egui::Sense::CLICK | egui::Sense::DRAG),
+                |ui| {
+                    ui.set_opacity(entrance);
+                    let panel = egui::Frame::default()
+                        .fill(p.panel)
+                        .stroke(egui::Stroke::new(1.0, p.border))
+                        .corner_radius(8.0)
+                        .shadow(theme::dialog_shadow(dark))
+                        .inner_margin(egui::Margin::same(24))
+                        .show(ui, |ui| {
+                            // G-06：内容 380–552（外宽 ≤600），窄屏 clamp。
+                            ui.set_min_width(380.0f32.min(ui.available_width()));
+                            ui.set_max_width(552.0);
+                            // N17：按捕获目标路由标题（命令槽 / slot 0）——副题仅
+                            // slot 0 呈现（命令槽的说明在关键词选择行）。
+                            let is_command_slot = app.hotkeys.capture_target
+                                == crate::app::CaptureTarget::CommandSlot;
+                            draw_hotkey_dialog_header(app, ui, lang, p, is_command_slot);
+                            ui.add_space(8.0);
+                            draw_hotkey_preview(app, ui, lang, p);
+                            draw_hotkey_feedback(app, ui, lang, p);
+                            // N17：命令槽绑定——关键词选择（必须命中既有自定义命令，
+                            // ComboBox = Fluent 下拉同款）+ 行内校验错误行。pending
+                            // 未捕获时不渲染（先录组合键）。
+                            if is_command_slot && app.hotkeys.hotkey_pending.is_some() {
+                                ui.add_space(8.0);
+                                draw_hotkey_command_slot_picker(app, ui, lang, p);
+                            }
+                            ui.add_space(16.0);
+                            let (save, reset, cancel) =
+                                draw_hotkey_dialog_buttons(app, ui, lang, p, is_command_slot);
+                            frame.clicked_save = save;
+                            frame.clicked_reset = reset;
+                            frame.clicked_cancel = cancel;
+                        });
+                    frame.dialog_rect = panel.response.rect;
+                },
+            );
+        });
+    frame
 }
 
 /// 标题 + 副题（N17：命令槽不显示 slot 0 副题）。

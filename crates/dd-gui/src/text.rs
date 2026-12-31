@@ -137,6 +137,7 @@ const I18N: &[(&str, &str, &str)] = &[
     ("cat.custom", "直达", "Quick links"),
     ("cat.windows", "窗口", "Windows"),
     ("cat.file", "文件", "Files"),
+    ("cat.dir", "目录", "Folder"),
     ("cat.pinned", "置顶", "Pinned"),
     ("cat.recent", "最近文件", "Recent"),
     ("footer.key_execute", "执行", "Run"),

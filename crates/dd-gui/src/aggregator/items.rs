@@ -82,6 +82,15 @@ pub fn to_panel_item(
     fallback_section: &str,
     lang: Lang,
 ) -> PanelItem {
+    let tags = cmd.tags.clone().unwrap_or_default();
+    // 文件搜索的目录行（`dir` 标签）单独标「目录/Folder」，不再与文件共用
+    // `cat.file`；分组名仍由扩展 section 决定，动作分派按路径形态不受影响。
+    let short_ext = ext_id.strip_prefix("com.ddrun.").unwrap_or(ext_id);
+    let category = if short_ext == "filesearch" && tags.iter().any(|tag| tag == "dir") {
+        text::t(lang, "cat.dir")
+    } else {
+        category_label_for(ext_id, lang)
+    };
     PanelItem {
         id: cmd.id.clone(),
         ext_id: ext_id.to_string(),
@@ -92,8 +101,8 @@ pub fn to_panel_item(
             .clone()
             .unwrap_or_else(|| fallback_section.to_string()),
         icon: cmd.icon.clone(),
-        tags: cmd.tags.clone().unwrap_or_default(),
-        result_category: Some(category_label_for(ext_id, lang).to_string()),
+        tags,
+        result_category: Some(category.to_string()),
         // M6 批次 6.1（L4）：预计算拼音匹配索引（全拼+首字母），协议层零改动
         pinyin: crate::state::pinyin_haystack(&cmd.title),
         command: cmd.command.clone(),

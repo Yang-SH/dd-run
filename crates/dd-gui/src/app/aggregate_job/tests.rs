@@ -42,6 +42,54 @@ fn empty_meta() -> AggregateMeta {
 }
 
 #[test]
+fn apps_blocklist_from_settings_maps_only_apps_blocklist() {
+    type ExtSettings =
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
+    let empty = ExtSettings::new();
+    assert_eq!(apps_blocklist_from_settings(&empty), None);
+
+    let mut other_ext = ExtSettings::new();
+    other_ext.insert(
+        "com.ddrun.websearch".to_string(),
+        [("blocklist".to_string(), "wiztree".to_string())]
+            .into_iter()
+            .collect(),
+    );
+    assert_eq!(apps_blocklist_from_settings(&other_ext), None);
+
+    let mut apps_without_blocklist = ExtSettings::new();
+    apps_without_blocklist.insert(
+        "com.ddrun.apps".to_string(),
+        [("other".to_string(), "x".to_string())]
+            .into_iter()
+            .collect(),
+    );
+    assert_eq!(apps_blocklist_from_settings(&apps_without_blocklist), None);
+
+    let mut configured = ExtSettings::new();
+    configured.insert(
+        "com.ddrun.apps".to_string(),
+        [("blocklist".to_string(), "WizTree, Helper".to_string())]
+            .into_iter()
+            .collect(),
+    );
+    assert_eq!(
+        apps_blocklist_from_settings(&configured),
+        Some("WizTree, Helper".to_string())
+    );
+
+    // 清空后写回空串/移除键：扩展侧按空名单零过滤。
+    let mut cleared = ExtSettings::new();
+    cleared.insert(
+        "com.ddrun.apps".to_string(),
+        [("blocklist".to_string(), String::new())]
+            .into_iter()
+            .collect(),
+    );
+    assert_eq!(apps_blocklist_from_settings(&cleared), Some(String::new()));
+}
+
+#[test]
 fn finish_aggregation_preserves_existing_started_at() {
     let mut app = make_app();
     let started = Instant::now() - std::time::Duration::from_secs(5);

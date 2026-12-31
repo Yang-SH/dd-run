@@ -961,6 +961,91 @@ fn keyboard_input_suppresses_hover_until_pointer_moves() {
     );
 }
 
+/// 热键捕获对话框（命令槽）内嵌下拉：物理指针点击选项必须落值且**不关闭**
+/// 对话框；点遮罩外仍取消。回归 2026-12-31 QA 的 b2（双 Area：面板 Tooltip +
+/// 遮罩 Foreground 夹住 Popup → 选项点不到且遮罩 outside-click 关窗）。
+#[test]
+fn hotkey_dialog_command_slot_dropdown_click_keeps_dialog_open() {
+    use egui_kittest::kittest::Queryable;
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(780.0, 700.0))
+        .with_theme(egui::Theme::Light)
+        .with_pixels_per_point(1.0)
+        .build_eframe(|cc| {
+            crate::platform::install_test_fonts(&cc.egui_ctx, false);
+            snapshot_app_with(ThemePref::Light, Vec::new(), |app| {
+                let mut page = crate::navigation::PageState::root(Vec::new());
+                page.is_settings = true;
+                app.view_mut().stack.push(page);
+                app.draft_mut().settings_category =
+                    crate::ui::settings_view::SettingsCategory::General;
+                app.draft_mut().settings.custom_commands = vec![
+                    crate::settings::CustomCommand::new(
+                        "打开记事本",
+                        "notepad",
+                        crate::settings::CustomCommandKind::Url,
+                        "https://example.com/1",
+                    )
+                    .unwrap(),
+                    crate::settings::CustomCommand::new(
+                        "打开计算器",
+                        "calc",
+                        crate::settings::CustomCommandKind::Url,
+                        "https://example.com/2",
+                    )
+                    .unwrap(),
+                ];
+                app.hotkeys_mut().hotkey_capturing = true;
+                app.hotkeys_mut().capture_target = crate::app::CaptureTarget::CommandSlot;
+                app.hotkeys_mut().hotkey_pending = Some((0x0002, 0x41));
+                app.hotkeys_mut().command_slot_keyword = "notepad".to_string();
+            })
+        });
+    harness.run_steps(4);
+    assert!(harness.state().hotkeys().hotkey_capturing);
+
+    // 点开下拉（物理指针：节点中心）。
+    harness.get_by_label("打开记事本（notepad）").click();
+    harness.run_steps(4);
+    assert!(
+        harness.query_by_label("打开计算器（calc）").is_some(),
+        "下拉弹层应展开且选项进入可访问树"
+    );
+
+    // 物理点击弹层选项：应落值、弹层关闭、对话框保持打开。
+    harness.get_by_label("打开计算器（calc）").click();
+    harness.run_steps(4);
+    let hot = harness.state().hotkeys();
+    assert!(hot.hotkey_capturing, "点下拉选项不得关闭热键对话框");
+    assert_eq!(hot.command_slot_keyword, "calc", "选中项关键词应落值");
+    assert!(
+        harness.query_by_label("打开记事本（notepad）").is_none(),
+        "选中后下拉弹层应收起（未选中的选项不再在树中）"
+    );
+    assert!(
+        harness.query_by_label("打开计算器（calc）").is_some(),
+        "触发按钮标签应更新为已选关键词"
+    );
+    assert_eq!(hot.hotkey_pending, Some((0x0002, 0x41)), "候选热键不丢");
+
+    // 点遮罩外侧 (4,4)：仍按模态语义取消并关闭对话框。
+    let outside = egui::pos2(4.0, 4.0);
+    harness.event(egui::Event::PointerMoved(outside));
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: outside,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        });
+    }
+    harness.run_steps(4);
+    assert!(
+        !harness.state().hotkeys().hotkey_capturing,
+        "点遮罩外部应取消并关闭对话框"
+    );
+}
+
 /// 出图（非金图）：键盘主导前后各出一张，用于肉眼核对「不会两行同时亮」。
 /// 跑法：`cargo test -p dd-gui --lib hover_modal_preview -- --ignored --nocapture`
 /// 产物：`target/fluent-trial/hover-{pointer,after-key,after-move}.png`
