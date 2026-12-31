@@ -82,8 +82,11 @@ pub(crate) fn draw_item_row(
     // 玻璃，回退档 = 实色 row_selected；与 hover 同为半透明/同族色）。
     // selected 行即使被 hover 也不画 hover（设计稿 §6.1 视觉一致性）。
     let base = theme::mix(egui::Color32::TRANSPARENT, fills.hover, hover_t);
-    // 按压中行（非选中）直出 pressed 档；其余仍走 hover → selected 混合过渡。
-    let fill = if pressed_now && !selected {
+    // 按压中行直出 pressed 档；其余仍走 hover → selected 混合过渡。
+    // 鼠标悬停接管选中（见 panel::write_back_list_selection），按压行通常同时
+    // 是选中行；若排除 selected，按压反馈永远不可见。选中辨识的 accent 竖条
+    // 由 `draw_row_indicators` 独立绘制，按压期间仍保留，松手即回 selected 填充。
+    let fill = if pressed_now {
         fills.pressed
     } else {
         theme::mix(base, fills.selected, sel_t)

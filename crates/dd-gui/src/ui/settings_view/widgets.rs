@@ -788,9 +788,12 @@ pub(crate) fn draw_switch_fn(ui: &mut egui::Ui, on: bool, label: &str, p: &theme
     let off_fill = theme::mix(s.ctl_fill, s.ctl_hover, ht);
     let on_fill = theme::mix(p.accent_compound, p.accent_hover, ht);
     let track = theme::mix(off_fill, on_fill, t);
-    // 按下态轨道压暗一档（HC 跳过，保持现行描边/填充对比）。
+    // 按下态轨道向黑混 10% 压暗一档（HC 跳过，保持现行描边/填充对比）。
+    // 注意不能用 `gamma_multiply(0.9)`：egui 的 gamma_multiply 会连 alpha 一起
+    // 乘（变半透明）；浅色关态轨道叠在近白卡面上反而看不出压暗，开态则被
+    // 背景提亮。`theme::mix(.., BLACK, 0.10)` 只压 RGB、保持原 alpha。
     let track = if pressed_now && !s.hc {
-        track.gamma_multiply(0.9)
+        theme::mix(track, egui::Color32::BLACK, 0.10)
     } else {
         track
     };
