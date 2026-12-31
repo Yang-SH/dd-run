@@ -330,8 +330,7 @@ fn r04_slow_ext_timeout_failed_reset() {
     }
     let mut client = ExtClient::InProcess {
         ext: Some(InProcessExtension::new(slow_spec())),
-        timeout: std::time::Duration::from_millis(50),
-        get_items_timeout: std::time::Duration::from_millis(50),
+        timeout_override: Some(std::time::Duration::from_millis(50)),
     };
     let err = client
         .invoke(&InvokeParams {

@@ -2,8 +2,9 @@
 //!
 //! 迁移前宿主只持 `dd_host::process::ExtensionProcess`（子进程 JSON-RPC）。M9 起
 //! 当时的内置扩展改为**进程内**驱动（[`crate::ext_inprocess::InProcessExtension`]，
-//! 直接调 `dd_ext::serve_line`，不 spawn / 不物化磁盘）；当前启用 5 个内置
-//! （apps/calc/websearch/shell/windows），System/Bookmarks 已停用、实现保留。
+//! 直接调 `dd_ext::serve_line`，不 spawn / 不物化磁盘）；当前启用的内置（Windows：
+//! apps/calc/websearch/shell/windows/filesearch；其他平台无 filesearch），
+//! System/Bookmarks 已停用、实现保留。
 //! 宿主侧其余链路（进程池 / 复热 / 通知轮询 / host/* 执行 / 崩溃巡检）**语义不变**。
 //!
 //! [`ExtClient`] 把两种后端收敛到**同一套方法表面**（与 `ExtensionProcess` 逐方法
@@ -24,7 +25,10 @@ use std::time::Duration;
 
 use dd_ext::ExtensionSpec;
 use dd_host::manifest::LoadedExtension;
-use dd_host::process::{CloseError, ExtensionProcess, ProtocolError, TIMEOUT_GET_ITEMS};
+use dd_host::process::{
+    CloseError, ExtensionProcess, ProtocolError, TIMEOUT_FALLBACK_COMMANDS, TIMEOUT_GET_COMMAND,
+    TIMEOUT_GET_ITEMS, TIMEOUT_INITIALIZE, TIMEOUT_INVOKE,
+};
 use dd_protocol::messages::{
     error_codes, GetItemsParams, GetItemsResult, InitializeResult, InvokeParams, RawMessage,
     RpcError,
@@ -37,9 +41,10 @@ use dd_protocol::model::{CommandItem, CommandResult};
 
 use crate::ext_inprocess::InProcessExtension;
 
-/// R-04：in-process 调用统一超时（V-11 判据 T，**初值 5 s**；真机首屏实测
-/// 校准后在方案 §10 留痕）。
+/// R-04：in-process `top_level_commands` 与未知方法的兜底超时（5 s）。
 ///
+/// 其余方法的超时由 [`inprocess_timeout`] 映射到 `dd_host::process` 的既有常量
+/// （initialize / fallback / get_command / get_items / invoke），与子进程路径同口径。
 /// in-process 本是纯函数调用，但内置扩展的处理函数可能做**阻塞 I/O**——apps
 /// 首调枚举 ~400 应用（COM + 逐项图标提取），死 UNC 快捷方式的 `is_file()` /
 /// `GetImage` 可阻塞至网络超时：一旦挂死，聚合 `thread::scope` 的 join 即永久
@@ -47,6 +52,31 @@ use crate::ext_inprocess::InProcessExtension;
 /// 故 in-process 调用与子进程路径一样包超时：超时返回协议层 `Timeout`，扩展
 /// 对象随工作线程**自然滞留**（不强行 kill），本扩展本会话呈 Failed + Retry。
 pub const INPROCESS_CALL_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// in-process 调用超时映射（唯一事实来源）：按协议方法取与子进程路径同口径的
+/// `dd_host::process` 常量；`timeout_override` 仅供单测注入，生产恒为 `None`。
+///
+/// 表值口径（方案 §3.1）：`initialize` → `TIMEOUT_INITIALIZE`（5 s）；
+/// `top_level_commands` → [`INPROCESS_CALL_TIMEOUT`]（5 s，内置 apps 冷枚举留余量，
+/// 协议明示 3 s 为默认建议值、宿主可配置，不改常量、不放宽表值）；
+/// `fallback_commands` → `TIMEOUT_FALLBACK_COMMANDS`（2 s）；
+/// `get_command` → `TIMEOUT_GET_COMMAND`（5 s）；
+/// `get_items` → `TIMEOUT_GET_ITEMS`（2 s，内置统一）；
+/// `invoke` → `TIMEOUT_INVOKE`（10 s）；未知方法回落 [`INPROCESS_CALL_TIMEOUT`]。
+fn inprocess_timeout(method: &'static str, timeout_override: Option<Duration>) -> Duration {
+    if let Some(t) = timeout_override {
+        return t;
+    }
+    match method {
+        METHOD_INITIALIZE => TIMEOUT_INITIALIZE,
+        METHOD_TOP_LEVEL_COMMANDS => INPROCESS_CALL_TIMEOUT,
+        METHOD_FALLBACK_COMMANDS => TIMEOUT_FALLBACK_COMMANDS,
+        METHOD_GET_COMMAND => TIMEOUT_GET_COMMAND,
+        METHOD_GET_ITEMS => TIMEOUT_GET_ITEMS,
+        METHOD_INVOKE => TIMEOUT_INVOKE,
+        _ => INPROCESS_CALL_TIMEOUT,
+    }
+}
 
 /// 按注册信息打开客户端（M9 分流收口）：`spec` 命中 → in-process；否则子进程 spawn。
 ///
@@ -70,14 +100,11 @@ pub enum ExtClient {
     Subprocess(ExtensionProcess),
     /// 内置扩展：进程内直接 `serve_line`（M9；无子进程、无 exe）。
     /// R-04：`ext` 在调用期间移入工作线程——`None` = 上次调用超时、对象随
-    /// 线程滞留未归还（本会话不可用，呈 Failed）；`timeout` 可注入（单测缩短）。
+    /// 线程滞留未归还（本会话不可用，呈 Failed）；`timeout_override` 仅供单测
+    /// 注入缩短超时，生产恒 `None`，实际超时按 [`inprocess_timeout`] 分方法取值。
     InProcess {
         ext: Option<InProcessExtension>,
-        timeout: Duration,
-        /// §6.3 `get_items` 专用超时：文件搜索沿用子进程时代 `TIMEOUT_GET_ITEMS`
-        /// （2000ms）以保留「超时 → 1.5s 后自动重试」的既有节奏；其余内置沿用
-        /// [`INPROCESS_CALL_TIMEOUT`]。
-        get_items_timeout: Duration,
+        timeout_override: Option<Duration>,
     },
 }
 
@@ -99,27 +126,22 @@ impl ExtClient {
         if spec.id == crate::app::FILE_SEARCH_EXT_ID {
             crate::ext_inprocess::install_filesearch_notifier();
         }
-        let get_items_timeout = if spec.id == crate::app::FILE_SEARCH_EXT_ID {
-            TIMEOUT_GET_ITEMS
-        } else {
-            INPROCESS_CALL_TIMEOUT
-        };
         let ext = InProcessExtension::new(spec);
         let id = ext.id().to_string();
         // R-04：initialize 同口径包超时（内置握手虽轻，统一防线）——构造即超时
         // 的扩展直接 open 失败，不会进入保活集。
-        let (returned, init) =
-            run_with_timeout(ext, METHOD_INITIALIZE, INPROCESS_CALL_TIMEOUT, |ext| {
-                ext.initialize(
-                    crate::aggregator::PROTOCOL_VERSION,
-                    crate::aggregator::HOST_VERSION,
-                )
-            });
+        let init_timeout = inprocess_timeout(METHOD_INITIALIZE, None);
+        let (returned, init) = run_with_timeout(ext, METHOD_INITIALIZE, init_timeout, |ext| {
+            ext.initialize(
+                crate::aggregator::PROTOCOL_VERSION,
+                crate::aggregator::HOST_VERSION,
+            )
+        });
         let Some(ext) = returned else {
             return Err(dd_host::error::LoadError::Initialize {
                 reason: format!(
                     "in-process 扩展 {id} initialize 超时（{} ms）",
-                    INPROCESS_CALL_TIMEOUT.as_millis()
+                    init_timeout.as_millis()
                 ),
                 detail: String::new(),
             });
@@ -131,8 +153,7 @@ impl ExtClient {
         Ok((
             Self::InProcess {
                 ext: Some(ext),
-                timeout: INPROCESS_CALL_TIMEOUT,
-                get_items_timeout,
+                timeout_override: None,
             },
             init,
         ))
@@ -157,12 +178,18 @@ impl ExtClient {
     ) -> Result<InitializeResult, ProtocolError> {
         match self {
             Self::Subprocess(p) => p.initialize(protocol_version, host_version),
-            Self::InProcess { ext, timeout, .. } => {
+            Self::InProcess {
+                ext,
+                timeout_override,
+            } => {
                 let pv = protocol_version.to_string();
                 let hv = host_version.to_string();
-                Self::inproc_call(ext, *timeout, METHOD_INITIALIZE, move |ext| {
-                    ext.initialize(&pv, &hv)
-                })
+                Self::inproc_call(
+                    ext,
+                    inprocess_timeout(METHOD_INITIALIZE, *timeout_override),
+                    METHOD_INITIALIZE,
+                    move |ext| ext.initialize(&pv, &hv),
+                )
             }
         }
     }
@@ -171,11 +198,15 @@ impl ExtClient {
     pub fn top_level_commands(&mut self) -> Result<Vec<CommandItem>, ProtocolError> {
         match self {
             Self::Subprocess(p) => p.top_level_commands(),
-            Self::InProcess { ext, timeout, .. } => {
-                Self::inproc_call(ext, *timeout, METHOD_TOP_LEVEL_COMMANDS, |ext| {
-                    ext.top_level_commands()
-                })
-            }
+            Self::InProcess {
+                ext,
+                timeout_override,
+            } => Self::inproc_call(
+                ext,
+                inprocess_timeout(METHOD_TOP_LEVEL_COMMANDS, *timeout_override),
+                METHOD_TOP_LEVEL_COMMANDS,
+                |ext| ext.top_level_commands(),
+            ),
         }
     }
 
@@ -183,11 +214,15 @@ impl ExtClient {
     pub fn fallback_commands(&mut self) -> Result<Vec<CommandItem>, ProtocolError> {
         match self {
             Self::Subprocess(p) => p.fallback_commands(),
-            Self::InProcess { ext, timeout, .. } => {
-                Self::inproc_call(ext, *timeout, METHOD_FALLBACK_COMMANDS, |ext| {
-                    ext.fallback_commands()
-                })
-            }
+            Self::InProcess {
+                ext,
+                timeout_override,
+            } => Self::inproc_call(
+                ext,
+                inprocess_timeout(METHOD_FALLBACK_COMMANDS, *timeout_override),
+                METHOD_FALLBACK_COMMANDS,
+                |ext| ext.fallback_commands(),
+            ),
         }
     }
 
@@ -195,11 +230,17 @@ impl ExtClient {
     pub fn get_command(&mut self, id: &str) -> Result<Option<CommandItem>, ProtocolError> {
         match self {
             Self::Subprocess(p) => p.get_command(id),
-            Self::InProcess { ext, timeout, .. } => {
+            Self::InProcess {
+                ext,
+                timeout_override,
+            } => {
                 let id = id.to_string();
-                Self::inproc_call(ext, *timeout, METHOD_GET_COMMAND, move |ext| {
-                    ext.get_command(&id)
-                })
+                Self::inproc_call(
+                    ext,
+                    inprocess_timeout(METHOD_GET_COMMAND, *timeout_override),
+                    METHOD_GET_COMMAND,
+                    move |ext| ext.get_command(&id),
+                )
             }
         }
     }
@@ -208,9 +249,17 @@ impl ExtClient {
     pub fn invoke(&mut self, params: &InvokeParams) -> Result<CommandResult, ProtocolError> {
         match self {
             Self::Subprocess(p) => p.invoke(params),
-            Self::InProcess { ext, timeout, .. } => {
+            Self::InProcess {
+                ext,
+                timeout_override,
+            } => {
                 let params = params.clone();
-                Self::inproc_call(ext, *timeout, METHOD_INVOKE, move |ext| ext.invoke(&params))
+                Self::inproc_call(
+                    ext,
+                    inprocess_timeout(METHOD_INVOKE, *timeout_override),
+                    METHOD_INVOKE,
+                    move |ext| ext.invoke(&params),
+                )
             }
         }
     }
@@ -235,13 +284,15 @@ impl ExtClient {
             }
             Self::InProcess {
                 ext,
-                get_items_timeout,
-                ..
+                timeout_override,
             } => {
                 let page_id = page_id.to_string();
-                Self::inproc_call(ext, *get_items_timeout, METHOD_GET_ITEMS, move |ext| {
-                    ext.get_items(&page_id, search_text.as_deref())
-                })
+                Self::inproc_call(
+                    ext,
+                    inprocess_timeout(METHOD_GET_ITEMS, *timeout_override),
+                    METHOD_GET_ITEMS,
+                    move |ext| ext.get_items(&page_id, search_text.as_deref()),
+                )
             }
         }
     }
