@@ -305,6 +305,12 @@ impl PaletteApp {
     pub(crate) fn window_mut(&mut self) -> &mut WindowState {
         &mut self.window
     }
+    pub(crate) fn hotkeys(&self) -> &HotkeyState {
+        &self.hotkeys
+    }
+    pub(crate) fn hotkeys_mut(&mut self) -> &mut HotkeyState {
+        &mut self.hotkeys
+    }
 }
 
 /// `DDRUN_LEGACY_HIDE` → 运行时回滚到旧 `Visible` 显隐路径（方案 §11）。
@@ -699,7 +705,13 @@ impl PaletteApp {
             self.show_error_toast(self.tr("toast.settings_read_only").to_string());
             return;
         }
-        self.report_settings_save_failure(self.draft.settings.save());
+        // 单测不触真实 config.json（与 usage.rs 的 record_usage_for_item 同口径）：
+        // `make_app` 夹具无路径注入，`settings.save()` 写的是开发者真实数据根。
+        #[cfg(not(test))]
+        let saved = self.draft.settings.save();
+        #[cfg(test)]
+        let saved = true;
+        self.report_settings_save_failure(saved);
     }
 
     /// [`Self::save_settings_with_feedback`] 的可注入核心（单测不触真实

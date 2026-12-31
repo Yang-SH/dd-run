@@ -249,6 +249,9 @@ struct FakeWindowOps {
     restore_error: bool,
     restore_noop: bool,
     restore_hidden: bool,
+    /// 恢复请求在多少轮 poll 后才真正生效（0 = 立即可见）。
+    pending_restore_polls: u32,
+    slept_ms: u64,
     set_error: bool,
     rollback_focus_error: bool,
     rollback_minimize_error: bool,
@@ -268,6 +271,8 @@ impl FakeWindowOps {
             restore_error: false,
             restore_noop: false,
             restore_hidden: false,
+            pending_restore_polls: 0,
+            slept_ms: 0,
             set_error: false,
             rollback_focus_error: false,
             rollback_minimize_error: false,
@@ -295,7 +300,7 @@ impl WindowActivationOps for FakeWindowOps {
             if self.restore_error {
                 return Err("restore failed".to_string());
             }
-            if !self.restore_noop {
+            if !self.restore_noop && self.pending_restore_polls == 0 {
                 self.minimized = false;
                 self.visible = !self.restore_hidden;
             }
@@ -306,6 +311,18 @@ impl WindowActivationOps for FakeWindowOps {
             self.minimized = true;
         }
         Ok(())
+    }
+
+    fn sleep_ms(&mut self, millis: u64) {
+        self.actions.push(("sleep", 0, millis as i32));
+        self.slept_ms += millis;
+        if self.pending_restore_polls > 0 {
+            self.pending_restore_polls -= 1;
+            if self.pending_restore_polls == 0 {
+                self.minimized = false;
+                self.visible = !self.restore_hidden;
+            }
+        }
     }
 
     fn foreground_window(&mut self) -> isize {
@@ -500,4 +517,53 @@ fn p1_14_restore_failure_stops_before_activation() {
     ops.restore_error = true;
     assert!(activate_window_with(10, &mut ops).is_err());
     assert!(!ops.actions.iter().any(|action| action.0 == "set"));
+}
+
+#[test]
+fn delayed_restore_is_polled_and_keeps_target_restored() {
+    let mut ops = FakeWindowOps::new();
+    ops.minimized = true;
+    ops.pending_restore_polls = 3;
+    activate_window_with(10, &mut ops).expect("延迟恢复在预算内完成即成功");
+    assert_eq!(ops.foreground, 10);
+    assert!(!ops.minimized);
+    assert_eq!(ops.slept_ms, 30, "轮询等待 3×10ms 后恢复");
+    assert!(
+        !ops.actions.contains(&("show", 10, SW_SHOWMINNOACTIVE_CMD)),
+        "恢复成功不得回滚为最小化"
+    );
+}
+
+#[test]
+fn restore_retries_once_then_times_out_and_rolls_back() {
+    let mut ops = FakeWindowOps::new();
+    ops.minimized = true;
+    ops.restore_noop = true;
+    let err = activate_window_with(10, &mut ops).expect_err("预算耗尽仍最小化必须失败");
+    assert!(err.contains("恢复后不可见"), "{err}");
+    assert!(!err.contains("回滚失败"), "{err}");
+    assert_eq!(ops.foreground, 1, "失败后恢复原焦点");
+    assert!(ops.minimized, "失败后恢复原最小化态");
+    let restore_calls = ops
+        .actions
+        .iter()
+        .filter(|action| action.0 == "show" && action.2 == SW_RESTORE_CMD)
+        .count();
+    assert_eq!(restore_calls, 2, "首轮未就绪只补发一次恢复");
+    assert_eq!(ops.slept_ms, 200, "复核预算有界：20×10ms");
+    assert!(ops.actions.contains(&("show", 10, SW_SHOWMINNOACTIVE_CMD)));
+    assert!(ops.actions.contains(&("set", 1, 0)));
+}
+
+#[test]
+fn hidden_non_iconic_target_attempts_restore_before_failing() {
+    let mut ops = FakeWindowOps::new();
+    ops.visible = false;
+    activate_window_with(10, &mut ops).expect("不可见但可恢复的目标应被恢复");
+    assert_eq!(ops.foreground, 10);
+    assert!(ops.actions.contains(&("show", 10, SW_RESTORE_CMD)));
+    assert!(
+        !ops.actions.contains(&("show", 10, SW_SHOWMINNOACTIVE_CMD)),
+        "非最小化目标失败时不得被回滚成最小化"
+    );
 }

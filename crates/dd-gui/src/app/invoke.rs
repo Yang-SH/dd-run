@@ -187,6 +187,9 @@ impl PaletteApp {
             return;
         }
         crate::query_history::record(&mut self.view.search_history, query);
+        // 测试不落盘（与 usage.rs 的 record_usage_for_item 同口径）：`make_app`
+        // 夹具无路径注入，save_history 写的是真实 `%APPDATA%\dd-run\history.json`。
+        #[cfg(not(test))]
         crate::query_history::save_history(&self.view.search_history);
     }
 
@@ -195,6 +198,8 @@ impl PaletteApp {
     pub(crate) fn clear_query_history(&mut self) {
         self.view.search_history.clear();
         self.view.history_nav = None;
+        // 同 [`Self::record_query_history`]：测试不删真实 history.json。
+        #[cfg(not(test))]
         crate::query_history::clear_history();
     }
 

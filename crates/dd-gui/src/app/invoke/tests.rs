@@ -49,6 +49,84 @@ fn inline_failed_row_retries_without_hiding_panel() {
     );
 }
 
+/// 根页内联文件尾行「查看更多文件结果」走 `confirm_selected` 分发：
+/// 必须带根页查询进入文件搜索页（与 Ctrl+F 同链路），不收起面板、不二次
+/// `get_items`、不占 `inflight`。回归 2026-12-31 QA：f 项原有测试只直调
+/// `open_file_search_from_panel`，缺更多行 → 分发的用例。
+#[cfg(windows)]
+#[test]
+fn inline_more_row_confirm_opens_file_search_page_with_query() {
+    use crate::app::inline_files::INLINE_MORE_ITEM_ID;
+    use crate::app::FILE_SEARCH_EXT_ID;
+    use crate::app::FILE_SEARCH_PAGE_ID;
+    let c = ctx();
+    let mut app = make_app();
+    app.pool.aggregating = false;
+    app.window.visible = true;
+    app.pool
+        .exts
+        .push(crate::test_support::exiting_ext(FILE_SEARCH_EXT_ID, 0));
+    app.pool.processes.push((
+        FILE_SEARCH_EXT_ID.to_string(),
+        dying_client(FILE_SEARCH_EXT_ID),
+    ));
+    app.view.stack.root_mut().list.set_query("readme");
+    let res = dd_protocol::messages::GetItemsResult {
+        items: vec![dd_protocol::model::CommandItem {
+            id: "files.open.1".into(),
+            title: "README.md".into(),
+            subtitle: Some(r"G:\demo\README.md".into()),
+            icon: None,
+            section: Some("文件".into()),
+            tags: Some(vec!["files".into()]),
+            details: None,
+            text_to_suggest: None,
+            more_commands: None,
+            command: CommandRef::Invoke,
+        }],
+        has_more_items: false,
+        is_loading: false,
+    };
+    // 经真实内联落地通道：root 尾区 = 文件行 + 「查看更多」，种子缓存同帧写入。
+    let generation = app.pool.inline_files.generation;
+    let (tx, rx) = mpsc::channel();
+    tx.send(crate::app::inline_files::InlineOutcome {
+        generation,
+        query: "readme".into(),
+        proc: None,
+        result: Ok(res),
+        reheat: false,
+    })
+    .unwrap();
+    app.pool.inline_files.rx = Some(rx);
+    app.poll_inline_files(&c);
+    assert_eq!(app.view.stack.root().list.inline_len(), 2);
+    assert!(
+        app.pool.inline_files.seed.is_some(),
+        "内联落地应写入文件页首屏缓存"
+    );
+    assert!(
+        app.view
+            .stack
+            .root_mut()
+            .list
+            .select_by_identity(crate::aggregator::HOST_CUSTOM_EXT_ID, INLINE_MORE_ITEM_ID),
+        "更多行应可被选中"
+    );
+
+    app.confirm_selected(&c);
+
+    let page = app.view.stack.current();
+    assert_eq!(page.page_id.as_deref(), Some(FILE_SEARCH_PAGE_ID));
+    assert_eq!(page.list.query(), "readme", "根页查询原样带入文件页");
+    assert!(app.window.visible, "查看更多是导航，不收起面板");
+    assert!(app.pool.page_rx.is_none(), "有内联缓存时不得二次 get_items");
+    assert!(
+        !app.pool.inflight.contains(FILE_SEARCH_EXT_ID),
+        "进页不占 inflight"
+    );
+}
+
 /// 2026-12-22 真机反馈：最近文件打开 txt 时卡顿——`ShellExecuteW` 不得在
 /// UI 线程同步执行。激活即收起面板 + 请求交给打开工作线程；成功静默，失败
 /// 由 `poll_open_worker` 重新唤起面板并复用 `toast.recent_open_fail` 反馈。

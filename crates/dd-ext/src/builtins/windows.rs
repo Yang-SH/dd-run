@@ -215,12 +215,19 @@ fn handle_invoke(params: &InvokeParams) -> (CommandResult, Vec<Effect>) {
 const SW_RESTORE_CMD: i32 = 1;
 #[cfg(any(windows, test))]
 const SW_SHOWMINNOACTIVE_CMD: i32 = 7;
+/// 恢复后的复核预算：部分外壳窗口（如 Delphi/VCL）的恢复会被系统动画或
+/// 异步消息延迟，单次同步读取会误判为「仍最小化」。最多等 20×10ms = 200ms。
+#[cfg(any(windows, test))]
+const RESTORE_POLL_ATTEMPTS: u32 = 20;
+#[cfg(any(windows, test))]
+const RESTORE_POLL_INTERVAL_MS: u64 = 10;
 
 #[cfg(any(windows, test))]
 trait WindowActivationOps {
     fn is_iconic(&mut self, hwnd: isize) -> bool;
     fn is_window_visible(&mut self, hwnd: isize) -> bool;
     fn show_window(&mut self, hwnd: isize, command: i32) -> Result<(), String>;
+    fn sleep_ms(&mut self, millis: u64);
     fn foreground_window(&mut self) -> isize;
     fn current_thread_id(&self) -> u32;
     fn window_thread_id(&self, hwnd: isize) -> u32;
@@ -229,22 +236,52 @@ trait WindowActivationOps {
     fn set_foreground_window(&mut self, hwnd: isize) -> Result<(), String>;
 }
 
+/// 目标窗口是否已恢复为「非最小化且可见」。
+#[cfg(any(windows, test))]
+fn target_ready(hwnd: isize, ops: &mut impl WindowActivationOps) -> bool {
+    !ops.is_iconic(hwnd) && ops.is_window_visible(hwnd)
+}
+
+/// 恢复调用后做有界轮询复核：首轮未就绪时补发一次恢复，覆盖被最小化动画或
+/// 异步消息延迟吞掉的情形；预算耗尽仍不可见/最小化才判失败。
+#[cfg(any(windows, test))]
+fn await_restored(hwnd: isize, ops: &mut impl WindowActivationOps) -> Result<(), String> {
+    let mut retried = false;
+    for _ in 0..RESTORE_POLL_ATTEMPTS {
+        if target_ready(hwnd, ops) {
+            return Ok(());
+        }
+        if !retried {
+            retried = true;
+            // 首轮未就绪时补发一次恢复，覆盖被最小化动画/挂起请求吞掉的情形。
+            let _ = ops.show_window(hwnd, SW_RESTORE_CMD);
+        }
+        ops.sleep_ms(RESTORE_POLL_INTERVAL_MS);
+    }
+    if target_ready(hwnd, ops) {
+        Ok(())
+    } else {
+        Err("窗口恢复后不可见或仍处于最小化态".to_string())
+    }
+}
+
 #[cfg(any(windows, test))]
 fn activate_window_with(hwnd: isize, ops: &mut impl WindowActivationOps) -> Result<(), String> {
     let original_foreground = ops.foreground_window();
     let was_iconic = ops.is_iconic(hwnd);
-    if was_iconic {
+    if was_iconic || !ops.is_window_visible(hwnd) {
         ops.show_window(hwnd, SW_RESTORE_CMD)
             .map_err(|e| format!("窗口恢复失败：{e}"))?;
-    }
-    if ops.is_iconic(hwnd) || !ops.is_window_visible(hwnd) {
-        let mut failure = "窗口恢复后不可见或仍处于最小化态".to_string();
-        if was_iconic {
-            if let Err(rollback_error) = rollback_activation(ops, original_foreground, hwnd, true) {
-                failure.push_str(&format!("；回滚失败：{rollback_error}"));
+        if let Err(mut failure) = await_restored(hwnd, ops) {
+            if was_iconic {
+                if let Err(rollback_error) =
+                    rollback_activation(ops, original_foreground, hwnd, true)
+                {
+                    failure.push_str(&format!("；回滚失败：{rollback_error}"));
+                }
             }
+            return Err(failure);
         }
-        return Err(failure);
     }
 
     let original_tid = ops.window_thread_id(original_foreground);
@@ -500,6 +537,10 @@ mod imp {
         fn show_window(&mut self, hwnd: isize, command: i32) -> Result<(), String> {
             unsafe { ShowWindow(hwnd as HWND, command) };
             Ok(())
+        }
+
+        fn sleep_ms(&mut self, millis: u64) {
+            std::thread::sleep(std::time::Duration::from_millis(millis));
         }
 
         fn foreground_window(&mut self) -> isize {

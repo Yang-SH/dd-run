@@ -105,6 +105,17 @@ impl AggregateEvent {
     }
 }
 
+/// 从扩展设置表提取内置 apps 的屏蔽名单原文（`com.ddrun.apps.blocklist`），
+/// 经内存通道注入 in-process apps 扩展。`None` = 未配置/已清空 → 扩展侧零过滤。
+fn apps_blocklist_from_settings(
+    ext_settings: &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+) -> Option<String> {
+    ext_settings
+        .get("com.ddrun.apps")
+        .and_then(|m| m.get("blocklist"))
+        .cloned()
+}
+
 /// 后台线程执行首屏收集（不阻塞 UI，A12）：扫描 → 注入搜索引擎配置 →
 /// M3 分流（frozen 读桩 / fresh spawn）→ **完成序逐扩展回传** → 收尾。
 ///
@@ -181,12 +192,9 @@ pub fn spawn_aggregation(
         dd_ext::builtins::websearch::set_configured_engines_json(Some(engines_json.clone()));
         // N2：内置 apps 同为 in-process——用户屏蔽名单经内存通道直接注入
         //（websearch 同款先例；`None` = 未配置/已清空，扩展侧零过滤）。
-        dd_ext::builtins::apps::set_configured_blocklist(
-            ext_settings
-                .get("com.ddrun.apps")
-                .and_then(|m| m.get("blocklist"))
-                .cloned(),
-        );
+        dd_ext::builtins::apps::set_configured_blocklist(apps_blocklist_from_settings(
+            &ext_settings,
+        ));
         // 批次 D（2026-09-06）：注入生效语言到各扩展进程环境——扩展侧经
         // `DDRUN_LANG` 选 zh/en 文案。`lang` 已是 FollowSystem 解析后的具体语言
         // （zh_cn / en_us）；扩展解析未知值回落 zh_cn。

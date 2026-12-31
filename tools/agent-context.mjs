@@ -53,7 +53,9 @@ const tracked = [];
     }
     if (!ent.name.endsWith(".md")) continue;
     const rel = relative(ROOT, join(dir, ent.name)).replaceAll("\\", "/");
-    if (rel.startsWith(".github/ISSUE_TEMPLATE/") || rel.startsWith("examples/")) continue;
+    // QA 验收档案目录（`qa-<日期>/`，gitignore 忽略、非产品文档）允许写死
+    // 测试计数与产物字节数，不参与文档漂移/体积门禁。
+    if (rel.startsWith(".github/ISSUE_TEMPLATE/") || rel.startsWith("examples/") || rel.startsWith("qa-")) continue;
     tracked.push(rel);
   }
 })(ROOT);

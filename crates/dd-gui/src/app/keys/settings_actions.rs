@@ -250,10 +250,10 @@ impl PaletteApp {
         self.apply_apps_blocklist(list.join(", "));
     }
 
-    /// 移除片段（精确匹配）。
+    /// 移除片段（大小写不敏感，对齐追加分支的去重口径）。
     pub(crate) fn apps_blocklist_remove(&mut self, frag: &str) {
         let mut list = self.apps_blocklist_fragments();
-        list.retain(|x| x != frag);
+        list.retain(|x| !x.eq_ignore_ascii_case(frag));
         self.apply_apps_blocklist(list.join(", "));
     }
 
@@ -1111,6 +1111,10 @@ impl PaletteApp {
         self.pool.inline_files.reset_for_aggregation();
         self.view.stack.root_mut().list.clear_inline_items();
         let (tx, rx) = mpsc::channel();
+        // 单测不启动真实聚合线程（dd-ext 内置应用/窗口扩展会向真实
+        // `%APPDATA%\dd-run\cache\` 抽图标落盘）；通道保留发送端 = 「连接但空」，
+        // 与 snapshot_tests 的聚合通道口径一致，不触发 Disconnected 兜底。
+        #[cfg(not(test))]
         crate::app::spawn_aggregation(
             tx,
             self.pool.cache.clone(),
@@ -1123,6 +1127,11 @@ impl PaletteApp {
             // INDEX_ROOTS），否则新 sidecar 会回到旧范围。
             self.draft.settings.ext_settings_with_index_scope(),
         );
+        #[cfg(test)]
+        {
+            // 保持发送端存活：rx 恒为「连接但空」，不触发 Disconnected 兜底。
+            std::mem::forget(tx);
+        }
         self.pool.aggregate_rx = Some(rx);
         self.pool.aggregating = true;
         // 2026-12-10：列表已有内容 → 本轮是「刷新」而非「首屏」。逐扩展到达不
