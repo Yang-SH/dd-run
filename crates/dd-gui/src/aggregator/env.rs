@@ -9,6 +9,10 @@ use dd_host::manifest::LoadedExtension;
 /// 配置通道 = manifest `entry.env` 既有机制（`ExtensionProcess::spawn` 统一
 /// `envs()` 注入），协议 v1.0 冻结零字段新增；扩展侧未注入/解析失败时回落
 /// 其内置默认引擎表。`engines_json` 格式见 `Settings::search_engines_env`。
+///
+/// 内置 websearch 自 M9 起为 in-process，主通道是内存注入
+/// `dd_ext::builtins::websearch::set_configured_engines_json`；本函数写入的
+/// `entry.env` 只对进程模式扩展生效（保留给进程模式/兼容）。
 pub fn inject_websearch_env(exts: &mut [LoadedExtension], engines_json: &str) {
     for ext in exts
         .iter_mut()

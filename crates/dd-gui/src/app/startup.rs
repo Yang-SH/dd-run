@@ -150,8 +150,9 @@ pub fn create_app(cc: &eframe::CreationContext<'_>) -> PaletteApp {
     // M3 A2 冷启动计时起点：进程就绪即开始（聚合线程随后启动）
     let mut cold = ColdStartTimer::new();
     cold.mark_spawn_start();
-    // 可配置搜索引擎（2026-09-05）：spawn 前把引擎表注入 websearch
-    // 扩展环境（DD_WEBSEARCH_ENGINES），面板「网络搜索」按配置渲染。
+    // 可配置搜索引擎（2026-09-05）：引擎表交给聚合线程——内置 websearch 为
+    // in-process，经内存通道注入；进程模式扩展仍写 DD_WEBSEARCH_ENGINES 环境变量。
+    // 面板「网络搜索」按配置渲染。
     let engines_env = settings.search_engines_env();
     let disabled = settings.disabled_extensions.clone();
     // 2026-12-08 索引范围：冷启动也走覆盖副本，否则 sidecar 读不到
