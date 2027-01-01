@@ -329,7 +329,7 @@ jobs:
           subject-path: dist/SHA256SUMS.txt
 
       - name: Install git-cliff (prebuilt)
-        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: git-cliff
 
@@ -355,7 +355,7 @@ jobs:
           } >> release_body.md
 
       - name: Create draft release with verified assets
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           draft: true
           body_path: release_body.md
